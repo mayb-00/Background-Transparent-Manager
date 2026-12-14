@@ -1,0 +1,14 @@
+# Public framework: opt in reviewed files only. Local research stays untracked.
+/*
+!/.gitignore
+!/README.md
+!/docs/
+/docs/*
+!/docs/roadmap.md
+!/tools/
+/tools/*
+!/tools/snapshot_totals.py
+!/tests/
+/tests/*
+!/tests/test_snapshot_totals.py
+# Extend the allowlist when introducing source modules. Never force-add lab data.
