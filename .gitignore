@@ -5,6 +5,7 @@
 !/docs/
 /docs/*
 !/docs/roadmap.md
+!/docs/m1.md
 !/tools/
 /tools/*
 !/tools/snapshot_totals.py
