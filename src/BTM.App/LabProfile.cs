@@ -1,0 +1,65 @@
+using System.Security.Principal;
+using System.Text.Json;
+using BTM.Core;
+using Microsoft.Win32;
+
+namespace BTM.App;
+
+// The public build and external scan profiles grant no write capabilities.
+internal sealed record LabProfile(string Sid, string Version, Rule Rule)
+{
+    private static readonly Lazy<LabProfile?> Embedded = new(Read);
+    public static LabProfile? Current => Embedded.Value;
+    public bool IsLab
+    {
+        get
+        {
+            using var user = WindowsIdentity.GetCurrent();
+            using var bios = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+            return user.User?.Value == Sid && (bios?.GetValue("SystemProductName") as string) == "VirtualBox";
+        }
+    }
+    public bool Eligible(AppSnapshot scan) => IsLab && scan.Install.Version == Version && scan.Install.State == Installation.Verified &&
+        new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }.Any(folder =>
+            string.Equals(Path.Combine(Environment.GetFolderPath(folder), Rule.DefaultFolder), scan.Install.Root, StringComparison.OrdinalIgnoreCase));
+    private static LabProfile? Read()
+    {
+        using var stream = typeof(LabProfile).Assembly.GetManifestResourceStream("BTM.LabProfile.json");
+        if (stream == null) return null;
+        using var doc = JsonDocument.Parse(stream);
+        var root = doc.RootElement;
+        var rule = Rule.Parse(root.GetProperty("rule").GetRawText());
+        var version = System.Version.Parse(root.GetProperty("version").GetString()!).ToString();
+        var sid = new SecurityIdentifier(root.GetProperty("sid").GetString()!).Value;
+        if (rule.Services.Count(s => s.Hosted) != 1 || rule.Run.Target != rule.Main) throw new InvalidDataException("实验配置未核准");
+        return new(sid, version, rule);
+    }
+}
+
+internal sealed class MachineJournal : IJournal
+{
+    private const string Key = @"SOFTWARE\BTM\M2";
+    private const string Value = "StartupTransaction";
+    private static readonly JsonSerializerOptions Options = new() { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
+    public Backup? Load()
+    {
+        using var key = Registry.LocalMachine.OpenSubKey(Key);
+        var raw = key?.GetValue(Value);
+        if (raw is null) return null;
+        if (raw is not byte[] bytes || bytes.Length > 65536) throw new InvalidDataException("备份格式错误");
+        var b = JsonSerializer.Deserialize<Backup>(bytes, Options) ?? throw new InvalidDataException();
+        if (!Enum.IsDefined(b.Phase) || b.Released is < 0 or > 7 || b.Plan.Changes.Length is < 1 or > 3 || b.Attempted < 0 || b.Attempted > b.Plan.Changes.Length ||
+           b.Plan.Changes.Any(c => c == null || !Enum.IsDefined(c.Slot) || c.Before.Fingerprint != c.After.Fingerprint) ||
+           b.Plan.Changes.DistinctBy(c => c.Slot).Count() != b.Plan.Changes.Length) throw new InvalidDataException("备份损坏，停止操作");
+        return b;
+    }
+    public void Save(Backup b)
+    {
+        using var key = Registry.LocalMachine.CreateSubKey(Key, true);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(b, Options);
+        if (bytes.Length > 65536) throw new InvalidDataException("备份过大");
+        key.SetValue(Value, bytes, RegistryValueKind.Binary);
+        key.Flush();
+        if (key.GetValue(Value) is not byte[] check || !bytes.SequenceEqual(check)) throw new IOException("备份回读失败");
+    }
+}

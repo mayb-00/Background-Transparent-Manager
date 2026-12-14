@@ -86,6 +86,21 @@ internal static class WindowsApi
     private static extern bool CloseServiceHandle(IntPtr handle);
     [DllImport("advapi32.dll")]
     private static extern bool QueryServiceStatus(ScHandle service, [Out] uint[] status);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ChangeServiceConfig(ScHandle service, uint type, uint start, uint error,
+        IntPtr path, IntPtr group, IntPtr tag, IntPtr dependencies, IntPtr account, IntPtr password, IntPtr display);
+
+    internal static void SetAutomatic(string name, bool automatic, Action recheck)
+    {
+        using var manager = OpenSCManager(null, null, 1);
+        if (manager.IsInvalid) throw new UnauthorizedAccessException("无法连接服务管理器");
+        using var service = OpenService(manager, name, 2); // SERVICE_CHANGE_CONFIG only
+        if (service.IsInvalid) throw new UnauthorizedAccessException("无法修改指定服务");
+        recheck();
+        const uint unchanged = uint.MaxValue;
+        if (!ChangeServiceConfig(service, unchanged, automatic ? 2u : 3u, unchanged, 0, 0, 0, 0, 0, 0, 0))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+    }
     public static bool? ServiceRunning(string name)
     {
         using var manager = OpenSCManager(null, null, 1); // SC_MANAGER_CONNECT

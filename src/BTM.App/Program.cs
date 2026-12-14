@@ -11,6 +11,11 @@ internal static class Program
     private static int Main(string[] args)
     {
         var example = args.Contains("--example");
+        if (args is ["--manage"])
+        {
+            ApplicationConfiguration.Initialize();
+            return ManagementDialog.Confirm();
+        }
         if (args.Contains("--report"))
         {
             using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
@@ -31,6 +36,7 @@ internal static class Program
     {
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess)
             throw new PlatformNotSupportedException("请使用 Windows 64 位环境");
+        if (!example && LabProfile.Current is { } profile) return new WindowsInventory(profile.Rule).Scan();
         var path = Path.Combine(AppContext.BaseDirectory, example ? "samples/example.json" : "rules/app.json");
         if (!File.Exists(path)) throw new FileNotFoundException("找不到本地规则，请检查程序目录中的规则文件。");
         if (new FileInfo(path).Length > 65536) throw new InvalidDataException("规则文件过大，未执行扫描。");

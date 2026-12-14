@@ -9,6 +9,9 @@ internal sealed class MainForm : Form
         Teal = Color.FromArgb(0, 110, 95), Paper = Color.FromArgb(244, 247, 249), RuleLine = Color.FromArgb(222, 231, 235),
         Amber = Color.FromArgb(155, 80, 10), Navy = Color.FromArgb(12, 51, 65), Mint = Color.FromArgb(94, 234, 197);
     private readonly bool example;
+    private readonly Button manage = new();
+    private bool managing;
+    private readonly Sandbox sandbox = new();
     private readonly Button refresh = new(), startupTab = new(), processTab = new(), notesTab = new(), identity = new();
     private readonly Panel list = new() { AutoScroll = true, BackColor = Color.White };
     private readonly Label title = new(), heading = new(), subtitle = new(), count = new(), countLabel = new(),
@@ -38,13 +41,15 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  M1 只读版" + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  M2 启动管理预览" + (example ? "（模拟）" : "");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Paper; ForeColor = Ink; DoubleBuffered = true; StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         logo.Image = Icon?.ToBitmap();
         LabelStyle(title, 21, Ink, true); title.Text = "后台透明管家";
         LabelStyle(status, 13, Muted); status.Text = example ? "模拟数据  /  不读取本机" : "本机检查  /  只读";
+        ButtonStyle(manage, "查看方案", Navy, Color.White); manage.Enabled = false;
+        manage.Click += async (_, _) => await Manage();
         ButtonStyle(refresh, "重新检查", Teal, Color.White); refresh.Click += async (_, _) => await RefreshData();
         ButtonStyle(identity, "", Navy, Mint); identity.TextAlign = ContentAlignment.MiddleLeft;
         identity.FlatAppearance.MouseOverBackColor = Color.FromArgb(20, 71, 82);
@@ -60,7 +65,7 @@ internal sealed class MainForm : Form
             int index = i;
             var b = Tabs[i]; ButtonStyle(b, "", Paper, Muted); b.Click += (_, _) => { tab = index; RenderList(); };
         }
-        Controls.AddRange([logo, title, status, refresh, summary, startupTab, processTab, notesTab, list, footer]);
+        Controls.AddRange([logo, title, status, refresh, manage, summary, startupTab, processTab, notesTab, list, footer]);
         Shown += async (_, _) => await RefreshData();
         ready = true;
         MinimumSize = SizeFromClientSize(new Size(Px(700), Px(455)));
@@ -75,7 +80,8 @@ internal sealed class MainForm : Form
         logo.SetBounds(margin, Px(21), Px(32), Px(32));
         title.SetBounds(margin + Px(43), Px(13), Px(152), Px(46));
         status.SetBounds(margin + Px(202), Px(18), Px(205), Px(40));
-        refresh.SetBounds(w - margin - Px(110), Px(18), Px(110), Px(37));
+        manage.SetBounds(w - margin - Px(110), Px(18), Px(110), Px(37));
+        refresh.SetBounds(w - margin - Px(230), Px(18), Px(110), Px(37));
         summary.SetBounds(margin, Px(73), inner, Px(140));
         identity.SetBounds(Px(18), Px(12), inner - Px(310), Px(30));
         heading.SetBounds(Px(22), Px(41), inner - Px(305), Px(42));
@@ -103,8 +109,28 @@ internal sealed class MainForm : Form
         if (keyData != Keys.F5) return base.ProcessCmdKey(ref msg, keyData);
         if (refresh.Enabled) refresh.PerformClick(); return true;
     }
+    private async Task Manage()
+    {
+        if (snapshot == null || managing) return;
+        if (example)
+        {
+            var message = sandbox.Managed ? "按备份恢复模拟任务和服务的初始设置。" : string.Join("\n", sandbox.Preview().Changes.Select(Policy.Describe));
+            if (MessageBox.Show(this, message + "\n\n仅修改内存中的虚构示例。已运行的组件保持运行，关闭后丢弃模拟状态。", "模拟操作", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK)
+            {
+                sandbox.Toggle(); await RefreshData();
+            }
+            return;
+        }
+        if (manage.Text == "查看方案") { Details("启动管理 · 只读", ManagementDialog.Preview(snapshot)); return; }
+        managing = true; manage.Enabled = refresh.Enabled = false;
+        try { await ManagementDialog.OpenAsync(); }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { MessageBox.Show(this, "已取消授权，未执行操作。"); }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "授权未完成"); }
+        finally { managing = false; if (!IsDisposed) await RefreshData(); }
+    }
     private async Task RefreshData()
     {
+        manage.Enabled = false;
         refresh.Enabled = false; refresh.Text = "检查中…"; identity.Enabled = false;
         foreach (var b in Tabs) b.Enabled = false;
         footer.Text = "正在核验本地安装记录、启动入口和进程…";
@@ -113,7 +139,10 @@ internal sealed class MainForm : Form
         {
             var scan = await Task.Run(() => Program.Load(example));
             if (IsDisposed) return;
+            if (example) scan = sandbox.Render(scan);
             snapshot = scan;
+            (status.Text, manage.Text) = example ? (sandbox.Managed ? ("模拟 · 已设置", "解除管理") : ("模拟 · 未管理", "开启管理")) : ManagementDialog.State(scan);
+            manage.Enabled = true;
             identity.Enabled = true; identity.Text = $"{scan.Name}   {scan.Install.Version}    ·    安装详情  ›";
             heading.Text = scan.Heading; subtitle.Text = scan.Summary;
             count.Text = scan.Install.State == Installation.NotFound ? "—" : $"{scan.Enabled} 项";
@@ -125,7 +154,7 @@ internal sealed class MainForm : Form
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (IsDisposed) return;
-            snapshot = null; identity.Text = ""; heading.Text = "无法完成检查";
+            snapshot = null; manage.Enabled = false; status.Text = "未确认"; identity.Text = ""; heading.Text = "无法完成检查";
             subtitle.Text = "未获得可靠结果，不代表应用未安装。"; count.Text = running.Text = "—";
             footer.Text = "请检查本地规则文件后按 F5 重试。";
             empty.Text = ex is IOException ? ex.Message : "无法读取或解析规则及系统状态：" + ex.GetType().Name;

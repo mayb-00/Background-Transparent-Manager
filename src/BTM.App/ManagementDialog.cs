@@ -1,0 +1,82 @@
+using System.Diagnostics;
+using System.Security.Principal;
+using BTM.Core;
+
+namespace BTM.App;
+
+internal static class ManagementDialog
+{
+    internal const string Scope = "仅设置下次启动，不会关闭正在运行的组件。机器级设置可能影响其他用户。\n此版不常驻，应用更新或自行写回后可能再次启动。";
+    internal static (string Status, string Button) State(AppSnapshot scan)
+    {
+        if (scan.Example || LabProfile.Current is not { } profile) return (scan.Example ? "模拟数据" : "扫描版", "查看方案");
+        if (!profile.IsLab) return ("本机只读预览", "查看方案");
+        var saved = new MachineJournal().Load();
+        if (saved is { Phase: Phase.Managed }) return (scan.Enabled == 0 && scan.Uncertain == 0 && profile.Eligible(scan) && scan.Warnings.Length == 0 ? "已设置 · 未守护" : "配置需复核", "解除管理");
+        if (saved is { Phase: not Phase.Restored }) return ("恢复未完成", "继续恢复");
+        return profile.Eligible(scan) ? ("未管理", "开启管理") : ("仅供预览", "查看方案");
+    }
+    internal static string Preview(AppSnapshot scan)
+    {
+        var reasons = Policy.Block(scan);
+        var text = $"{scan.Name} {scan.Install.Version}  ·  启动管理预览\n\n";
+        foreach (var entry in scan.Entries)
+        {
+            var action = entry.Status switch
+            {
+                Startup.Unknown or Startup.Mismatch => "无法核验，暂停操作",
+                Startup.Enabled when entry.Kind == "登录启动" => "移除该 Run 值（保留原值和类型备份）",
+                Startup.Enabled when entry.Kind == "计划任务" => "禁用，不删除任务",
+                Startup.Enabled when entry.Kind == "系统服务" && LabProfile.Current?.Rule.Services.Any(s => s.Hosted && s.Name == entry.Name) == true => "自动 → 手动，不停止服务",
+                Startup.Enabled => "没有核准的修改策略",
+                Startup.Missing => "未发现，跳过",
+                Startup.Manual => "手动，保持不变",
+                _ => "已禁用，保持不变"
+            };
+            text += $"{entry.Label}：{action}\n";
+        }
+        return text + "\n" + (reasons == null ? "" : reasons + "\n") + Scope + "\n\n仅核准的虚拟机、用户和版本可执行。当前预览没有修改任何配置。";
+    }
+    internal static async Task OpenAsync()
+    {
+        using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--manage") { UseShellExecute = true, Verb = "runas" })
+            ?? throw new InvalidOperationException("无法启动授权窗口");
+        await process.WaitForExitAsync();
+    }
+
+    // Elevated instance accepts no caller-specified values, paths, or operation. Build
+    // its own fresh plan from the embedded lab profile and require local confirmation.
+    internal static int Confirm()
+    {
+        if (LabProfile.Current is not { IsLab: true } profile) return 5;
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return 5;
+        using var gate = new Mutex(false, @"Global\BTM.M2.StartupTransaction");
+        try
+        {
+            try { if (!gate.WaitOne(0)) throw new InvalidOperationException("已有操作正在执行，请稍后刷新。"); }
+            catch (AbandonedMutexException) { /* Read durable transaction state before proceeding. */ }
+            var journal = new MachineJournal();
+            var settings = new StartupSettings(profile);
+            var transaction = new Transaction(settings, journal);
+            var b = journal.Load();
+            bool restore = b is { Phase: not Phase.Restored };
+            var plan = restore ? b!.Plan : settings.Prepare();
+            if (plan.Changes.Length == 0) throw new InvalidOperationException("没有需要调整的启动入口。");
+            var caption = restore ? "解除管理并恢复" : "开启启动管理";
+            var details = string.Join("\n", plan.Changes.Select(c => "• " + Policy.Describe(c)));
+            var note = restore ? "以下是原管理方案。将逆序撤回已尝试的变更，外部冲突会保留并提示。" : "将先备份，再逐项写入和核验。失败时尝试恢复。";
+            if (MessageBox.Show($"{profile.Rule.DisplayName} {profile.Version}  ·  测试机\n\n{note}\n{details}\n\n{Scope}\n\n确认{caption}？", caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
+            if (restore) transaction.Restore();
+            else
+            {
+                var fresh = settings.Prepare();
+                if (plan.Installation != fresh.Installation || !plan.Changes.SequenceEqual(fresh.Changes)) throw new InvalidOperationException("预览后配置已变化，请刷新。");
+                transaction.Apply(plan);
+            }
+            MessageBox.Show(restore ? "已回读确认原配置。" : "已回读确认启动配置。重启验证前，不能确认已阻止自启。", caption);
+            return 0;
+        }
+        catch (Exception ex) { MessageBox.Show(ex.Message, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }
+    }
+}
