@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BTM.App/BTM.App.csproj" />
+    <Project Path="src/BTM.Core/BTM.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BTM.Core.Tests/BTM.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -12,4 +12,29 @@
 !/tests/
 /tests/*
 !/tests/test_snapshot_totals.py
-# Extend the allowlist when introducing source modules. Never force-add lab data.
+!/BTM.slnx
+!/global.json
+!/Directory.Build.props
+!/src/
+/src/*
+!/src/BTM.Core/
+!/src/BTM.App/
+!/tests/BTM.Core.Tests/
+/src/*/*
+/tests/BTM.Core.Tests/*
+!/src/*/*.cs
+!/src/*/*.csproj
+!/src/BTM.App/btm.ico
+!/tests/BTM.Core.Tests/*.cs
+!/tests/BTM.Core.Tests/*.csproj
+!/samples/
+/samples/*
+!/samples/example.json
+!/tools/publish.ps1
+**/bin/
+**/obj/
+**/TestResults/
+**/*.user
+**/*.local.json
+**/rules/
+# Private data stays outside src/ and tests/. Review additions before committing.

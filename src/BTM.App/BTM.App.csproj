@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>BTM</AssemblyName>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>btm.ico</ApplicationIcon>
+    <Version>0.1.0</Version>
+    <Product>后台透明管家</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../BTM.Core/BTM.Core.csproj" />
+    <Content Include="../../samples/example.json" Link="samples/example.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

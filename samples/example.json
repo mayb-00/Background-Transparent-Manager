@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "displayName": "示例播放器",
+  "signer": "Example Media",
+  "uninstallKey": "ExamplePlayer",
+  "defaultFolder": "Example\\Player",
+  "testedVersions": [],
+  "programs": [
+    { "file": "player.exe", "role": "Main", "label": "主程序" },
+    { "file": "{version}\\tray.exe", "role": "Tray", "label": "托盘" },
+    { "file": "helper.exe", "role": "Background", "label": "后台组件" }
+  ],
+  "run": { "value": "ExampleTray", "target": "player.exe", "arguments": "--tray" },
+  "task": { "path": "\\Example\\StartHelper", "target": "helper.exe", "arguments": "--scheduled" },
+  "services": [
+    { "name": "ExampleCache", "target": "{version}\\cache.dll", "hosted": true, "label": "缓存服务" },
+    { "name": "ExampleRepair", "target": "repair.exe", "hosted": false, "label": "修复服务" }
+  ]
+}

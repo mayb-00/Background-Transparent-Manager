@@ -1,0 +1,251 @@
+using BTM.Core;
+using System.Drawing.Drawing2D;
+
+namespace BTM.App;
+
+internal sealed class MainForm : Form
+{
+    private static readonly Color Ink = Color.FromArgb(22, 45, 59), Muted = Color.FromArgb(76, 97, 112),
+        Teal = Color.FromArgb(0, 110, 95), Paper = Color.FromArgb(244, 247, 249), RuleLine = Color.FromArgb(222, 231, 235),
+        Amber = Color.FromArgb(155, 80, 10), Navy = Color.FromArgb(12, 51, 65), Mint = Color.FromArgb(94, 234, 197);
+    private readonly bool example;
+    private readonly Button refresh = new(), startupTab = new(), processTab = new(), notesTab = new(), identity = new();
+    private readonly Panel list = new() { AutoScroll = true, BackColor = Color.White };
+    private readonly Label title = new(), heading = new(), subtitle = new(), count = new(), countLabel = new(),
+        running = new(), runningLabel = new(), footer = new(), status = new(), empty = new();
+    private readonly PictureBox logo = new() { SizeMode = PictureBoxSizeMode.Zoom };
+    private readonly Panel summary = new() { BackColor = Navy };
+    private readonly List<Font> fonts = [];
+    private AppSnapshot? snapshot;
+    private int tab;
+    private bool ready;
+    private int Px(int n) => (int)Math.Round(n * DeviceDpi / 96.0);
+    private Button[] Tabs => [startupTab, processTab, notesTab];
+    private Font NewFont(int size, bool bold = false)
+    {
+        var f = new Font("Microsoft YaHei UI", size * 0.75f, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Point);
+        fonts.Add(f); return f;
+    }
+    private void LabelStyle(Label l, int size, Color color, bool bold = false)
+    {
+        l.Font = NewFont(size, bold); l.ForeColor = color; l.AutoEllipsis = true; l.TextAlign = ContentAlignment.MiddleLeft;
+    }
+    private void ButtonStyle(Button b, string text, Color bg, Color fg)
+    {
+        b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0; b.UseVisualStyleBackColor = false;
+        b.Text = text; b.Font = NewFont(14, true); b.ForeColor = fg; b.BackColor = bg; b.Cursor = Cursors.Hand; b.UseMnemonic = false;
+    }
+    public MainForm(bool example)
+    {
+        this.example = example;
+        Text = "后台透明管家  ·  M1 只读版" + (example ? "（模拟）" : "");
+        AutoScaleMode = AutoScaleMode.None;
+        BackColor = Paper; ForeColor = Ink; DoubleBuffered = true; StartPosition = FormStartPosition.CenterScreen;
+        Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        logo.Image = Icon?.ToBitmap();
+        LabelStyle(title, 21, Ink, true); title.Text = "后台透明管家";
+        LabelStyle(status, 13, Muted); status.Text = example ? "模拟数据  /  不读取本机" : "本机检查  /  只读";
+        ButtonStyle(refresh, "重新检查", Teal, Color.White); refresh.Click += async (_, _) => await RefreshData();
+        ButtonStyle(identity, "", Navy, Mint); identity.TextAlign = ContentAlignment.MiddleLeft;
+        identity.FlatAppearance.MouseOverBackColor = Color.FromArgb(20, 71, 82);
+        identity.Click += (_, _) => ShowIdentity();
+        LabelStyle(heading, 24, Color.White, true); LabelStyle(subtitle, 13, Color.FromArgb(199, 221, 227));
+        LabelStyle(count, 27, Mint, true); LabelStyle(countLabel, 13, Color.White);
+        LabelStyle(running, 27, Color.White, true); LabelStyle(runningLabel, 13, Color.White);
+        countLabel.Text = "已启用自启入口"; runningLabel.Text = "进程 / 服务运行中";
+        LabelStyle(footer, 13, Muted); LabelStyle(empty, 14, Muted); empty.TextAlign = ContentAlignment.MiddleCenter;
+        summary.Controls.AddRange([identity, heading, subtitle, count, countLabel, running, runningLabel]);
+        for (int i = 0; i < Tabs.Length; i++)
+        {
+            int index = i;
+            var b = Tabs[i]; ButtonStyle(b, "", Paper, Muted); b.Click += (_, _) => { tab = index; RenderList(); };
+        }
+        Controls.AddRange([logo, title, status, refresh, summary, startupTab, processTab, notesTab, list, footer]);
+        Shown += async (_, _) => await RefreshData();
+        ready = true;
+        MinimumSize = SizeFromClientSize(new Size(Px(700), Px(455)));
+        ClientSize = new Size(Px(856), Px(600));
+        PerformLayout();
+    }
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        if (!ready) return;
+        int w = ClientSize.Width, margin = Px(25), inner = w - margin * 2;
+        logo.SetBounds(margin, Px(21), Px(32), Px(32));
+        title.SetBounds(margin + Px(43), Px(13), Px(152), Px(46));
+        status.SetBounds(margin + Px(202), Px(18), Px(205), Px(40));
+        refresh.SetBounds(w - margin - Px(110), Px(18), Px(110), Px(37));
+        summary.SetBounds(margin, Px(73), inner, Px(140));
+        identity.SetBounds(Px(18), Px(12), inner - Px(310), Px(30));
+        heading.SetBounds(Px(22), Px(41), inner - Px(305), Px(42));
+        subtitle.SetBounds(Px(22), Px(82), inner - Px(305), Px(46));
+        count.SetBounds(inner - Px(260), Px(37), Px(110), Px(44));
+        countLabel.SetBounds(count.Left, Px(81), Px(115), Px(24));
+        running.SetBounds(inner - Px(136), count.Top, Px(130), count.Height);
+        runningLabel.SetBounds(running.Left, countLabel.Top, Px(132), countLabel.Height);
+        for (int i = 0; i < Tabs.Length; i++) Tabs[i].SetBounds(margin + Px(132 * i), Px(229), Px(132), Px(40));
+        list.SetBounds(margin, Px(269), inner, Math.Max(Px(80), ClientSize.Height - Px(319)));
+        footer.SetBounds(margin, list.Bottom + Px(6), inner, Px(35));
+        LayoutRows();
+    }
+    private void LayoutRows()
+    {
+        int y = list.AutoScrollPosition.Y;
+        foreach (Control child in list.Controls)
+        {
+            int h = child == empty ? list.ClientSize.Height : Px(69);
+            child.SetBounds(0, y, list.ClientSize.Width, h); y += h;
+        }
+    }
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData != Keys.F5) return base.ProcessCmdKey(ref msg, keyData);
+        if (refresh.Enabled) refresh.PerformClick(); return true;
+    }
+    private async Task RefreshData()
+    {
+        refresh.Enabled = false; refresh.Text = "检查中…"; identity.Enabled = false;
+        foreach (var b in Tabs) b.Enabled = false;
+        footer.Text = "正在核验本地安装记录、启动入口和进程…";
+        if (snapshot == null) { heading.Text = "正在读取本机状态"; count.Text = running.Text = "—"; }
+        try
+        {
+            var scan = await Task.Run(() => Program.Load(example));
+            if (IsDisposed) return;
+            snapshot = scan;
+            identity.Enabled = true; identity.Text = $"{scan.Name}   {scan.Install.Version}    ·    安装详情  ›";
+            heading.Text = scan.Heading; subtitle.Text = scan.Summary;
+            count.Text = scan.Install.State == Installation.NotFound ? "—" : $"{scan.Enabled} 项";
+            countLabel.Text = scan.Uncertain > 0 ? $"启用 · {scan.Uncertain} 待核验" : "已启用自启入口";
+            running.Text = scan.Activity is Activity.Uncertain or Activity.NotInstalled ? "—" : $"{scan.Processes.Length} / {scan.ServicesRunning}";
+            footer.Text = $"{scan.Time:HH:mm:ss}  已检查    ·    " + (scan.Example ? "仅演示界面，不是本机状态" :
+                scan.Install.State == Installation.Verified && !scan.Tested ? "此版本尚未完整验证，仅展示所见事实。" : "仅检查已知组件，不更改任何设置。") + "    ·    选择一行查看详情";
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (IsDisposed) return;
+            snapshot = null; identity.Text = ""; heading.Text = "无法完成检查";
+            subtitle.Text = "未获得可靠结果，不代表应用未安装。"; count.Text = running.Text = "—";
+            footer.Text = "请检查本地规则文件后按 F5 重试。";
+            empty.Text = ex is IOException ? ex.Message : "无法读取或解析规则及系统状态：" + ex.GetType().Name;
+        }
+        finally
+        {
+            if (!IsDisposed) { refresh.Enabled = true; refresh.Text = "重新检查"; foreach (var b in Tabs) b.Enabled = true; RenderList(); }
+        }
+    }
+    private void ShowIdentity()
+    {
+        if (snapshot is not { } s) return;
+        Details(s.Name + " · 安装详情", $"{s.Install.Note}\n\n版本：{s.Install.Version ?? "无法确认"}\n安装位置：{s.Install.Root ?? "无法确认"}\n\n本程序仅读取规则指定的本地信息。启动配置不代表实际启动历史。进程数和运行中的服务数分别展示，不将服务宿主的其他服务算入应用。");
+    }
+    private void Details(string caption, string details)
+    {
+        using var dialog = new Form
+        {
+            Text = caption,
+            ShowInTaskbar = false,
+            StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(Px(590), Px(275)),
+            MinimizeBox = false,
+            MaximizeBox = false,
+            BackColor = Color.White,
+            Padding = new Padding(Px(22))
+        };
+        var close = new Button { Text = "关闭", Dock = DockStyle.Bottom, Height = Px(36), DialogResult = DialogResult.OK, Font = footer.Font };
+        dialog.Controls.Add(new TextBox
+        {
+            Multiline = true,
+            Dock = DockStyle.Fill,
+            ReadOnly = true,
+            BorderStyle = BorderStyle.None,
+            Text = details.ReplaceLineEndings(Environment.NewLine),
+            ScrollBars = ScrollBars.Vertical,
+            BackColor = Color.White,
+            ForeColor = Ink,
+            Font = footer.Font
+        });
+        dialog.Controls.Add(close); dialog.AcceptButton = dialog.CancelButton = close; dialog.Shown += (_, _) => close.Focus(); dialog.ShowDialog(this);
+    }
+    private void RenderList()
+    {
+        list.SuspendLayout();
+        foreach (var child in list.Controls.Cast<Control>().ToArray()) { list.Controls.Remove(child); if (child != empty) child.Dispose(); }
+        list.AutoScrollPosition = Point.Empty;
+        startupTab.Text = $"入口检查   {snapshot?.Entries.Length}";
+        processTab.Text = $"运行组件   {snapshot?.Processes.Length + snapshot?.ServicesRunning}";
+        notesTab.Text = $"核验提示   {snapshot?.Warnings.Length + snapshot?.Uncertain}";
+        for (int i = 0; i < Tabs.Length; i++)
+        {
+            Tabs[i].BackColor = tab == i ? Color.White : Paper; Tabs[i].ForeColor = tab == i ? Teal : Muted;
+        }
+        if (snapshot is { } s)
+        {
+            empty.Text = tab switch { 0 => "没有可展示的入口", 1 => "未发现可确认归属的运行组件", _ => "本次未发现入口冲突或读取限制" };
+            if (tab is 0 or 2) foreach (var entry in s.Entries)
+            {
+                if (tab == 2 && entry.Status is not (Startup.Unknown or Startup.Mismatch)) continue;
+                var (badge, tone) = entry.Status switch
+                {
+                    Startup.Enabled => ("已启用", Teal),
+                    Startup.Disabled => ("已禁用", Muted),
+                    Startup.Manual => ("手动", Muted),
+                    Startup.Missing => ("未发现", Muted),
+                    Startup.Mismatch => ("归属不符", Amber),
+                    _ => ("未确认", Amber)
+                };
+                var hint = entry.Kind == "登录启动" && entry.Status == Startup.Enabled ? "用户登录时可启动应用" : entry.Details.Split('\n')[0];
+                AddRow(entry.Kind, entry.Label, hint, badge, tone, $"{entry.Kind}  ·  {badge}\n{entry.Name}\n\n{entry.Details}");
+            }
+            if (tab == 1)
+            {
+                foreach (var proc in s.Processes)
+                    AddRow("进程", proc.Label, proc.File, "PID " + proc.Pid, Teal, $"{proc.File}  ·  PID {proc.Pid}\n\n{proc.Path}");
+                foreach (var service in s.Entries.Where(e => e.Running == true))
+                    AddRow(service.Kind, service.Label, service.Name, "运行中", Teal, service.Name + "\n\n" + service.Details);
+            }
+            if (tab == 2) foreach (var note in s.Warnings) AddRow("提示", "读取或归属受限", note, "未计入", Amber, note);
+        }
+        if (list.Controls.Count == 0) list.Controls.Add(empty);
+        LayoutRows(); list.ResumeLayout(true); LayoutRows();
+    }
+    private void AddRow(string kind, string label, string hint, string badge, Color tone, string detail)
+    {
+        var row = new Row(kind, label, hint, badge, tone, heading: refresh.Font, body: footer.Font);
+        row.Click += (_, _) => Details(label, detail); list.Controls.Add(row);
+    }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { logo.Image?.Dispose(); empty.Dispose(); foreach (var font in fonts) font.Dispose(); }
+        base.Dispose(disposing);
+    }
+    private sealed class Row : Button
+    {
+        private readonly string kind, label, hint, badge;
+        private readonly Color tone;
+        private readonly Font heading;
+        public Row(string kind, string label, string hint, string badge, Color tone, Font heading, Font body)
+        {
+            this.kind = kind; this.label = label; this.hint = hint; this.badge = badge; this.tone = tone; this.heading = heading;
+            Font = body; Cursor = Cursors.Hand; TabStop = true; FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0;
+            AccessibleName = $"{kind}，{label}，{hint}，{badge}，详情"; DoubleBuffered = true;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            int D(int n) => (int)Math.Round(n * DeviceDpi / 96.0);
+            g.Clear(ClientRectangle.Contains(PointToClient(MousePosition)) || Focused ? Color.FromArgb(238, 247, 247) : Color.White);
+            void Draw(string t, Font f, Color c, int x, int y, int w, int h) => TextRenderer.DrawText(g, t, f, new Rectangle(x, D(y), w, D(h)), c,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            Draw(kind, Font, Muted, D(19), 0, D(82), 68);
+            Draw(label, heading, Ink, D(109), 10, Width - D(255), 24);
+            Draw(hint, Font, Muted, D(109), 34, Width - D(255), 22);
+            Draw(badge, heading, tone, Width - D(130), 0, D(100), 68);
+            using var line = new Pen(RuleLine); g.DrawLine(line, D(20), Height - 1, Width - D(20), Height - 1);
+            using var arrow = new Pen(Muted, D(2)); g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.DrawLines(arrow, new Point[] { new(Width - D(27), D(30)), new(Width - D(22), D(35)), new(Width - D(27), D(40)) });
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle);
+        }
+    }
+}

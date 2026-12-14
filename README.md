@@ -4,7 +4,23 @@
 
 **[项目方案 v0.2](docs/roadmap.md) · [当前开发任务 M1](docs/m1.md)**
 
-路线：只读桌面 Demo → 启动管理与恢复 → 主动启动和退出闭环 → 可选登录守护。当前仅有实验工具和方案，尚未交付桌面程序。历史实验记录不是发布承诺。目标是免费、框架开源，正式应用知识库独立维护且不公开；开源许可证待选。
+路线：只读桌面 Demo → 启动管理与恢复 → 主动启动和退出闭环 → 可选登录守护。当前已实现 M1 只读桌面程序，不会禁用自启或清理进程。历史实验记录不是发布承诺。目标是免费、框架开源，正式应用知识库独立维护且不公开；开源许可证待选。
+
+## M1 桌面程序
+
+Windows 11 x64，.NET 10 SDK（版本见 `global.json`）。在项目根目录运行：
+
+```powershell
+dotnet test BTM.slnx -c Release
+dotnet run --project src/BTM.App -- --example
+# 构建无需另装运行时的本地目录（使用新目录，不覆盖旧包）
+.\tools\publish.ps1 -DirectoryName BTM-Example
+.\artifacts\BTM-Example\BTM.exe --example
+```
+
+`--example` 为明确标注的合成演示，不扫描本机。真实扫描需要在 EXE 旁放置 `rules/app.json`，可参考 `samples/example.json` 自行编写，或构建时指定 `-RuleFile`。双击 `BTM.exe` 启动，F5 刷新，选择一行查看证据，关窗即退出。缺少规则时提示错误，不自动退回演示。`--report` 将一次性扫描结果写到重定向的标准输出（含本机路径及 PID，不要公开）。
+
+仅核对指定的卸载记录、常用安装位置、当前用户 Run、计划任务、服务及同名进程。按路径和本地 Authenticode 签名核验身份，不联网查吊销状态。入口状态是当前配置，不保证实际触发；未计入组件不等于不存在。仅用于帮助用户理解，不作为修改系统或结束进程的授权依据。
 
 ## 只读实验工具
 
