@@ -6,7 +6,7 @@ using Microsoft.Win32;
 namespace BTM.App;
 
 // The public build and external scan profiles grant no write capabilities.
-internal sealed record LabProfile(string Sid, string Version, Rule Rule)
+internal sealed record LabProfile(string Sid, string Version, Rule Rule, SessionRule Session)
 {
     private static readonly Lazy<LabProfile?> Embedded = new(Read);
     public static LabProfile? Current => Embedded.Value;
@@ -32,7 +32,12 @@ internal sealed record LabProfile(string Sid, string Version, Rule Rule)
         var version = System.Version.Parse(root.GetProperty("version").GetString()!).ToString();
         var sid = new SecurityIdentifier(root.GetProperty("sid").GetString()!).Value;
         if (rule.Services.Count(s => s.Hosted) != 1 || rule.Run.Target != rule.Main) throw new InvalidDataException("实验配置未核准");
-        return new(sid, version, rule);
+        var session = root.GetProperty("session").Deserialize<SessionRule>(new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true
+        }) ?? throw new InvalidDataException("缺少会话规则");
+        session.Validate(rule);
+        return new(sid, version, rule, session);
     }
 }
 

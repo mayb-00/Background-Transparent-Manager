@@ -25,6 +25,8 @@ internal sealed class WindowsInventory(Rule rule)
         foreach (var service in rule.Services)
             entries.Add(Read("系统服务", service.Name, service.Label, () => ScanService(service)));
         var instances = FindProcesses();
+        if (LabProfile.Current is { } lab && lab.Rule == rule && install is { Root: not null, Version: not null } &&
+            UpdateReason(lab.Session, install.Root, install.Version) is string reason) warnings.Add(reason);
         if (install.State == Installation.NotFound && (entries.Any(e => e.Status != Startup.Missing) || warnings.Count > 0))
             install = new(Installation.Uncertain, null, null, "存在未核验的组件或读取限制，无法确认是否已安装");
         var tested = install.State == Installation.Verified && rule.TestedVersions.Contains(install.Version);
@@ -184,6 +186,24 @@ internal sealed class WindowsInventory(Rule rule)
         };
         var state = running switch { true => "运行中", false => "已停止", _ => "状态未知" };
         return (mode, $"{detail}  ·  {state}\n{image}" + (service.Hosted ? $"\nServiceDll：{expected}" : ""), running);
+    }
+
+    private string? UpdateReason(SessionRule session, string root, string version)
+    {
+        try
+        {
+            var config = new FileInfo(Path.Combine(root, session.Config));
+            if (config.Length > 65536 || config.Attributes.HasFlag(FileAttributes.ReparsePoint)) return SessionPolicy.Unknown;
+            var staged = Directory.EnumerateFileSystemEntries(root, session.Staged).Any();
+            foreach (var file in session.Updaters)
+            {
+                var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file));
+                foreach (var p in processes) p.Dispose();
+                if (processes.Length != 0) return SessionPolicy.UpdateReason(File.ReadAllText(config.FullName), rule.UninstallKey, version, staged, true);
+            }
+            return SessionPolicy.UpdateReason(File.ReadAllText(config.FullName), rule.UninstallKey, version, staged, false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return SessionPolicy.Unknown; }
     }
 
     private Instance[] FindProcesses()

@@ -18,6 +18,7 @@ internal sealed class StartupSettings(LabProfile profile) : ISettings
     {
         var scan = new WindowsInventory(Rule).Scan();
         if (!profile.Eligible(scan)) throw new InvalidOperationException("仅允许已核准测试机、账号和版本。");
+        if (scan.Warnings.Length > 0) throw new InvalidOperationException(string.Join("\n", scan.Warnings));
         return scan;
     }
     private string Stamp(AppSnapshot scan) => string.Join('|', profile.Sid, scan.Install.Root, scan.Install.Version,

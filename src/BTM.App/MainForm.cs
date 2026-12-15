@@ -9,7 +9,10 @@ internal sealed class MainForm : Form
         Teal = Color.FromArgb(0, 110, 95), Paper = Color.FromArgb(244, 247, 249), RuleLine = Color.FromArgb(222, 231, 235),
         Amber = Color.FromArgb(155, 80, 10), Navy = Color.FromArgb(12, 51, 65), Mint = Color.FromArgb(94, 234, 197);
     private readonly bool example;
-    private readonly Button manage = new();
+    private readonly Button manage = new(), launch = new();
+    private readonly CancellationTokenSource lifetime = new();
+    private bool observing;
+    private string sessionNote = "";
     private bool managing;
     private readonly Sandbox sandbox = new();
     private readonly Button refresh = new(), startupTab = new(), processTab = new(), notesTab = new(), identity = new();
@@ -41,13 +44,16 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  M2 启动管理预览" + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  M3 按需运行实验版" + (example ? "（模拟）" : "");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Paper; ForeColor = Ink; DoubleBuffered = true; StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
         logo.Image = Icon?.ToBitmap();
         LabelStyle(title, 21, Ink, true); title.Text = "后台透明管家";
         LabelStyle(status, 13, Muted); status.Text = example ? "模拟数据  /  不读取本机" : "本机检查  /  只读";
+        ButtonStyle(launch, "启动应用", Teal, Color.White); launch.Visible = false;
+        launch.Click += async (_, _) => await StartSession();
+        FormClosing += (_, _) => lifetime.Cancel();
         ButtonStyle(manage, "查看方案", Navy, Color.White); manage.Enabled = false;
         manage.Click += async (_, _) => await Manage();
         ButtonStyle(refresh, "重新检查", Teal, Color.White); refresh.Click += async (_, _) => await RefreshData();
@@ -65,7 +71,7 @@ internal sealed class MainForm : Form
             int index = i;
             var b = Tabs[i]; ButtonStyle(b, "", Paper, Muted); b.Click += (_, _) => { tab = index; RenderList(); };
         }
-        Controls.AddRange([logo, title, status, refresh, manage, summary, startupTab, processTab, notesTab, list, footer]);
+        Controls.AddRange([logo, title, status, refresh, manage, launch, summary, startupTab, processTab, notesTab, list, footer]);
         Shown += async (_, _) => await RefreshData();
         ready = true;
         MinimumSize = SizeFromClientSize(new Size(Px(700), Px(455)));
@@ -91,6 +97,7 @@ internal sealed class MainForm : Form
         running.SetBounds(inner - Px(136), count.Top, Px(130), count.Height);
         runningLabel.SetBounds(running.Left, countLabel.Top, Px(132), countLabel.Height);
         for (int i = 0; i < Tabs.Length; i++) Tabs[i].SetBounds(margin + Px(132 * i), Px(229), Px(132), Px(40));
+        launch.SetBounds(w - margin - Px(142), Px(228), Px(142), Px(37));
         list.SetBounds(margin, Px(269), inner, Math.Max(Px(80), ClientSize.Height - Px(319)));
         footer.SetBounds(margin, list.Bottom + Px(6), inner, Px(35));
         LayoutRows();
@@ -108,6 +115,22 @@ internal sealed class MainForm : Form
     {
         if (keyData != Keys.F5) return base.ProcessCmdKey(ref msg, keyData);
         if (refresh.Enabled) refresh.PerformClick(); return true;
+    }
+    private async Task StartSession()
+    {
+        if (observing || managing || example || LabProfile.Current is not { IsLab: true } profile) return;
+        if (MessageBox.Show(this, $"以普通权限启动{profile.Rule.DisplayName}，本次会话请保持管家打开。\n\n主程序和托盘正常结束后，管家将尝试关闭本次启动的桌宠与守护组件。无窗口或无响应时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n同意本次启动与退出清理？", "按需运行", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        observing = true; launch.Enabled = manage.Enabled = false;
+        var progress = new Progress<string>(text => { if (observing && !IsDisposed) footer.Text = sessionNote = text; });
+        var token = lifetime.Token;
+        try { sessionNote = await Task.Run(() => new ManagedSession(profile).Run(progress, token), token); }
+        catch (OperationCanceledException) { sessionNote = "会话观察已停止。"; }
+        catch (Exception ex) { sessionNote = "本次观察暂停：" + ex.Message; }
+        finally
+        {
+            observing = false;
+            if (!IsDisposed && !token.IsCancellationRequested) await RefreshData();
+        }
     }
     private async Task Manage()
     {
@@ -135,7 +158,7 @@ internal sealed class MainForm : Form
     }
     private async Task RefreshData()
     {
-        manage.Enabled = false;
+        manage.Enabled = launch.Enabled = false;
         refresh.Enabled = false; refresh.Text = "检查中…"; identity.Enabled = false;
         foreach (var b in Tabs) b.Enabled = false;
         footer.Text = "正在核验本地安装记录、启动入口和进程…";
@@ -147,7 +170,10 @@ internal sealed class MainForm : Form
             if (example) scan = sandbox.Render(scan);
             snapshot = scan;
             (status.Text, manage.Text) = example ? (sandbox.Managed ? ("模拟 · 已设置", "解除管理") : ("模拟 · 未管理", "开启管理")) : ManagementDialog.State(scan);
-            manage.Enabled = true;
+            launch.Visible = !example && LabProfile.Current is { IsLab: true } && manage.Text == "解除管理";
+            launch.Text = observing ? "正在观察" : "启动" + scan.Name;
+            launch.Enabled = !observing && scan.Processes.Length == 0 && SessionPolicy.Block(scan, true) == null && LabProfile.Current?.Eligible(scan) == true;
+            manage.Enabled = !observing && (!launch.Visible || scan.Warnings.Length == 0);
             identity.Enabled = true; identity.Text = $"{scan.Name}   {scan.Install.Version}    ·    安装详情  ›";
             heading.Text = scan.Heading; subtitle.Text = scan.Summary;
             count.Text = scan.Install.State == Installation.NotFound ? "—" : $"{scan.Enabled} 项";
@@ -166,7 +192,12 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            if (!IsDisposed) { refresh.Enabled = true; refresh.Text = "重新检查"; foreach (var b in Tabs) b.Enabled = true; RenderList(); }
+            if (!IsDisposed)
+            {
+                if (snapshot?.Warnings.FirstOrDefault() is string warning) footer.Text = warning;
+                else if (snapshot != null && sessionNote != "") footer.Text = sessionNote;
+                refresh.Enabled = true; refresh.Text = "重新检查"; foreach (var b in Tabs) b.Enabled = true; RenderList();
+            }
         }
     }
     private void ShowIdentity()
