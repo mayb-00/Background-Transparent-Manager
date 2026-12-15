@@ -26,6 +26,17 @@ public static class Policy
         Slot.Preload => "本机：预热服务由自动改为手动，仍可按需启动",
         _ => throw new InvalidDataException()
     };
+    // The same ownership mask drives the confirmation and the writes. An interrupted
+    // apply may not have reached every entry; a partially restored entry is no longer ours.
+    public static IEnumerable<Change> PendingRestore(Backup backup) => backup.Plan.Changes
+        .Take(backup.Attempted).Reverse().Where(c => (backup.Released & (1 << (int)c.Slot)) == 0);
+    public static string DescribeRestore(Change c) => c.Slot switch
+    {
+        Slot.Login => "当前用户：恢复原 Run 登录项及原始值类型",
+        Slot.Scheduled => "本机：重新启用原计划任务，保留原触发器",
+        Slot.Preload => "本机：将预热服务从手动恢复为自动启动",
+        _ => throw new InvalidDataException()
+    };
     public static Plan Make(string installation, Setting login, Setting task, Setting service)
     {
         var changes = new List<Change>();
@@ -103,10 +114,9 @@ public sealed class Transaction(ISettings settings, IJournal journal)
         b = b with { Phase = Phase.Restoring };
         Store(b);
         var errors = new List<string>();
-        foreach (var c in b.Plan.Changes.Take(b.Attempted).Reverse())
+        foreach (var c in Policy.PendingRestore(b))
         {
             int flag = 1 << (int)c.Slot;
-            if ((b.Released & flag) != 0) continue; // no longer owned, even if later changed again
             try
             {
                 Check(b.Plan);

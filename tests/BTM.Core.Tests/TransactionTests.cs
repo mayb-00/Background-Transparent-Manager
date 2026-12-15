@@ -9,6 +9,18 @@ public class TransactionTests
     private static Setting TaskState => new("enabled", "task-xml");
     private static Setting Auto => new("auto", "service-config");
     private static Plan Plan => Policy.Make("install", Login, TaskState, Auto);
+    [Fact]
+    public void RecoveryPreviewReflectsOnlyOutstandingWritesInReverseOrder()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var b = new Backup(Plan, now, Phase.Applying, 2, now);
+        Assert.Equal([Slot.Scheduled, Slot.Login], Policy.PendingRestore(b).Select(c => c.Slot));
+        var retry = b with { Phase = Phase.Restoring, Released = 1 << (int)Slot.Scheduled };
+        Assert.Equal(Slot.Login, Assert.Single(Policy.PendingRestore(retry)).Slot);
+        Assert.Empty(Policy.PendingRestore(b with { Attempted = 0 }));
+        Assert.Contains("重新启用", Policy.DescribeRestore(Plan.Changes[1]));
+        Assert.Contains("恢复为自动", Policy.DescribeRestore(Plan.Changes[2]));
+    }
     private sealed class Memory : ISettings, IJournal
     {
         public Setting[] Values = [Login, TaskState, Auto];

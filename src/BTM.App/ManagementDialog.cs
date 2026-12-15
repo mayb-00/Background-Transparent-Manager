@@ -42,6 +42,8 @@ internal static class ManagementDialog
         using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--manage") { UseShellExecute = true, Verb = "runas" })
             ?? throw new InvalidOperationException("无法启动授权窗口");
         await process.WaitForExitAsync();
+        if (process.ExitCode == 5) throw new UnauthorizedAccessException("授权账号或测试环境不匹配，没有执行修改。");
+        if (process.ExitCode is not (0 or 1 or 2)) throw new InvalidOperationException("管理窗口意外结束，请重新检查配置与恢复状态。");
     }
 
     // Elevated instance accepts no caller-specified values, paths, or operation. Build
@@ -64,9 +66,12 @@ internal static class ManagementDialog
             var plan = restore ? b!.Plan : settings.Prepare();
             if (plan.Changes.Length == 0) throw new InvalidOperationException("没有需要调整的启动入口。");
             var caption = restore ? "解除管理并恢复" : "开启启动管理";
-            var details = string.Join("\n", plan.Changes.Select(c => "• " + Policy.Describe(c)));
-            var note = restore ? "以下是原管理方案。将逆序撤回已尝试的变更，外部冲突会保留并提示。" : "将先备份，再逐项写入和核验。失败时尝试恢复。";
-            if (MessageBox.Show($"{profile.Rule.DisplayName} {profile.Version}  ·  测试机\n\n{note}\n{details}\n\n{Scope}\n\n确认{caption}？", caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
+            var actions = restore ? Policy.PendingRestore(b!).Select(Policy.DescribeRestore) : plan.Changes.Select(Policy.Describe);
+            var details = string.Join("\n", actions.Select(action => "• " + action));
+            if (details.Length == 0) details = "没有待撤回的项目，仅完成恢复记录。";
+            var note = restore ? $"备份时间：{b!.Started.LocalDateTime:yyyy-MM-dd HH:mm:ss}。逐项核对，外部冲突不会被覆盖。" : "将先备份，再逐项写入和核验。失败时尝试恢复。";
+            var impact = restore ? "恢复后，应用可能再次随系统或定时启动。机器级设置可能影响其他用户。" : Scope;
+            if (MessageBox.Show($"{profile.Rule.DisplayName} {profile.Version}  ·  测试机\n\n{note}\n{details}\n\n{impact}\n\n确认{caption}？", caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
             if (restore) transaction.Restore();
             else
             {

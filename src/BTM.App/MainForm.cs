@@ -122,6 +122,11 @@ internal sealed class MainForm : Form
             return;
         }
         if (manage.Text == "查看方案") { Details("启动管理 · 只读", ManagementDialog.Preview(snapshot)); return; }
+        if (manage.Text == "开启管理" && Policy.Block(snapshot) is string reason)
+        {
+            MessageBox.Show(this, reason + "\n\n处理后请点击「重新检查」。", "暂不接管", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
         managing = true; manage.Enabled = refresh.Enabled = false;
         try { await ManagementDialog.OpenAsync(); }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { MessageBox.Show(this, "已取消授权，未执行操作。"); }
