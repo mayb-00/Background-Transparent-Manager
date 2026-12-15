@@ -12,6 +12,7 @@ internal sealed class MainForm : Form
     private readonly Button manage = new(), launch = new();
     private readonly CancellationTokenSource lifetime = new();
     private bool observing;
+    private int scanSequence;
     private string sessionNote = "";
     private bool managing;
     private readonly Sandbox sandbox = new();
@@ -44,7 +45,7 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  M3 按需运行实验版" + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Paper; ForeColor = Ink; DoubleBuffered = true; StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
@@ -118,14 +119,22 @@ internal sealed class MainForm : Form
     }
     private async Task StartSession()
     {
-        if (observing || managing || example || LabProfile.Current is not { IsLab: true } profile) return;
-        if (MessageBox.Show(this, $"以普通权限启动{profile.Rule.DisplayName}，本次会话请保持管家打开。\n\n主程序和托盘正常结束后，管家将尝试关闭本次启动的桌宠与守护组件。无窗口或无响应时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n同意本次启动与退出清理？", "按需运行", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        if (observing || managing || example || snapshot == null || LabProfile.Current is not { CanManage: true } profile) return;
+        var helper = ManagedSession.Candidate(profile, snapshot) ? snapshot.Processes[0] : null;
+        var prior = helper == null ? "" : $"启动前：将核对并结束原计划任务留下的 {helper.File}（PID {helper.Pid}）。身份不符则取消。\n\n";
+        if (MessageBox.Show(this, prior + $"以普通权限启动{profile.Rule.DisplayName}，本次会话请保持管家打开。\n\n主程序和托盘正常结束后，管家将尝试关闭本次启动的桌宠与守护组件。无窗口或无响应时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", "按需运行", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         observing = true; launch.Enabled = manage.Enabled = false;
-        var progress = new Progress<string>(text => { if (observing && !IsDisposed) footer.Text = sessionNote = text; });
+        var progress = new Progress<string>(text =>
+        {
+            if (!observing || IsDisposed) return;
+            footer.Text = sessionNote = text;
+            if (refresh.Enabled) refresh.PerformClick();
+        });
         var token = lifetime.Token;
-        try { sessionNote = await Task.Run(() => new ManagedSession(profile).Run(progress, token), token); }
-        catch (OperationCanceledException) { sessionNote = "会话观察已停止。"; }
-        catch (Exception ex) { sessionNote = "本次观察暂停：" + ex.Message; }
+        var session = new ManagedSession(profile);
+        try { sessionNote = await Task.Run(() => session.Run(progress, token, helper), token); }
+        catch (OperationCanceledException) { session.Trace("cancelled"); sessionNote = "会话观察已停止。"; }
+        catch (Exception ex) { session.Trace("paused " + ex.GetType().Name); sessionNote = "本次观察暂停：" + ex.Message; }
         finally
         {
             observing = false;
@@ -150,14 +159,16 @@ internal sealed class MainForm : Form
             MessageBox.Show(this, reason + "\n\n处理后请点击「重新检查」。", "暂不接管", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        managing = true; manage.Enabled = refresh.Enabled = false;
-        try { await ManagementDialog.OpenAsync(); }
+        managing = true; manage.Enabled = refresh.Enabled = launch.Enabled = false;
+        sessionNote = "";
+        try { await ManagementDialog.OpenAsync(manage.Text != "开启管理"); }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { MessageBox.Show(this, "已取消授权，未执行操作。"); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "授权未完成"); }
         finally { managing = false; if (!IsDisposed) await RefreshData(); }
     }
     private async Task RefreshData()
     {
+        var request = ++scanSequence;
         manage.Enabled = launch.Enabled = false;
         refresh.Enabled = false; refresh.Text = "检查中…"; identity.Enabled = false;
         foreach (var b in Tabs) b.Enabled = false;
@@ -166,13 +177,15 @@ internal sealed class MainForm : Form
         try
         {
             var scan = await Task.Run(() => Program.Load(example));
-            if (IsDisposed) return;
+            if (IsDisposed || request != scanSequence) return;
             if (example) scan = sandbox.Render(scan);
             snapshot = scan;
             (status.Text, manage.Text) = example ? (sandbox.Managed ? ("模拟 · 已设置", "解除管理") : ("模拟 · 未管理", "开启管理")) : ManagementDialog.State(scan);
-            launch.Visible = !example && LabProfile.Current is { IsLab: true } && manage.Text == "解除管理";
+            var profile = example ? null : LabProfile.Current;
+            launch.Visible = profile is { CanManage: true } && manage.Text == "解除管理";
             launch.Text = observing ? "正在观察" : "启动" + scan.Name;
-            launch.Enabled = !observing && scan.Processes.Length == 0 && SessionPolicy.Block(scan, true) == null && LabProfile.Current?.Eligible(scan) == true;
+            launch.Enabled = !observing && profile != null && (scan.Processes.Length == 0 || ManagedSession.Candidate(profile, scan)) &&
+                SessionPolicy.Block(scan, true) == null && profile.Eligible(scan);
             manage.Enabled = !observing && (!launch.Visible || scan.Warnings.Length == 0);
             identity.Enabled = true; identity.Text = $"{scan.Name}   {scan.Install.Version}    ·    安装详情  ›";
             heading.Text = scan.Heading; subtitle.Text = scan.Summary;
@@ -180,11 +193,12 @@ internal sealed class MainForm : Form
             countLabel.Text = scan.Uncertain > 0 ? $"启用 · {scan.Uncertain} 待核验" : "已启用自启入口";
             running.Text = scan.Activity is Activity.Uncertain or Activity.NotInstalled ? "—" : $"{scan.Processes.Length} / {scan.ServicesRunning}";
             footer.Text = $"{scan.Time:HH:mm:ss}  已检查    ·    " + (scan.Example ? "仅演示界面，不是本机状态" :
+                profile?.Host != null ? "本机实验版 · 关闭窗口不会撤销启动限制。" :
                 scan.Install.State == Installation.Verified && !scan.Tested ? "此版本尚未完整验证，仅展示所见事实。" : "仅检查已知组件，不更改任何设置。") + "    ·    选择一行查看详情";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (IsDisposed) return;
+            if (IsDisposed || request != scanSequence) return;
             snapshot = null; manage.Enabled = false; status.Text = "未确认"; identity.Text = ""; heading.Text = "无法完成检查";
             subtitle.Text = "未获得可靠结果，不代表应用未安装。"; count.Text = running.Text = "—";
             footer.Text = "请检查本地规则文件后按 F5 重试。";
@@ -192,7 +206,7 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            if (!IsDisposed)
+            if (!IsDisposed && request == scanSequence)
             {
                 if (snapshot?.Warnings.FirstOrDefault() is string warning) footer.Text = warning;
                 else if (snapshot != null && sessionNote != "") footer.Text = sessionNote;
@@ -203,7 +217,7 @@ internal sealed class MainForm : Form
     private void ShowIdentity()
     {
         if (snapshot is not { } s) return;
-        Details(s.Name + " · 安装详情", $"{s.Install.Note}\n\n版本：{s.Install.Version ?? "无法确认"}\n安装位置：{s.Install.Root ?? "无法确认"}\n\n本程序仅读取规则指定的本地信息。启动配置不代表实际启动历史。进程数和运行中的服务数分别展示，不将服务宿主的其他服务算入应用。");
+        Details(s.Name + " · 安装详情", $"{s.Install.Note}\n\n版本：{s.Install.Version ?? "无法确认"}\n安装位置：{s.Install.Root ?? "无法确认"}\n\n本次扫描仅读取规则指定的本地信息。启动配置不代表实际启动历史。进程数和运行中的服务数分别展示，不将服务宿主的其他服务算入应用。");
     }
     private void Details(string caption, string details)
     {

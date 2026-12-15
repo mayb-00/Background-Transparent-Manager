@@ -11,16 +11,33 @@ internal static class Program
     private static int Main(string[] args)
     {
         var example = args.Contains("--example");
-        if (args is ["--manage"])
+        if (args is ["--manage"] or ["--restore"])
         {
             ApplicationConfiguration.Initialize();
-            return ManagementDialog.Confirm();
+            return ManagementDialog.Confirm(args[0] == "--restore");
         }
-        if (args.Contains("--report"))
+        if (args.Contains("--report") || args is ["--check-host"])
         {
             using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
             try
             {
+                if (args is ["--check-host"])
+                {
+                    var profile = LabProfile.Current;
+                    if (profile?.Host is not { } host) throw new InvalidOperationException("本构建无宿主机授权。");
+                    host.Preflight(true);
+                    var scan = Load(false);
+                    var receipt = new MachineJournal().Load()!;
+                    var helper = false;
+                    if (ManagedSession.Candidate(profile, scan))
+                    {
+                        using var process = System.Diagnostics.Process.GetProcessById(scan.Processes[0].Pid);
+                        helper = new ManagedSession(profile).MatchesHelper(scan, scan.Processes[0], process,
+                            host.Recovery ? receipt.Started : DateTimeOffset.UtcNow);
+                    }
+                    output.WriteLine(JsonSerializer.Serialize(new { scan.Enabled, phase = receipt.Phase.ToString(), helper, scan.ServicesRunning }));
+                    return 0;
+                }
                 var options = new JsonSerializerOptions { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
                 output.WriteLine(JsonSerializer.Serialize(Load(example), options));
                 return 0;
@@ -28,7 +45,12 @@ internal static class Program
             catch (Exception ex) { output.WriteLine(JsonSerializer.Serialize(new { error = ex.Message })); return 1; }
         }
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(example));
+        try { Application.Run(new MainForm(example)); }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or InvalidDataException or JsonException)
+        {
+            MessageBox.Show(ex.Message, "无法初始化管家，请核对恢复包和本机规则", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return 1;
+        }
         return 0;
     }
 

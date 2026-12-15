@@ -46,6 +46,15 @@ public static class SessionPolicy
         return null;
     }
 
+    // A task-launched helper from before management is not a residual of the new
+    // session. The caller must explicitly consent to this exact observed instance.
+    public static bool ExistingHelper(Instance[] current, Instance? approved, string target,
+        string argument, string command, bool sameUser, int session, int desktop, long created, long managedSince) =>
+        approved is { Role: Role.Background } && current.Length == 1 && current[0] == approved &&
+        !string.IsNullOrWhiteSpace(argument) && string.Equals(approved.Path, target, StringComparison.OrdinalIgnoreCase) &&
+        created > 0 && created < managedSince && sameUser && session == desktop && desktop > 0 &&
+        Attribution.RunCommand(command, target, argument);
+
     public static bool CleanExit(int? mainCode, int? trayCode, TimeSpan apart) =>
         mainCode == 0 && trayCode == 0 && apart.Duration() <= TimeSpan.FromSeconds(15);
 

@@ -6,7 +6,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace BTM.App;
 
-// One user-issued launch. This is not a resident monitor and does not adopt existing instances.
+// One user-issued launch. Existing interactive sessions are never adopted.
 internal sealed class ManagedSession(LabProfile profile)
 {
     private readonly int desktop = Process.GetCurrentProcess().SessionId;
@@ -14,6 +14,48 @@ internal sealed class ManagedSession(LabProfile profile)
     private DateTimeOffset? transaction;
     private DateTime started, ended;
     private string root = "";
+    private readonly Guid session = Guid.NewGuid();
+
+    // Fixed diagnostic events only. Never write command lines, user identifiers or window titles.
+    internal void Trace(string step)
+    {
+        if (profile.Host == null) return;
+        try
+        {
+            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BTM", "Sessions");
+            Directory.CreateDirectory(dir);
+            File.AppendAllText(Path.Combine(dir, $"{session:N}.log"), $"{DateTimeOffset.Now:o} {step}\n");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    internal static bool Candidate(LabProfile profile, AppSnapshot scan) =>
+        scan.Processes is [{ Role: Role.Background } p] && scan.Install.Root != null &&
+        profile.Host != null && profile.Session.Residuals.Any(r => r.File == profile.Rule.Task.Target) &&
+        string.Equals(p.Path, Path.Combine(scan.Install.Root, profile.Rule.Task.Target), StringComparison.OrdinalIgnoreCase);
+
+    internal bool MatchesHelper(AppSnapshot scan, Instance approved, Process p, DateTimeOffset managedSince)
+    {
+        if (!Candidate(profile, scan) || p.HasExited || p.Id != approved.Pid || p.MainWindowHandle != IntPtr.Zero ||
+            !string.Equals(p.MainModule?.FileName, approved.Path, StringComparison.OrdinalIgnoreCase)) return false;
+        return SessionPolicy.ExistingHelper(scan.Processes, approved, Path.Combine(scan.Install.Root!, profile.Rule.Task.Target),
+            profile.Rule.Task.Arguments, CommandLine(p.Id), SameUser(p), p.SessionId, desktop,
+            p.StartTime.ToUniversalTime().Ticks, managedSince.UtcTicks);
+    }
+
+    private async Task ReleaseExisting(Instance approved, CancellationToken token)
+    {
+        using var p = Process.GetProcessById(approved.Pid);
+        _ = p.SafeHandle;
+        var current = Check();
+        if (!MatchesHelper(current, approved, p, transaction!.Value))
+            throw new InvalidOperationException("既有组件不符合计划任务的身份或时间条件，未处理。");
+        token.ThrowIfCancellationRequested();
+        p.Kill(entireProcessTree: false);
+        if (!p.WaitForExit(3000)) throw new InvalidOperationException("原有守护组件尚未退出。");
+        Trace("prior-helper-ended");
+        await Task.Delay(1500, token);
+    }
 
     private AppSnapshot Check()
     {
@@ -26,6 +68,7 @@ internal sealed class ManagedSession(LabProfile profile)
             !b.Plan.Installation.StartsWith($"{profile.Sid}|{root}|{profile.Version}|", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("管理记录已变化。");
         transaction = b.Started;
+        profile.Host?.RequireManaged();
         if (s.Warnings.Length > 0) throw new InvalidOperationException(string.Join("\n", s.Warnings));
         if (SessionPolicy.Block(s, true) is string reason) throw new InvalidOperationException(reason);
         return s;
@@ -56,29 +99,39 @@ internal sealed class ManagedSession(LabProfile profile)
         throw new InvalidOperationException("未确认本次启动的主程序和托盘，未接管退出。 ");
     }
 
-    public async Task<string> Run(IProgress<string> progress, CancellationToken token)
+    public async Task<string> Run(IProgress<string> progress, CancellationToken token, Instance? approvedHelper)
     {
         using var identity = WindowsIdentity.GetCurrent();
-        if (!profile.IsLab || desktop == 0 || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-            throw new InvalidOperationException("请在测试机桌面以普通用户权限打开管家。");
+        if (!profile.CanManage || desktop == 0 || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+            throw new InvalidOperationException("请在桌面以普通用户权限打开管家。");
+        Trace("session-request");
         var initial = Check();
+        if (approvedHelper != null && initial.Processes.Length != 0)
+        {
+            await ReleaseExisting(approvedHelper, token);
+            initial = Check();
+        }
         if (initial.Processes.Length != 0) throw new InvalidOperationException("存在其他运行组件，不能接管已有会话。");
         token.ThrowIfCancellationRequested();
         using var main = Process.Start(new ProcessStartInfo(Path.Combine(root, profile.Rule.Main))
         { WorkingDirectory = root, UseShellExecute = false }) ?? throw new InvalidOperationException("启动失败");
         started = main.StartTime.ToUniversalTime();
+        Trace("main-start");
         progress.Report("已启动，正在核对主程序与托盘…");
         using var tray = await ObserveTray(main, token);
+        Trace("tray-observed");
         progress.Report("本次会话中 · 收到托盘退出后会复查，关闭管家将停止观察");
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {
-            var both = Task.WhenAll(main.WaitForExitAsync(wait.Token), tray.WaitForExitAsync(wait.Token));
-            await Task.WhenAny(main.WaitForExitAsync(wait.Token), tray.WaitForExitAsync(wait.Token));
-            await both.WaitAsync(TimeSpan.FromSeconds(16), token);
+            var mainExit = main.WaitForExitAsync(wait.Token);
+            var trayExit = tray.WaitForExitAsync(wait.Token);
+            await Task.WhenAny(mainExit, trayExit);
+            await Task.WhenAll(mainExit, trayExit).WaitAsync(TimeSpan.FromSeconds(16), token);
         }
-        catch (TimeoutException) { return "主程序和托盘未一起结束，跳过清理。"; }
+        catch (TimeoutException) { Trace("exit-timeout"); return "主程序和托盘未一起结束，跳过清理。"; }
         finally { wait.Cancel(); }
+        Trace($"exit main={main.ExitCode} tray={tray.ExitCode} deltaMs={(long)(main.ExitTime - tray.ExitTime).TotalMilliseconds}");
         if (!SessionPolicy.CleanExit(main.ExitCode, tray.ExitCode, main.ExitTime - tray.ExitTime))
             return $"无法确认正常退出（主程序 {main.ExitCode}，托盘 {tray.ExitCode}），跳过清理。";
         ended = (main.ExitTime > tray.ExitTime ? main.ExitTime : tray.ExitTime).ToUniversalTime();
@@ -111,6 +164,7 @@ internal sealed class ManagedSession(LabProfile profile)
         }
         await Task.Delay(2000, token);
         var final = Check();
+        Trace($"verified cleaned={count} remaining={final.Processes.Length}");
         return final.Processes.Length == 0 ? $"本次会话结束，处理 {count} 个残留。复查未见已知组件。" :
             $"仍有 {final.Processes.Length} 个已知进程，不继续尝试，请检查详情。";
     }

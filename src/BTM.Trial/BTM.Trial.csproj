@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../BTM.Core/BTM.Core.csproj" />
-    <Compile Include="../BTM.App/WindowsApi.cs;../BTM.App/WindowsInventory.cs;../BTM.App/LabProfile.cs;../BTM.App/StartupSettings.cs" />
+    <Compile Include="../BTM.App/WindowsApi.cs;../BTM.App/WindowsInventory.cs;../BTM.App/LabProfile.cs;../BTM.App/StartupSettings.cs;../BTM.App/HostScope.cs" />
     <EmbeddedResource Condition="'$(TrialProfile)' != ''" Include="$(TrialProfile)" LogicalName="BTM.LabProfile.json" />
   </ItemGroup>
 </Project>

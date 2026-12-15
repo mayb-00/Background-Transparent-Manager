@@ -32,6 +32,26 @@ public class SessionTests
     public void MainAndTrayMustBothExitNormally(int? main, int? tray, int seconds, bool ok) =>
         Assert.Equal(ok, SessionPolicy.CleanExit(main, tray, TimeSpan.FromSeconds(seconds)));
     [Fact]
+    public void ExistingTaskHelperRequiresSeparateConsentAndUnchangedInstance()
+    {
+        const string path = @"C:\Example\helper.exe";
+        const string args = "--task";
+        var p = new Instance(20, "helper.exe", Role.Background, "helper", path);
+        bool Eligible(Instance[] current, Instance? approved, string parameters = args, bool owner = true, int session = 2, long created = 40) =>
+            SessionPolicy.ExistingHelper(current, approved, path, args, $"\"{path}\" {parameters}", owner, session, 2, created, 50);
+        Assert.True(Eligible([p], p));
+        Assert.False(Eligible([p], null));
+        Assert.False(Eligible([p with { Pid = 21 }], p));
+        Assert.False(Eligible([p, p with { Pid = 22 }], p));
+        Assert.False(Eligible([p], p, "--manual"));
+        Assert.False(Eligible([p], p, owner: false));
+        Assert.False(Eligible([p], p, session: 3));
+        Assert.False(Eligible([p], p, created: 50));
+        Assert.False(Eligible([p], p, created: 51));
+        var other = p with { Role = Role.Main };
+        Assert.False(Eligible([other], other));
+    }
+    [Fact]
     public void OnlyCurrentSessionAndExactBackgroundRole()
     {
         const string path = @"C:\Apps\Example\widget.exe";

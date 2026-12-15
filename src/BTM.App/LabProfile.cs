@@ -19,7 +19,10 @@ internal sealed record LabProfile(string Sid, string Version, Rule Rule, Session
             return user.User?.Value == Sid && (bios?.GetValue("SystemProductName") as string) == "VirtualBox";
         }
     }
-    public bool Eligible(AppSnapshot scan) => IsLab && scan.Install.Version == Version && scan.Install.State == Installation.Verified &&
+    internal HostScope? Host { get; private set; }
+    internal bool CanManage => Host != null || IsLab;
+    public bool Eligible(AppSnapshot scan) => Host?.Authorized(scan) ?? LabEligible(scan);
+    private bool LabEligible(AppSnapshot scan) => IsLab && scan.Install.Version == Version && scan.Install.State == Installation.Verified &&
         new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }.Any(folder =>
             string.Equals(Path.Combine(Environment.GetFolderPath(folder), Rule.DefaultFolder), scan.Install.Root, StringComparison.OrdinalIgnoreCase));
     private static LabProfile? Read()
@@ -37,7 +40,11 @@ internal sealed record LabProfile(string Sid, string Version, Rule Rule, Session
             RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true
         }) ?? throw new InvalidDataException("缺少会话规则");
         session.Validate(rule);
-        return new(sid, version, rule, session);
+        var profile = new LabProfile(sid, version, rule, session);
+#if HOST_DEMO
+        profile.Host = new HostScope(profile);
+#endif
+        return profile;
     }
 }
 

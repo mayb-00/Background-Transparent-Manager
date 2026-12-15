@@ -10,7 +10,7 @@ internal static class ManagementDialog
     internal static (string Status, string Button) State(AppSnapshot scan)
     {
         if (scan.Example || LabProfile.Current is not { } profile) return (scan.Example ? "模拟数据" : "扫描版", "查看方案");
-        if (!profile.IsLab) return ("本机只读预览", "查看方案");
+        if (!profile.CanManage || (profile.Host != null && !profile.Eligible(scan))) return ("本机只读预览", "查看方案");
         var saved = new MachineJournal().Load();
         if (saved is { Phase: Phase.Managed }) return (scan.Enabled == 0 && scan.Uncertain == 0 && profile.Eligible(scan) && scan.Warnings.Length == 0 ? "已设置 · 未守护" : "配置需复核", "解除管理");
         if (saved is { Phase: not Phase.Restored }) return ("恢复未完成", "继续恢复");
@@ -37,20 +37,20 @@ internal static class ManagementDialog
         }
         return text + "\n" + (reasons == null ? "" : reasons + "\n") + Scope + "\n\n仅核准的虚拟机、用户和版本可执行。当前预览没有修改任何配置。";
     }
-    internal static async Task OpenAsync()
+    internal static async Task OpenAsync(bool restore)
     {
-        using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--manage") { UseShellExecute = true, Verb = "runas" })
+        using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, restore ? "--restore" : "--manage") { UseShellExecute = true, Verb = "runas", WorkingDirectory = Environment.SystemDirectory })
             ?? throw new InvalidOperationException("无法启动授权窗口");
         await process.WaitForExitAsync();
         if (process.ExitCode == 5) throw new UnauthorizedAccessException("授权账号或测试环境不匹配，没有执行修改。");
         if (process.ExitCode is not (0 or 1 or 2)) throw new InvalidOperationException("管理窗口意外结束，请重新检查配置与恢复状态。");
     }
 
-    // Elevated instance accepts no caller-specified values, paths, or operation. Build
+    // Elevated instance accepts no caller-specified values or paths. Build
     // its own fresh plan from the embedded lab profile and require local confirmation.
-    internal static int Confirm()
+    internal static int Confirm(bool requestedRestore)
     {
-        if (LabProfile.Current is not { IsLab: true } profile) return 5;
+        if (LabProfile.Current is not { CanManage: true } profile) return 5;
         using var identity = WindowsIdentity.GetCurrent();
         if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return 5;
         using var gate = new Mutex(false, @"Global\BTM.M2.StartupTransaction");
@@ -63,6 +63,8 @@ internal static class ManagementDialog
             var transaction = new Transaction(settings, journal);
             var b = journal.Load();
             bool restore = b is { Phase: not Phase.Restored };
+            if (restore != requestedRestore) throw new InvalidOperationException("管理状态已变化，请先重新检查。");
+            profile.Host?.Preflight(true);
             var plan = restore ? b!.Plan : settings.Prepare();
             if (plan.Changes.Length == 0) throw new InvalidOperationException("没有需要调整的启动入口。");
             var caption = restore ? "解除管理并恢复" : "开启启动管理";
@@ -71,8 +73,10 @@ internal static class ManagementDialog
             if (details.Length == 0) details = "没有待撤回的项目，仅完成恢复记录。";
             var note = restore ? $"备份时间：{b!.Started.LocalDateTime:yyyy-MM-dd HH:mm:ss}。逐项核对，外部冲突不会被覆盖。" : "将先备份，再逐项写入和核验。失败时尝试恢复。";
             var impact = restore ? "恢复后，应用可能再次随系统或定时启动。机器级设置可能影响其他用户。" : Scope;
-            if (MessageBox.Show($"{profile.Rule.DisplayName} {profile.Version}  ·  测试机\n\n{note}\n{details}\n\n{impact}\n\n确认{caption}？", caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
-            if (restore) transaction.Restore();
+            var target = profile.Host == null ? "测试机" : "本机 · 设置将持续生效，解除管理才会恢复";
+            if (MessageBox.Show($"{profile.Rule.DisplayName} {profile.Version}  ·  {target}\n\n{note}\n{details}\n\n{impact}\n\n确认{caption}？", caption, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
+            if (profile.Host is { } host) host.Change(restore);
+            else if (restore) transaction.Restore();
             else
             {
                 var fresh = settings.Prepare();
