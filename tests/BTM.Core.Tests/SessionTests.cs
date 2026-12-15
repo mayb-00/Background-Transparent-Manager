@@ -31,6 +31,23 @@ public class SessionTests
     [InlineData(0, 0, -30, false)]
     public void MainAndTrayMustBothExitNormally(int? main, int? tray, int seconds, bool ok) =>
         Assert.Equal(ok, SessionPolicy.CleanExit(main, tray, TimeSpan.FromSeconds(seconds)));
+    [Theory]
+    [InlineData(1, 1, 0, 759, true)]
+    [InlineData(1, 1, 0, 3439, true)]
+    [InlineData(null, 1, 0, 759, false)]
+    [InlineData(1, 1, 0, -759, false)]
+    [InlineData(1, 1, 0, 0, false)]
+    [InlineData(1, 1, 0, 5001, false)]
+    [InlineData(1, 1, 1, 759, false)]
+    [InlineData(1, 2, 0, 759, false)]
+    [InlineData(-1, -1, 0, 759, false)]
+    public void TrayFirstPatternOnlyPermitsPrompt(int? configured, int main, int tray, int ms, bool expected)
+    {
+        var delta = TimeSpan.FromMilliseconds(ms);
+        Assert.Equal(expected, SessionPolicy.MayAsk(configured, main, tray, delta));
+        Assert.False(SessionPolicy.CleanExit(main, tray, delta));
+    }
+
     [Fact]
     public void ExistingTaskHelperRequiresSeparateConsentAndUnchangedInstance()
     {

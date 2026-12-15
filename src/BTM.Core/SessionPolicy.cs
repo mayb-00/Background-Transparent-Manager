@@ -3,12 +3,13 @@ using System.Text.Json;
 namespace BTM.Core;
 
 public sealed record Residual(string File, string Argument);
-public sealed record SessionRule(string Config, string Staged, string[] Updaters, Residual[] Residuals)
+public sealed record SessionRule(string Config, string Staged, string[] Updaters, Residual[] Residuals,
+    int? ConfirmAfterTrayCode = null)
 {
     public void Validate(Rule app)
     {
         static bool Leaf(string s) => !string.IsNullOrWhiteSpace(s) && s == Path.GetFileName(s) && s.IndexOfAny(['/', '\\', ':']) < 0;
-        if (!Leaf(Config) || !Config.EndsWith(".json") || !Leaf(Staged) || !Staged.EndsWith(".exe") ||
+        if (ConfirmAfterTrayCode is <= 0 or > 255 || !Leaf(Config) || !Config.EndsWith(".json") || !Leaf(Staged) || !Staged.EndsWith(".exe") ||
             Updaters.Any(f => !Leaf(f) || !f.EndsWith(".exe")) || Residuals.Length is 0 or > 8 ||
             Residuals.Any(r => !app.Programs.Any(p => p.File == r.File && p.Role == Role.Background) ||
                 string.IsNullOrWhiteSpace(r.Argument) || r.Argument.Any(char.IsControl)) ||
@@ -57,6 +58,11 @@ public static class SessionPolicy
 
     public static bool CleanExit(int? mainCode, int? trayCode, TimeSpan apart) =>
         mainCode == 0 && trayCode == 0 && apart.Duration() <= TimeSpan.FromSeconds(15);
+
+    // This is only permission to ask, not evidence of intentional exit.
+    public static bool MayAsk(int? configured, int main, int tray, TimeSpan mainAfterTray) =>
+        configured is > 0 and <= 255 && main == configured && tray == 0 &&
+        mainAfterTray > TimeSpan.Zero && mainAfterTray <= TimeSpan.FromSeconds(5);
 
     public static bool Owned(string path, string args, string command, bool sameUser, int session, int ownSession,
         long created, long started, long exited) => sameUser && session > 0 && session == ownSession &&

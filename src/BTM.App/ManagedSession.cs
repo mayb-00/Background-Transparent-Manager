@@ -99,7 +99,7 @@ internal sealed class ManagedSession(LabProfile profile)
         throw new InvalidOperationException("未确认本次启动的主程序和托盘，未接管退出。 ");
     }
 
-    public async Task<string> Run(IProgress<string> progress, CancellationToken token, Instance? approvedHelper)
+    public async Task<string> Run(IProgress<string> progress, CancellationToken token, Instance? approvedHelper, Func<Task<bool>> confirmExit)
     {
         using var identity = WindowsIdentity.GetCurrent();
         if (!profile.CanManage || desktop == 0 || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
@@ -131,13 +131,29 @@ internal sealed class ManagedSession(LabProfile profile)
         }
         catch (TimeoutException) { Trace("exit-timeout"); return "主程序和托盘未一起结束，跳过清理。"; }
         finally { wait.Cancel(); }
-        Trace($"exit main={main.ExitCode} tray={tray.ExitCode} deltaMs={(long)(main.ExitTime - tray.ExitTime).TotalMilliseconds}");
-        if (!SessionPolicy.CleanExit(main.ExitCode, tray.ExitCode, main.ExitTime - tray.ExitTime))
+        var delta = main.ExitTime.ToUniversalTime() - tray.ExitTime.ToUniversalTime();
+        Trace($"exit main={main.ExitCode} tray={tray.ExitCode} deltaMs={(long)delta.TotalMilliseconds}");
+        var ask = SessionPolicy.MayAsk(profile.Session.ConfirmAfterTrayCode, main.ExitCode, tray.ExitCode, delta);
+        if (!ask && !SessionPolicy.CleanExit(main.ExitCode, tray.ExitCode, delta))
             return $"无法确认正常退出（主程序 {main.ExitCode}，托盘 {tray.ExitCode}），跳过清理。";
         ended = (main.ExitTime > tray.ExitTime ? main.ExitTime : tray.ExitTime).ToUniversalTime();
         progress.Report("主程序与托盘已结束 · 等待 6 秒，复查重开和更新");
         await Task.Delay(TimeSpan.FromSeconds(6), token);
         var pending = Check().Processes;
+        if (ask && pending.Length != 0)
+        {
+            if (pending.Any(p => p.Role != Role.Background)) return "存在未知组件，未清理。";
+            Trace("exit-confirm-request");
+            var elapsed = Stopwatch.StartNew();
+            if (!await confirmExit() || elapsed.Elapsed > TimeSpan.FromMinutes(2))
+            {
+                Trace("exit-unconfirmed");
+                return "未确认本次退出或确认已过期，未清理。";
+            }
+            token.ThrowIfCancellationRequested();
+            Trace("exit-confirmed");
+            if (Check().Processes.Except(pending).Any()) return "确认期间运行组件已变化，未清理。";
+        }
         var count = 0;
         foreach (var r in profile.Session.Residuals)
         {
@@ -148,8 +164,10 @@ internal sealed class ManagedSession(LabProfile profile)
             if (!Check().Processes.Contains(target)) continue;
             using var p = Process.GetProcessById(target.Pid);
             _ = p.SafeHandle; // pin the process object, never end a process tree or reopen by name
+            var command = CommandLine(p.Id, out var parent);
+            if (ask && parent != main.Id && parent != tray.Id) continue;
             if (!string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase) ||
-                !SessionPolicy.Owned(path, r.Argument, CommandLine(p.Id), SameUser(p), p.SessionId, desktop,
+                !SessionPolicy.Owned(path, r.Argument, command, SameUser(p), p.SessionId, desktop,
                     p.StartTime.ToUniversalTime().Ticks, started.Ticks, ended.Ticks)) continue;
             if (!Check().Processes.Contains(target) || p.HasExited) continue;
             token.ThrowIfCancellationRequested();
@@ -177,7 +195,8 @@ internal sealed class ManagedSession(LabProfile profile)
         using (token)
         using (var owner = new WindowsIdentity(token.DangerousGetHandle())) return owner.User?.Value == profile.Sid;
     }
-    private static string CommandLine(int pid)
+    private static string CommandLine(int pid) => CommandLine(pid, out _);
+    private static string CommandLine(int pid, out int parent)
     {
         object? locator = null, services = null, process = null;
         try
@@ -185,6 +204,7 @@ internal sealed class ManagedSession(LabProfile profile)
             locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator", true)!)!;
             services = ((dynamic)locator).ConnectServer(".", @"root\cimv2");
             process = ((dynamic)services).Get($"Win32_Process.Handle='{pid}'");
+            parent = Convert.ToInt32(((dynamic)process).ParentProcessId);
             return ((dynamic)process).CommandLine ?? "";
         }
         finally

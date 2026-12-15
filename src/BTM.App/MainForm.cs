@@ -45,7 +45,7 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3.1 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Paper; ForeColor = Ink; DoubleBuffered = true; StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
@@ -132,7 +132,10 @@ internal sealed class MainForm : Form
         });
         var token = lifetime.Token;
         var session = new ManagedSession(profile);
-        try { sessionNote = await Task.Run(() => session.Run(progress, token, helper), token); }
+        Task<bool> ConfirmExit() => InvokeAsync(() => MessageBox.Show(this,
+            $"刚才是你从托盘退出了{profile.Rule.DisplayName}吗？\n\n主程序返回了非零退出码。若是闪退、自动重启或不确定，请选“否”。选“是”后将重新核验并尝试关闭本次启动的后台残留。",
+            "确认本次退出", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes, token);
+        try { sessionNote = await Task.Run(() => session.Run(progress, token, helper, ConfirmExit), token); }
         catch (OperationCanceledException) { session.Trace("cancelled"); sessionNote = "会话观察已停止。"; }
         catch (Exception ex) { session.Trace("paused " + ex.GetType().Name); sessionNote = "本次观察暂停：" + ex.Message; }
         finally
