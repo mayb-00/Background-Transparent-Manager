@@ -8,6 +8,7 @@
 !/docs/m1.md
 !/docs/m2.md
 !/docs/m3.md
+!/docs/onboarding.md
 !/tools/
 /tools/*
 !/tools/snapshot_totals.py
@@ -21,6 +22,7 @@
 /src/*
 !/src/BTM.Core/
 !/src/BTM.App/
+!/src/BTM.Trial/
 !/tests/BTM.Core.Tests/
 /src/*/*
 /tests/BTM.Core.Tests/*

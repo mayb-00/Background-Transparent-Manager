@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>BTM-H2</AssemblyName>
+    <Product>后台透明管家 · 接管与立即恢复</Product>
+    <ApplicationIcon>../BTM.App/btm.ico</ApplicationIcon>
+    <Version>0.3.1</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../BTM.Core/BTM.Core.csproj" />
+    <Compile Include="../BTM.App/WindowsApi.cs;../BTM.App/WindowsInventory.cs;../BTM.App/LabProfile.cs;../BTM.App/StartupSettings.cs" />
+    <EmbeddedResource Condition="'$(TrialProfile)' != ''" Include="$(TrialProfile)" LogicalName="BTM.LabProfile.json" />
+  </ItemGroup>
+</Project>

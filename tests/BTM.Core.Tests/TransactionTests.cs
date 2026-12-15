@@ -21,6 +21,46 @@ public class TransactionTests
         Assert.Contains("重新启用", Policy.DescribeRestore(Plan.Changes[1]));
         Assert.Contains("恢复为自动", Policy.DescribeRestore(Plan.Changes[2]));
     }
+    [Fact]
+    public void TrialDoesNotCreateAnAbsentLoginEntry()
+    {
+        var m = new Memory();
+        m.Values[0] = new("absent", "none");
+        Plan Prepare() => Policy.Make(m.Identity(), m.Values[0], m.Values[1], m.Values[2]);
+        int checks = 0;
+        new TrialCycle(m, m).Run(Prepare(), Prepare,
+            () => Assert.Equal(["absent", "disabled", "manual"], m.Values.Select(v => v.Value)),
+            () => { checks++; Assert.Equal(["absent", "enabled", "auto"], m.Values.Select(v => v.Value)); });
+        Assert.Equal(2, checks);
+        Assert.Equal([Slot.Scheduled, Slot.Preload, Slot.Preload, Slot.Scheduled], m.Written);
+        Assert.Equal(Phase.Restored, m.Record!.Phase);
+    }
+    [Fact]
+    public void UnexpectedNewEntryStopsTrialBeforeWriting()
+    {
+        var m = new Memory();
+        var approved = Policy.Make("install", new("absent", "none"), TaskState, Auto);
+        Assert.Throws<InvalidOperationException>(() => new TrialCycle(m, m).Run(approved, () => Plan, () => { }, () => { }));
+        Assert.Empty(m.Written);
+        Assert.Null(m.Record);
+    }
+    [Fact]
+    public void VerificationErrorStillRestoresTheTrial()
+    {
+        var m = new Memory();
+        Assert.Throws<IOException>(() => new TrialCycle(m, m).Run(Plan, () => Plan, () => throw new IOException(), () => { }));
+        Assert.Equal(Phase.Restored, m.Record!.Phase);
+        Assert.Equal(new[] { Login, TaskState, Auto }, m.Values);
+    }
+    [Fact]
+    public void ExternalChangeDuringTrialIsNotOverwritten()
+    {
+        var m = new Memory();
+        var other = new Setting("disabled", "replacement-task");
+        Assert.Throws<InvalidOperationException>(() => new TrialCycle(m, m).Run(Plan, () => Plan, () => m.Values[1] = other, () => { }));
+        Assert.Equal(Phase.Restoring, m.Record!.Phase);
+        Assert.Equal(new[] { Login, other, Auto }, m.Values);
+    }
     private sealed class Memory : ISettings, IJournal
     {
         public Setting[] Values = [Login, TaskState, Auto];

@@ -7,8 +7,11 @@ using Microsoft.Win32;
 
 namespace BTM.App;
 
-internal sealed class StartupSettings(LabProfile profile) : ISettings
+internal sealed class StartupSettings(LabProfile profile, Func<AppSnapshot, bool> authorize) : ISettings
 {
+    // The normal desktop build retains its VM-only policy. A dedicated trial build
+    // may inject a narrower, machine-bound check without enabling the desktop UI.
+    internal StartupSettings(LabProfile profile) : this(profile, profile.Eligible) { }
     private Rule Rule => profile.Rule;
     private ServiceRule Service => Rule.Services.Single(s => s.Hosted);
     private const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -17,7 +20,7 @@ internal sealed class StartupSettings(LabProfile profile) : ISettings
     private AppSnapshot Scan()
     {
         var scan = new WindowsInventory(Rule).Scan();
-        if (!profile.Eligible(scan)) throw new InvalidOperationException("仅允许已核准测试机、账号和版本。");
+        if (!authorize(scan)) throw new InvalidOperationException("当前设备、账号或安装版本未获授权。");
         if (scan.Warnings.Length > 0) throw new InvalidOperationException(string.Join("\n", scan.Warnings));
         return scan;
     }
@@ -109,7 +112,9 @@ internal sealed class StartupSettings(LabProfile profile) : ISettings
         return state;
     }
 
-    private Setting TaskValue(string root, Setting? expected, Setting? next)
+    internal string TaskXml() => WithTask(task => (string)((dynamic)task).Xml);
+
+    private T WithTask<T>(Func<object, T> use)
     {
         object? scheduler = null, folder = null, task = null;
         try
@@ -118,6 +123,17 @@ internal sealed class StartupSettings(LabProfile profile) : ISettings
             ((dynamic)scheduler).Connect();
             folder = ((dynamic)scheduler).GetFolder(@"\");
             task = ((dynamic)folder).GetTask(Rule.Task.Path);
+            return use(task);
+        }
+        finally
+        {
+            foreach (var obj in new[] { task, folder, scheduler }) if (obj != null && Marshal.IsComObject(obj)) Marshal.ReleaseComObject(obj);
+        }
+    }
+
+    private Setting TaskValue(string root, Setting? expected, Setting? next) =>
+        WithTask(task =>
+        {
             string xml = ((dynamic)task).Xml;
             bool enabled = ((dynamic)task).Enabled;
             var parsed = TaskDescription.Read(xml, enabled, Path.Combine(root, Rule.Task.Target), Rule.Task.Arguments);
@@ -140,12 +156,7 @@ internal sealed class StartupSettings(LabProfile profile) : ISettings
                 ((dynamic)task).Enabled = next.Value == "enabled";
             }
             return actual;
-        }
-        finally
-        {
-            foreach (var obj in new[] { task, folder, scheduler }) if (obj != null && Marshal.IsComObject(obj)) Marshal.ReleaseComObject(obj);
-        }
-    }
+        });
 
     private Setting ServiceValue(string root)
     {
