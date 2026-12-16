@@ -1,7 +1,13 @@
 # Public framework: opt in reviewed files only. Local research stays untracked.
 /*
 !/.gitignore
+!/LICENSE
 !/README.md
+!/.github/
+/.github/*
+!/.github/workflows/
+/.github/workflows/*
+!/.github/workflows/ci.yml
 !/docs/
 /docs/*
 !/docs/roadmap.md
