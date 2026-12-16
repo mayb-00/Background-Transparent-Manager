@@ -16,6 +16,9 @@
 !/docs/m2.md
 !/docs/m3.md
 !/docs/onboarding.md
+!/docs/images/
+/docs/images/*
+!/docs/images/demo.png
 !/tools/
 /tools/*
 !/tools/snapshot_totals.py

@@ -5,6 +5,8 @@
 
 [中文](./README.md) · [English](./README.en.md) · [项目方案](./docs/roadmap.md) · [M1 只读扫描](./docs/m1.md) · [M2 启动管理](./docs/m2.md) · [M3 按需运行](./docs/m3.md) · [新应用接入](./docs/onboarding.md)
 
+![后台透明管家界面预览（--example 模拟演示）](./docs/images/demo.png)
+
 ---
 
 ## 为什么做 BTM？

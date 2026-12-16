@@ -5,6 +5,8 @@
 
 [中文](./README.md) · [English](./README.en.md) · [Roadmap](./docs/roadmap.md) · [M1](./docs/m1.md) · [M2](./docs/m2.md) · [M3](./docs/m3.md)
 
+![Background Transparent Manager UI (--example demo)](./docs/images/demo.png)
+
 ---
 
 ## Why BTM?
