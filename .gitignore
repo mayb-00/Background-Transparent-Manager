@@ -3,6 +3,7 @@
 !/.gitignore
 !/LICENSE
 !/README.md
+!/README.en.md
 !/.github/
 /.github/*
 !/.github/workflows/

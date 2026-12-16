@@ -1,0 +1,49 @@
+# Background Transparent Manager (BTM)
+
+> **Run desktop applications only when you need them.**  
+> An application-level background lifecycle manager for Windows 11—preventing unwanted auto-starts at the source, preserving normal foreground and tray usage, cleaning up verified background leftovers after explicit exit, and supporting fully reversible configuration rollbacks.
+
+[中文](./README.md) · [English](./README.en.md) · [Roadmap](./docs/roadmap.md) · [M1](./docs/m1.md) · [M2](./docs/m2.md) · [M3](./docs/m3.md)
+
+---
+
+## Why BTM?
+
+On Windows, disabling an app in *Startup Apps* often stops only `Run` registry entries—many desktop applications still launch or stay resident via **Task Scheduler**, **Windows Services (SCM)**, or **pre-warmers**.
+
+BTM addresses this with a **declarative rule-driven, reversible lifecycle engine**:
+- **Multi-source discovery & identity verification**: Inspects `Run` entries, scheduled tasks, Windows services, and running processes using installation paths, local Authenticode signatures, and version metadata.
+- **Backup-first, reversible transactions**: Records pre-change snapshots and persistent transaction journals, reads back every applied change, rolls back in reverse order, and detects external config conflicts.
+- **Least-privilege UI & UAC isolation**: Runs read-only inspection and session observation as a standard user; machine-level writes are isolated behind explicit UAC elevation.
+- **Session-aware residual cleanup**: Distinguishes *minimize-to-tray* from *explicit exit*, verifies process signature, path, user/desktop session, start time, and direct parent, and asks for user confirmation before cleaning up known leftovers.
+- **Open framework, private knowledge base**: The core engine, WinForms app, synthetic sample rules, and automated tests are open source; production app-specific rules live separately.
+
+---
+
+## Verified Progress
+
+| Milestone | Scope | Status | Key Verification |
+| :--- | :--- | :--- | :--- |
+| **M1** | Read-only scanner & `--example` in-memory demo | ✅ Done | Distinguishes uninstalled, foreground/tray, background-only, and idle states |
+| **M2** | Pre-write backup, journaled rollback, UAC isolation | ✅ Done | Verified across cold boots, scheduled windows, and cross-reboot restore |
+| **M3 / H3.1** | On-demand launch, tray-exit detection, confirmed cleanup | ✅ Verified | Windows 11 desktop verification: enabled auto-start entries `2 → 0`; confirmed cleanup leaves `0` known residuals; survived scheduled trigger window, Fast Startup (`BootType=1`), and full reboot (`BootType=0`) with exact XML/service restoration |
+| **M4** | Login lightweight guard & multi-app onboarding | 🚧 Planned | Pending rapid-reopen and update-pause re-verification |
+
+---
+
+## Quick Start
+
+Requires **Windows 11 x64**, **.NET 10 SDK** (see [`global.json`](./global.json)), and **Python 3.10+** (standard library only).
+
+```powershell
+# Run C# and Python test suites
+dotnet test BTM.slnx -c Release
+python -m unittest discover -s tests -v
+
+# Launch the safe in-memory synthetic demo (no local system reads/writes)
+dotnet run --project src/BTM.App -- --example
+```
+
+## License
+
+Framework source code is licensed under the [MIT License](./LICENSE).
