@@ -14,7 +14,9 @@ internal static class ShellShortcut
             shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!)!;
             link = ((dynamic)shell).CreateShortcut(path);
             string working = Path.GetDirectoryName(target)!;
-            string description = "后台透明管家 · 受管启动 · " + Guid.NewGuid().ToString("N");
+            // Legacy shortcut automation can round-trip Description through the
+            // local code page. The receipt marker must survive any Windows locale.
+            string description = "BTM managed launch " + Guid.NewGuid().ToString("N");
             ((dynamic)link).TargetPath = target;
             ((dynamic)link).Arguments = arguments;
             ((dynamic)link).WorkingDirectory = working;

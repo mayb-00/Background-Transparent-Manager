@@ -30,6 +30,7 @@ public sealed class ShortcutTests
         Assert.Equal("original link must remain unchanged", File.ReadAllText(original));
         store.Create(); // previous receipt can be safely renewed for a missing file
         Assert.Equal(ShortcutState.Owned, store.Inspect());
+        Assert.False(link.SequenceEqual(File.ReadAllBytes(store.LinkPath))); // new ownership marker
     }
 
     [Fact]
