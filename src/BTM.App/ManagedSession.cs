@@ -126,6 +126,11 @@ internal sealed class ManagedSession(LabProfile profile)
         transaction = b.Started;
         profile.Host?.RequireManaged();
         if (s.Warnings.Length > 0) throw new InvalidOperationException(string.Join("\n", s.Warnings));
+        if (ended != default && s.Processes.Any(p => p.Role is Role.Main or Role.Tray))
+        {
+            Trace("cleanup-stopped-reopen");
+            throw new InvalidOperationException("检测到主程序或托盘重新出现，已停止旧会话清理。当前应用可继续使用。");
+        }
         if (SessionPolicy.Block(s, true) is string reason) throw new InvalidOperationException(reason);
         return s;
     }
@@ -176,7 +181,7 @@ internal sealed class ManagedSession(LabProfile profile)
         progress.Report("已启动，正在核对主程序与托盘…");
         using var tray = await ObserveTray(main, token);
         Trace("tray-observed");
-        progress.Report("本次会话中 · 收到托盘退出后会复查，关闭管家将停止观察");
+        progress.Report("本次会话中 · 主程序与托盘均结束后复查，关闭管家将停止观察");
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {

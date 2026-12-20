@@ -88,7 +88,7 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3.2.2 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3.2.3 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = PureWhite;
         ForeColor = Ink;
@@ -290,7 +290,7 @@ internal sealed class MainForm : Form
             var yes = new Button { Text = "是，清理残留", DialogResult = DialogResult.Yes, AutoSize = true };
             var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
             layout.Controls.Add(new Label { AutoSize = true, Text =
-                $"刚才是你从托盘退出了{profile.Rule.DisplayName}吗？\n\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后，管家会复查是否重开或更新，再清理本次启动的后台残留。" });
+                $"刚才是你主动退出了{profile.Rule.DisplayName}吗？\n\n从托盘退出，或点击 × 直接退出，都属于主动退出。\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后，管家会复查是否重开或更新，再清理本次启动的后台残留。" });
             var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
             actions.Controls.AddRange([no, yes]);
             layout.Controls.Add(actions);
