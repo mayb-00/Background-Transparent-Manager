@@ -23,8 +23,11 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Restore and Test (.NET)
-        run: dotnet test BTM.slnx -c Release
+      - name: Build solution including Windows app
+        run: dotnet build BTM.slnx -c Release
+
+      - name: Test (.NET)
+        run: dotnet test BTM.slnx -c Release --no-build
 
       - name: Run Python Tests
         run: python -m unittest discover -s tests -v

@@ -20,7 +20,8 @@ internal sealed class LaunchTray : ApplicationContext
     internal LaunchTray(LabProfile profile)
     {
         this.profile = profile;
-        MainForm = anchor;
+        // Application.Run automatically shows ApplicationContext.MainForm.
+        // Keep this dispatcher off that property and own its lifetime explicitly.
         _ = anchor.Handle;
         anchor.FormClosing += (_, _) => { if (!disposed) lifetime.Cancel(); };
         menu.Items.Add(new ToolStripMenuItem(profile.Rule.DisplayName + " · 后台透明管家") { Enabled = false });
@@ -89,6 +90,7 @@ internal sealed class LaunchTray : ApplicationContext
             menu.Dispose();
             icon?.Dispose();
             lifetime.Cancel();
+            anchor.Dispose();
             base.Dispose(disposing);
             lifetime.Dispose();
             return;
