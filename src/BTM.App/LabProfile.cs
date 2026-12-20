@@ -53,12 +53,15 @@ internal sealed class MachineJournal : IJournal
     private const string Key = @"SOFTWARE\BTM\M2";
     private const string Value = "StartupTransaction";
     private static readonly JsonSerializerOptions Options = new() { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
-    public Backup? Load()
+    public Backup? Load() => Load(out _);
+    internal Backup? Load(out string? digest)
     {
+        digest = null;
         using var key = Registry.LocalMachine.OpenSubKey(Key);
         var raw = key?.GetValue(Value);
         if (raw is null) return null;
         if (raw is not byte[] bytes || bytes.Length > 65536) throw new InvalidDataException("备份格式错误");
+        digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
         var b = JsonSerializer.Deserialize<Backup>(bytes, Options) ?? throw new InvalidDataException();
         if (!Enum.IsDefined(b.Phase) || b.Released is < 0 or > 7 || b.Plan.Changes.Length is < 1 or > 3 || b.Attempted < 0 || b.Attempted > b.Plan.Changes.Length ||
            b.Plan.Changes.Any(c => c == null || !Enum.IsDefined(c.Slot) || c.Before.Fingerprint != c.After.Fingerprint) ||

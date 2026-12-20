@@ -22,6 +22,38 @@ public class TransactionTests
         Assert.Contains("恢复为自动", Policy.DescribeRestore(Plan.Changes[2]));
     }
     [Fact]
+    public void OnlyPinnedReleasedPairCanPrecedeNewLoginTrial()
+    {
+        var pair = Plan with { Changes = Plan.Changes[1..] };
+        var now = DateTimeOffset.UtcNow;
+        var receipt = new Backup(pair, now.AddHours(-1), Phase.Restored, 2, now.AddMinutes(-1), 6);
+        var pin = new string('A', 64);
+        bool Prior(Backup b) => TrialCycle.PriorTrial(Plan, b, now, pin, pin);
+        Assert.True(Prior(receipt));
+        Assert.False(TrialCycle.PriorTrial(Plan, receipt, now, pin, new string('B', 64)));
+        Assert.False(TrialCycle.PriorTrial(Plan, receipt, now, null, null));
+        Assert.False(Prior(receipt with { Phase = Phase.Managed }));
+        Assert.False(Prior(receipt with { Released = 4 }));
+        Assert.False(Prior(receipt with { Updated = now }));
+        Assert.False(Prior(receipt with { Plan = pair with { Installation = "other" } }));
+        Assert.False(TrialCycle.Complete(Plan, receipt, Phase.Restored));
+    }
+
+    [Fact]
+    public void ThreeEntryTrialRequiresAllThreeReleaseBits()
+    {
+        var m = new Memory();
+        new TrialCycle(m, m).Run(Plan, () => Plan,
+            () => Assert.True(TrialCycle.Complete(Plan, m.Record!, Phase.Managed)),
+            () => Assert.Equal(Login, m.Values[0]));
+        var receipt = m.Record!;
+        Assert.True(TrialCycle.Complete(Plan, receipt, Phase.Restored));
+        Assert.Equal(7, receipt.Released);
+        Assert.False(TrialCycle.Complete(Plan, receipt with { Released = 6 }, Phase.Restored));
+        Assert.False(TrialCycle.Complete(Plan, receipt with { Attempted = 2 }, Phase.Restored));
+    }
+
+    [Fact]
     public void TrialDoesNotCreateAnAbsentLoginEntry()
     {
         var m = new Memory();

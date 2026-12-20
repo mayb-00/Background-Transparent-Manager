@@ -17,6 +17,9 @@ internal sealed class HostScope
     private readonly string machine;
     private readonly string fileHashes;
     private readonly Plan plan;
+    private readonly string? prior;
+    private readonly Setting login;
+    internal bool IncludesLogin => login.Value != "absent";
     private readonly DateTimeOffset captured;
     private readonly string xml;
     private readonly string kit;
@@ -50,17 +53,28 @@ internal sealed class HostScope
         using var backup = JsonDocument.Parse(data);
         var b = backup.RootElement;
         string Field(string name) => b.GetProperty(name).GetString() ?? throw new InvalidDataException();
-        Require(b.GetProperty("Schema").GetInt32() == 1 && Field("Version") == profile.Version &&
-            Field("TaskMode") == "enabled" && Field("SvcMode") == "auto" && !b.GetProperty("RunPresent").GetBoolean() &&
+        var withLogin = b.GetProperty("RunPresent").GetBoolean();
+        Require(b.GetProperty("Schema").GetInt32() == (withLogin ? 2 : 1) && Field("Version") == profile.Version &&
+            Field("TaskMode") == "enabled" && Field("SvcMode") == "auto" &&
             !b.GetProperty("ApprovalPresent").GetBoolean() && Field("Elevation") == "Manual" && b.GetProperty("Delay").GetInt32() == 0,
-            "备份不适用于本次两项试验。");
+            "备份不适用于本次启动配置试验。");
         machine = Field("Machine"); fileHashes = Field("Files"); xml = Field("TaskXml");
         captured = b.GetProperty("Captured").GetDateTimeOffset();
         var rule = profile.Rule;
         root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), rule.DefaultFolder);
         var stamp = string.Join('|', profile.Sid, root, profile.Version, rule.Run.Value, rule.Task.Path, rule.Services.Single(s => s.Hosted).Name);
         Require(Digest(stamp) == Field("Owner"), "备份的用户或目标对象不符。");
-        plan = Policy.Make(stamp, new("absent", "none"), new("enabled", Field("TaskHash")), new("auto", Field("SvcHash")));
+        login = new("absent", "none");
+        if (withLogin)
+        {
+            var line = Field("RunLine");
+            Require(b.GetProperty("RunKind").GetInt32() == (int)RegistryValueKind.String &&
+                line == Path.Combine(root, rule.Main) + " " + rule.Run.Arguments &&
+                Attribution.RunCommand(line, Path.Combine(root, rule.Main), rule.Run.Arguments), "未核准的登录命令或值类型。");
+            login = new("1:" + line, "none");
+            prior = Field("Prior");
+        }
+        plan = Policy.Make(stamp, login, new("enabled", Field("TaskHash")), new("auto", Field("SvcHash")));
         settings = new StartupSettings(profile, Authorized);
     }
     internal bool Authorized(AppSnapshot s)
@@ -70,7 +84,7 @@ internal sealed class HostScope
         return identity.User?.Value == profile.Sid && key?.GetValue("MachineGuid") is string guid && Digest(guid) == machine &&
             s.Install.State == Installation.Verified && s.Install.Root == root && s.Install.Version == profile.Version;
     }
-    private void ValidateScope()
+    private void ValidateScope(bool applied)
     {
         var rule = profile.Rule;
         var scan = new WindowsInventory(rule).Scan();
@@ -78,19 +92,19 @@ internal sealed class HostScope
         if (Policy.Block(scan) is string reason) throw new InvalidOperationException(reason);
         Require(scan.ServicesRunning == 0 && scan.Entries.Length == 4 && scan.Entries[3].Status == Startup.Manual &&
             scan.Entries[3].Running == false && scan.Entries[2].Running == false, "服务不在已批准的停止状态。");
-        Require(settings.Read(Slot.Login) == new Setting("absent", "none"), "用户启动项或偏好已变化。");
+        Require(settings.Read(Slot.Login) == (applied ? new Setting("absent", "none") : login), "用户启动项或偏好已变化。");
         var files = new[] { rule.Main, rule.Task.Target, rule.Services.Single(s => s.Hosted).Target.Replace("{version}", profile.Version) };
         Require(string.Join('|', files.Select(f => FileHash(Path.Combine(root, f)))) == fileHashes, "应用文件已变化。");
     }
     private void Original()
     {
-        ValidateScope();
-        Require(TrialCycle.SamePlan(plan, settings.Prepare()), "当前两项配置与原始备份不一致。");
+        ValidateScope(false);
+        Require(TrialCycle.SamePlan(plan, settings.Prepare()), "当前配置与原始备份不一致。");
         Require(settings.TaskXml() == xml, "完整任务定义与原始备份不同，需进一步核对。");
     }
     private void Applied()
     {
-        ValidateScope();
+        ValidateScope(true);
         foreach (var c in plan.Changes) Require(settings.Read(c.Slot) == c.After, "试验状态回读不符。");
     }
     internal void Preflight(bool requireTrial = false)
@@ -98,19 +112,21 @@ internal sealed class HostScope
         Recovery = false;
         Require(FileHash(Path.Combine(kit,"baseline.json")) == kitHash && FileHash(Path.Combine(kit,"Rescue.ps1")) == rescueHash,
             "独立恢复包校验失败。");
-        var b = journal.Load();
-        if (b != null)
+        var b = journal.Load(out var digest);
+        if (IncludesLogin) Require(b != null, "缺少核准的历史事务，停止试验。");
+        var predecessor = b != null && !requireTrial && TrialCycle.PriorTrial(plan, b, captured, prior, digest);
+        if (b != null && !predecessor)
         {
             Require(TrialCycle.SamePlan(plan, b.Plan) && b.Started >= captured, "发现无关或过期的事务记录，禁止覆盖。");
             Recovery = b.Phase != Phase.Restored;
         }
-        if (requireTrial) Require(b != null && (Recovery || (b.Attempted == 2 && b.Released == 6)), "请先完成本机接管与恢复试验。");
+        if (requireTrial) Require(b != null && (Recovery || TrialCycle.Complete(plan, b, Phase.Restored)), "请先完成本机接管与恢复试验。");
         if (Recovery) Require(settings.Identity() == plan.Installation, "恢复对象不符。"); else Original();
     }
     internal void RequireManaged()
     {
         Preflight(true);
-        Require(Recovery && journal.Load() is { Phase: Phase.Managed, Attempted: 2, Released: 0 }, "没有完整的管理记录。");
+        Require(Recovery && journal.Load() is { } saved && TrialCycle.Complete(plan, saved, Phase.Managed), "没有完整的管理记录。");
         Applied();
     }
     internal void Change(bool restore)
