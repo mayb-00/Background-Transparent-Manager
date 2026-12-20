@@ -21,13 +21,13 @@ internal sealed class MainForm : Form
         AmberSoft = Color.FromArgb(254, 243, 199),
         NeutralSoft = Color.FromArgb(243, 244, 246);
 
-    private readonly bool example;
-    private readonly Button manage = new(), launch = new();
+    private readonly bool example, hasShortcutUI;
+    private readonly Button manage = new(), launch = new(), shortcut = new();
     private readonly CancellationTokenSource lifetime = new();
-    private bool observing;
+    private bool observing, closeAfterObservation;
     private int scanSequence;
     private string sessionNote = "";
-    private bool managing;
+    private bool managing, editingShortcut;
     private readonly Sandbox sandbox = new();
     private readonly Button refresh = new(), startupTab = new(), processTab = new(), notesTab = new(), identity = new();
     private readonly Panel sidebar = new() { BackColor = PureWhite };
@@ -88,7 +88,7 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3.2.3 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "本机按需运行实验版" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = PureWhite;
         ForeColor = Ink;
@@ -144,7 +144,16 @@ internal sealed class MainForm : Form
         refresh.FlatAppearance.MouseOverBackColor = SurfaceSubtle;
         refresh.Click += async (_, _) => await RefreshData();
 
-        sidebar.Controls.AddRange([logo, title, status, appCard, countCard, runningCard, launch, manage, refresh]);
+        ButtonStyle(shortcut, "快捷方式…", PureWhite, Ink, 13, true);
+        shortcut.AccessibleName = "管理受管桌面快捷方式";
+        shortcut.FlatAppearance.BorderSize = 1;
+        shortcut.FlatAppearance.BorderColor = Color.FromArgb(209, 213, 219);
+        shortcut.FlatAppearance.MouseOverBackColor = SurfaceSubtle;
+        hasShortcutUI = !example && LabProfile.Current is { CanManage: true, LaunchId: not null };
+        shortcut.Visible = hasShortcutUI;
+        shortcut.Click += async (_, _) => await EditShortcut();
+
+        sidebar.Controls.AddRange([logo, title, status, appCard, countCard, runningCard, launch, manage, refresh, shortcut]);
 
         for (int i = 0; i < Tabs.Length; i++)
         {
@@ -160,7 +169,15 @@ internal sealed class MainForm : Form
         LabelStyle(empty, 13, Muted);
         empty.TextAlign = ContentAlignment.MiddleCenter;
 
-        FormClosing += (_, _) => lifetime.Cancel();
+        FormClosing += (_, e) =>
+        {
+            lifetime.Cancel();
+            if (observing && e.CloseReason == CloseReason.UserClosing)
+            {
+                closeAfterObservation = e.Cancel = true;
+                footer.Text = "正在停止观察…";
+            }
+        };
         Controls.AddRange([sidebar, divider, tabBar, list, footer]);
         Shown += async (_, _) => await RefreshData();
 
@@ -213,7 +230,9 @@ internal sealed class MainForm : Form
         int btnH = Px(38);
         int btnGap = Px(10);
         int bottomPad = Px(22);
-        refresh.SetBounds(pad, h - bottomPad - btnH, innerSide, btnH);
+        int refreshWidth = hasShortcutUI ? (innerSide - btnGap) / 2 : innerSide;
+        refresh.SetBounds(pad, h - bottomPad - btnH, refreshWidth, btnH);
+        if (hasShortcutUI) shortcut.SetBounds(refresh.Right + btnGap, refresh.Top, innerSide - refreshWidth - btnGap, btnH);
         manage.SetBounds(pad, refresh.Top - btnGap - btnH, innerSide, btnH);
         launch.SetBounds(pad, manage.Top - btnGap - btnH, innerSide, btnH);
 
@@ -261,64 +280,33 @@ internal sealed class MainForm : Form
 
     private async Task StartSession()
     {
-        if (observing || managing || example || snapshot == null || LabProfile.Current is not { CanManage: true } profile) return;
-        Instance[] approved = ManagedSession.Candidate(profile, snapshot) ? snapshot.Processes : [];
-        var prior = approved.Length == 0 ? "" : "启动前将复核以下接管前组件，身份不符则取消：\n" +
-            string.Join("\n", approved.Select(p => $"• {p.File}（PID {p.Pid}）：" +
-                (p.File.Equals(Path.GetFileName(profile.Rule.Task.Target), StringComparison.OrdinalIgnoreCase)
-                    ? "结束计划任务守护进程" : "仅请求正常关闭原挂件"))) + "\n\n";
-        if (MessageBox.Show(this, prior + $"以普通权限启动{profile.Rule.DisplayName}，本次会话请保持管家打开。\n\n主程序和托盘结束后，管家会先询问退出意图，经你确认才尝试关闭本次启动的桌宠与守护组件。无窗口或无响应时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", "按需运行", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        if (observing || managing || editingShortcut || example || snapshot == null || LabProfile.Current is not { CanManage: true } profile) return;
         observing = true;
         launch.Enabled = manage.Enabled = false;
         var progress = new Progress<string>(text =>
         {
-            if (!observing || IsDisposed) return;
+            if (!observing || closeAfterObservation || IsDisposed) return;
             footer.Text = sessionNote = text;
             if (refresh.Enabled) refresh.PerformClick();
         });
         var token = lifetime.Token;
-        var session = new ManagedSession(profile);
-        Task<bool> ConfirmExit() => InvokeAsync(() =>
-        {
-            using var prompt = new Form
-            {
-                Text = "确认本次退出", TopMost = true, StartPosition = FormStartPosition.CenterScreen,
-                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
-                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(18), Font = Font
-            };
-            var no = new Button { Text = "否", DialogResult = DialogResult.No, AutoSize = true };
-            var yes = new Button { Text = "是，清理残留", DialogResult = DialogResult.Yes, AutoSize = true };
-            var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-            layout.Controls.Add(new Label { AutoSize = true, Text =
-                $"刚才是你主动退出了{profile.Rule.DisplayName}吗？\n\n从托盘退出，或点击 × 直接退出，都属于主动退出。\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后，管家会复查是否重开或更新，再清理本次启动的后台残留。" });
-            var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
-            actions.Controls.AddRange([no, yes]);
-            layout.Controls.Add(actions);
-            prompt.Controls.Add(layout);
-            prompt.AcceptButton = prompt.CancelButton = no;
-            using var expiry = new System.Windows.Forms.Timer { Interval = 120000 };
-            expiry.Tick += (_, _) => prompt.DialogResult = DialogResult.No;
-            prompt.Shown += (_, _) =>
-            {
-                no.Focus();
-                session.Trace("exit-confirm-shown");
-                expiry.Start();
-            };
-            return !token.IsCancellationRequested && prompt.ShowDialog(this) == DialogResult.Yes;
-        }, token);
-        try { sessionNote = await Task.Run(() => session.Run(progress, token, approved, ConfirmExit), token); }
-        catch (OperationCanceledException) { session.Trace("cancelled"); sessionNote = "会话观察已停止。"; }
-        catch (Exception ex) { session.Trace("paused " + ex.GetType().Name); sessionNote = "本次观察暂停：" + ex.Message; }
+        try { sessionNote = (await LaunchFlow.Run(this, profile, progress, token)).Text; }
+        catch (OperationCanceledException) { sessionNote = "会话观察已停止。"; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { sessionNote = "本次观察暂停：" + ex.Message; }
         finally
         {
             observing = false;
-            if (!IsDisposed && !token.IsCancellationRequested) await RefreshData();
+            if (!IsDisposed)
+            {
+                if (closeAfterObservation) Close();
+                else if (!token.IsCancellationRequested) await RefreshData();
+            }
         }
     }
 
     private async Task Manage()
     {
-        if (snapshot == null || managing) return;
+        if (snapshot == null || managing || observing || editingShortcut) return;
         if (example)
         {
             var message = sandbox.Managed ? "按备份恢复模拟任务和服务的初始设置。" : string.Join("\n", sandbox.Preview().Changes.Select(Policy.Describe));
@@ -342,11 +330,37 @@ internal sealed class MainForm : Form
         {
             bool restore = manage.Text != "开启管理";
             if (await ManagementDialog.OpenAsync(restore))
+            {
                 sessionNote = restore ? "已回读确认原配置。" : "启动限制已回读确认。原有进程尚未处理；关闭管家不会解除管理。";
+                if (restore && !IsDisposed && !lifetime.IsCancellationRequested) await EditShortcut(removeOnly: true);
+            }
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { MessageBox.Show(this, "已取消授权，未执行操作。"); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "授权未完成"); }
         finally { managing = false; if (!IsDisposed) await RefreshData(); }
+    }
+
+    private async Task EditShortcut(bool removeOnly = false)
+    {
+        if (example || editingShortcut || observing || (managing && !removeOnly) ||
+            LabProfile.Current is not { CanManage: true, LaunchId: not null } profile) return;
+        editingShortcut = true;
+        shortcut.Enabled = false;
+        try
+        {
+            if (await ShortcutDialog.Show(this, profile, lifetime.Token, removeOnly) is string result)
+                footer.Text = sessionNote = removeOnly ? "已回读确认原配置。" + result : result;
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!IsDisposed) MessageBox.Show(this, ex.Message, "未完成快捷方式操作", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        finally
+        {
+            editingShortcut = false;
+            if (!IsDisposed) shortcut.Enabled = true;
+        }
     }
 
     private async Task RefreshData()

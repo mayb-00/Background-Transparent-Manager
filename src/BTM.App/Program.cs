@@ -10,6 +10,8 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Any(arg => arg.StartsWith("--launch", StringComparison.OrdinalIgnoreCase)))
+            return Launch(args);
         var example = args.Contains("--example");
         if (args is ["--manage"] or ["--restore"])
         {
@@ -56,6 +58,26 @@ internal static class Program
             return 1;
         }
         return 0;
+    }
+
+    private static int Launch(string[] args)
+    {
+        ApplicationConfiguration.Initialize();
+        try
+        {
+            if (args is not ["--launch", var id] || !LaunchRequest.IsAppId(id) ||
+                LabProfile.Current is not { CanManage: true } profile || !LaunchRequest.Matches(args, profile.LaunchId))
+                throw new InvalidOperationException("此命令未匹配本构建已登记的受管应用。请打开管家核对授权，或使用原快捷方式。");
+            ManagedSession.RequireDesktop(profile);
+            using var tray = new LaunchTray(profile);
+            Application.Run(tray);
+            return tray.Result;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            MessageBox.Show(ex.Message, "未启动受管应用", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return 1;
+        }
     }
 
     internal static AppSnapshot Load(bool example)

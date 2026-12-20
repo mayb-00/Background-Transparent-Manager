@@ -9,17 +9,18 @@ namespace BTM.App;
 // One user-issued launch. Existing interactive sessions are never adopted.
 internal sealed class ManagedSession(LabProfile profile)
 {
-    private readonly int desktop = Process.GetCurrentProcess().SessionId;
+    private readonly int desktop = DesktopSession();
     private readonly MachineJournal journal = new();
     private DateTimeOffset? transaction;
     private DateTime started, ended;
     private string root = "";
     private readonly Guid session = Guid.NewGuid();
+    private bool traceEnabled;
 
     // Fixed diagnostic events only. Never write command lines, user identifiers or window titles.
     internal void Trace(string step)
     {
-        if (profile.Host == null) return;
+        if (!traceEnabled || profile.Host == null) return;
         try
         {
             var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BTM", "Sessions");
@@ -160,11 +161,40 @@ internal sealed class ManagedSession(LabProfile profile)
         throw new InvalidOperationException("未确认本次启动的主程序和托盘，未接管退出。 ");
     }
 
-    public async Task<string> Run(IProgress<string> progress, CancellationToken token, Instance[] approvedPrior, Func<Task<bool>> confirmExit)
+    private static int DesktopSession()
+    {
+        using var process = Process.GetCurrentProcess();
+        return process.SessionId;
+    }
+
+    internal static void RequireDesktop(LabProfile profile)
     {
         using var identity = WindowsIdentity.GetCurrent();
-        if (!profile.CanManage || desktop == 0 || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-            throw new InvalidOperationException("请在桌面以普通用户权限打开管家。");
+        if (!profile.CanManage || identity.User?.Value != profile.Sid || DesktopSession() == 0 ||
+            new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+            throw new InvalidOperationException("请在已授权的桌面会话中，以普通用户权限打开管家。");
+    }
+
+    internal void VerifyLaunchSetup()
+    {
+        RequireDesktop(profile);
+        _ = Check();
+    }
+
+    internal Instance[] Prepare()
+    {
+        var scan = Check();
+        if (scan.Processes.Length == 0) return [];
+        if (!MatchesPrior(scan, scan.Processes, transaction!.Value))
+            throw new InvalidOperationException("存在其他运行组件，不接管已有会话。可打开管家检查，或使用原快捷方式（本次不观察）。");
+        return scan.Processes;
+    }
+
+    public async Task<LaunchOutcome> Run(IProgress<string> progress, CancellationToken token, Instance[] approvedPrior,
+        LaunchSlot slot, Func<Task<bool>> confirmExit)
+    {
+        RequireDesktop(profile);
+        traceEnabled = true;
         Trace("session-request");
         var initial = Check();
         if (approvedPrior.Length != 0 && initial.Processes.Length != 0)
@@ -190,73 +220,111 @@ internal sealed class ManagedSession(LabProfile profile)
             await Task.WhenAny(mainExit, trayExit);
             await Task.WhenAll(mainExit, trayExit).WaitAsync(TimeSpan.FromSeconds(16), token);
         }
-        catch (TimeoutException) { Trace("exit-timeout"); return "主程序和托盘未一起结束，跳过清理。"; }
+        catch (TimeoutException) { Trace("exit-timeout"); return new("主程序和托盘未一起结束，跳过清理。"); }
         finally { wait.Cancel(); }
         var delta = main.ExitTime.ToUniversalTime() - tray.ExitTime.ToUniversalTime();
         Trace($"exit main={main.ExitCode} tray={tray.ExitCode} deltaMs={(long)delta.TotalMilliseconds}");
-        if (!SessionPolicy.MayAsk(profile.Session.ConfirmAfterTrayCode, main.ExitCode, tray.ExitCode, delta))
-            return $"无法确认正常退出（主程序 {main.ExitCode}，托盘 {tray.ExitCode}），跳过清理。";
         ended = (main.ExitTime > tray.ExitTime ? main.ExitTime : tray.ExitTime).ToUniversalTime();
-        // Ask during the grace period, never release a process before it expires.
-        var grace = Task.Delay(TimeSpan.FromSeconds(6), token);
+        slot.BeginExit();
+        var grace = Stopwatch.StartNew();
         progress.Report("主程序与托盘已结束 · 正在复查重开和更新");
         var pending = Check().Processes;
-        if (pending.Length != 0)
+        EnsureNotReopened();
+        if (pending.Length == 0) return new("本次会话结束，复查未见已知残留。", CloseQuietly: true);
+        if (!SessionPolicy.MayAsk(profile.Session.ConfirmAfterTrayCode, main.ExitCode, tray.ExitCode, delta))
+            return new($"无法确认正常退出（主程序 {main.ExitCode}，托盘 {tray.ExitCode}），跳过清理。");
+        if (pending.Any(p => p.Role != Role.Background)) return new("存在未知组件，未清理。");
+
+        // Pin candidates before asking. Consent never covers a process which
+        // appears later, even if it uses the same PID or executable.
+        var owned = new List<(Instance Target, Residual Rule, string Path, Process Process)>();
+        try
         {
-            if (pending.Any(p => p.Role != Role.Background)) return "存在未知组件，未清理。";
+            foreach (var rule in profile.Session.Residuals)
+            {
+                EnsureNotReopened();
+                var path = Path.Combine(root, rule.File.Replace("{version}", profile.Version));
+                var candidates = pending.Where(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase)).ToArray();
+                if (candidates.Length != 1) continue;
+                var target = candidates[0];
+                var p = Process.GetProcessById(target.Pid);
+                bool keep = false;
+                try
+                {
+                    _ = p.SafeHandle;
+                    if (Owns(p, rule, path))
+                    {
+                        owned.Add((target, rule, path, p));
+                        keep = true;
+                    }
+                }
+                finally { if (!keep) p.Dispose(); }
+            }
+            EnsureNotReopened();
+            if (owned.Count == 0) return new("没有可归属到本次会话的已知残留，未清理。");
             Trace("exit-confirm-request");
             var elapsed = Stopwatch.StartNew();
-            if (!await confirmExit() || elapsed.Elapsed > TimeSpan.FromMinutes(2))
+            bool confirmed = await confirmExit();
+            EnsureNotReopened();
+            if (!confirmed || elapsed.Elapsed > TimeSpan.FromMinutes(2))
             {
                 Trace("exit-unconfirmed");
-                return "未确认本次退出或确认已过期，未清理。";
+                return new("未确认本次退出或确认已过期，未清理。", CloseQuietly: true);
             }
-            token.ThrowIfCancellationRequested();
             Trace("exit-confirmed");
+            while (grace.Elapsed < TimeSpan.FromSeconds(6))
+            {
+                EnsureNotReopened();
+                await Task.Delay(100, token);
+            }
+            var count = 0;
+            foreach (var (target, rule, path, p) in owned)
+            {
+                if (!Present(target) || !Owns(p, rule, path) || !Present(target)) continue;
+                if (!slot.Cleanup(token, () => !p.HasExited && p.CloseMainWindow()) || !p.WaitForExit(2000))
+                {
+                    if (!Present(target) || !Owns(p, rule, path) || !Present(target)) continue;
+                    if (!slot.Cleanup(token, () =>
+                        {
+                            if (p.HasExited) return false;
+                            p.Kill(entireProcessTree: false);
+                            return true;
+                        })) continue;
+                    if (!p.WaitForExit(3000)) throw new InvalidOperationException("组件未按时结束。");
+                }
+                count++;
+            }
+            await Task.Delay(2000, token);
+            EnsureNotReopened();
+            var final = Check();
+            Trace($"verified cleaned={count} remaining={final.Processes.Length}");
+            return final.Processes.Length == 0
+                ? new($"本次会话结束，处理 {count} 个残留。复查未见已知组件。", CloseQuietly: true)
+                : new($"仍有 {final.Processes.Length} 个已知进程，不继续尝试，请检查详情。");
         }
-        await grace;
-        token.ThrowIfCancellationRequested();
+        finally { foreach (var candidate in owned) candidate.Process.Dispose(); }
+
+        void EnsureNotReopened()
+        {
+            token.ThrowIfCancellationRequested();
+            if (slot.Reopened) throw new OperationCanceledException();
+        }
         bool Present(Instance target)
         {
+            EnsureNotReopened();
             var current = Check().Processes;
             if (!SessionPolicy.StillPending(pending, current))
                 throw new InvalidOperationException("出现新组件，停止清理。");
             return current.Contains(target);
         }
-        var remaining = Check().Processes;
-        if (remaining.Length != 0 && !SessionPolicy.StillPending(pending, remaining))
-            return "确认期间运行组件已变化，未清理。";
-        var count = 0;
-        foreach (var r in profile.Session.Residuals)
+        bool Owns(Process p, Residual rule, string path)
         {
-            string path = Path.Combine(root, r.File.Replace("{version}", profile.Version));
-            var candidates = pending.Where(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (candidates.Length != 1) continue;
-            var target = candidates[0];
-            if (!Present(target)) continue;
-            using var p = Process.GetProcessById(target.Pid);
-            _ = p.SafeHandle; // pin the process object, never end a process tree or reopen by name
+            if (p.HasExited || !string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase)) return false;
             var command = CommandLine(p.Id, out var parent);
-            if (parent != main.Id && parent != tray.Id) continue;
-            if (!string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase) ||
-                !SessionPolicy.Owned(path, r, command, SameUser(p), p.SessionId, desktop,
-                    p.StartTime.ToUniversalTime().Ticks, started.Ticks, ended.Ticks)) continue;
-            if (!Present(target) || p.HasExited) continue;
-            token.ThrowIfCancellationRequested();
-            if (!p.CloseMainWindow() || !p.WaitForExit(2000))
-            {
-                if (!Present(target) || p.HasExited) continue;
-                token.ThrowIfCancellationRequested();
-                p.Kill(entireProcessTree: false);
-                if (!p.WaitForExit(3000)) throw new InvalidOperationException("组件未按时结束。");
-            }
-            count++;
+            return (parent == main.Id || parent == tray.Id) &&
+                SessionPolicy.Owned(path, rule, command, SameUser(p), p.SessionId, desktop,
+                    p.StartTime.ToUniversalTime().Ticks, started.Ticks, ended.Ticks);
         }
-        await Task.Delay(2000, token);
-        var final = Check();
-        Trace($"verified cleaned={count} remaining={final.Processes.Length}");
-        return final.Processes.Length == 0 ? $"本次会话结束，处理 {count} 个残留。复查未见已知组件。" :
-            $"仍有 {final.Processes.Length} 个已知进程，不继续尝试，请检查详情。";
     }
 
     [DllImport("advapi32.dll", SetLastError = true)]

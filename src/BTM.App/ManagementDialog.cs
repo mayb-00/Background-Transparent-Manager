@@ -53,12 +53,15 @@ internal static class ManagementDialog
     {
         if (LabProfile.Current is not { CanManage: true } profile) return 5;
         using var identity = WindowsIdentity.GetCurrent();
-        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return 5;
+        if (identity.User?.Value != profile.Sid || !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) return 5;
         using var gate = new Mutex(false, @"Global\BTM.M2.StartupTransaction");
         try
         {
             try { if (!gate.WaitOne(0)) throw new InvalidOperationException("已有操作正在执行，请稍后刷新。"); }
             catch (AbandonedMutexException) { /* Read durable transaction state before proceeding. */ }
+            using var launch = new LaunchSlot(profile.LaunchScope);
+            if (launch.Enter(requestReopen: false) != LaunchAdmission.Acquired)
+                throw new InvalidOperationException("正在启动或观察应用，请先停止观察，再修改启动设置。");
             var journal = new MachineJournal();
             var settings = new StartupSettings(profile);
             var transaction = new Transaction(settings, journal);

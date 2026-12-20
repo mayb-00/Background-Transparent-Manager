@@ -19,6 +19,8 @@ internal sealed record LabProfile(string Sid, string Version, Rule Rule, Session
             return user.User?.Value == Sid && (bios?.GetValue("SystemProductName") as string) == "VirtualBox";
         }
     }
+    internal string? LaunchId { get; private init; }
+    internal string LaunchScope => Sid + "." + Rule.UninstallKey.ToUpperInvariant();
     internal HostScope? Host { get; private set; }
     internal bool CanManage => Host != null || IsLab;
     public bool Eligible(AppSnapshot scan) => Host?.Authorized(scan) ?? LabEligible(scan);
@@ -40,7 +42,13 @@ internal sealed record LabProfile(string Sid, string Version, Rule Rule, Session
             RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true
         }) ?? throw new InvalidDataException("缺少会话规则");
         session.Validate(rule);
-        var profile = new LabProfile(sid, version, rule, session);
+        string? launchId = null;
+        if (root.TryGetProperty("launchId", out var id))
+        {
+            launchId = id.GetString();
+            if (!LaunchRequest.IsAppId(launchId)) throw new InvalidDataException("无效的受管启动应用 ID");
+        }
+        var profile = new LabProfile(sid, version, rule, session) { LaunchId = launchId };
 #if HOST_DEMO
         profile.Host = new HostScope(profile);
 #endif

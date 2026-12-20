@@ -1,0 +1,98 @@
+namespace BTM.App;
+
+// The CLI gets one WinForms message loop and no normal window. The hidden
+// form only dispatches UI work and owns confirmation dialogs on this thread.
+internal sealed class LaunchTray : ApplicationContext
+{
+    private readonly Form anchor = new() { ShowInTaskbar = false };
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly ContextMenuStrip menu = new();
+    private readonly ToolStripMenuItem line = new("正在检查…") { Enabled = false };
+    private readonly ToolStripMenuItem stop = new("停止观察（不退出应用）");
+    private readonly ToolStripMenuItem details = new("查看完整状态…") { Visible = false };
+    private readonly System.Windows.Forms.Timer finish = new() { Interval = 10000 };
+    private readonly NotifyIcon tray;
+    private readonly Icon? icon;
+    private readonly LabProfile profile;
+    private bool done, disposed;
+    internal int Result { get; private set; } = 1;
+
+    internal LaunchTray(LabProfile profile)
+    {
+        this.profile = profile;
+        MainForm = anchor;
+        _ = anchor.Handle;
+        anchor.FormClosing += (_, _) => { if (!disposed) lifetime.Cancel(); };
+        menu.Items.Add(new ToolStripMenuItem(profile.Rule.DisplayName + " · 后台透明管家") { Enabled = false });
+        menu.Items.Add(line);
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(details);
+        menu.Items.Add(stop);
+        stop.Click += (_, _) =>
+        {
+            if (done) { ExitThread(); return; }
+            lifetime.Cancel();
+            stop.Enabled = false;
+            ShowStatus("正在停止观察…");
+        };
+        finish.Tick += (_, _) => ExitThread();
+        icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
+        tray = new() { Icon = icon ?? SystemIcons.Application, Text = "BTM · 按次观察", ContextMenuStrip = menu };
+        Application.Idle += Start;
+    }
+
+    private async void Start(object? sender, EventArgs e)
+    {
+        Application.Idle -= Start;
+        LaunchOutcome outcome;
+        try
+        {
+            tray.Visible = true;
+            var progress = new Progress<string>(text => { if (!disposed && !done && !lifetime.IsCancellationRequested) ShowStatus(text); });
+            outcome = await LaunchFlow.Run(anchor, profile, progress, lifetime.Token, trayMode: true);
+        }
+        catch (OperationCanceledException) { outcome = new("会话观察已停止。", CloseQuietly: true, ExitCode: 2); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { outcome = new("未完成受管启动：" + ex.Message, ExitCode: 1); }
+        if (disposed) return;
+        done = true;
+        Result = lifetime.IsCancellationRequested ? 2 : outcome.ExitCode;
+        if (outcome.CloseQuietly || lifetime.IsCancellationRequested) { ExitThread(); return; }
+        ShowStatus(outcome.Text);
+        stop.Text = "关闭状态提示";
+        details.Visible = true;
+        details.Click += (_, _) =>
+        {
+            finish.Stop();
+            MessageBox.Show(anchor, outcome.Text, "后台透明管家", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            ExitThread();
+        };
+        tray.BalloonTipClicked += (_, _) => details.PerformClick();
+        tray.ShowBalloonTip(8000, "后台透明管家", outcome.Text, ToolTipIcon.Info);
+        finish.Start();
+    }
+
+    private void ShowStatus(string text)
+    {
+        string oneLine = text.ReplaceLineEndings(" ");
+        line.Text = oneLine.Length > 64 ? oneLine[..63] + "…" : oneLine;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && !disposed)
+        {
+            disposed = true;
+            Application.Idle -= Start;
+            finish.Dispose();
+            tray.Visible = false;
+            tray.Dispose();
+            menu.Dispose();
+            icon?.Dispose();
+            lifetime.Cancel();
+            base.Dispose(disposing);
+            lifetime.Dispose();
+            return;
+        }
+        base.Dispose(disposing);
+    }
+}
