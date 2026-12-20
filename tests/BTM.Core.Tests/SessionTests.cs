@@ -29,8 +29,11 @@ public class SessionTests
     [InlineData(1, 0, 1, false)]
     [InlineData(0, -1, 2, false)]
     [InlineData(0, 0, -30, false)]
-    public void MainAndTrayMustBothExitNormally(int? main, int? tray, int seconds, bool ok) =>
-        Assert.Equal(ok, SessionPolicy.CleanExit(main, tray, TimeSpan.FromSeconds(seconds)));
+    [InlineData(0, 0, -15, true)]
+    [InlineData(0, 0, 15, true)]
+    [InlineData(0, 0, 16, false)]
+    public void WithoutSpecialRuleOnlyPairedZeroCodesAllowPrompt(int? main, int? tray, int seconds, bool ok) =>
+        Assert.Equal(ok, SessionPolicy.MayAsk(null, main, tray, TimeSpan.FromSeconds(seconds)));
     [Theory]
     [InlineData(1, 1, 0, 759, true)]
     [InlineData(1, 1, 0, 3439, true)]
@@ -45,7 +48,20 @@ public class SessionTests
     {
         var delta = TimeSpan.FromMilliseconds(ms);
         Assert.Equal(expected, SessionPolicy.MayAsk(configured, main, tray, delta));
-        Assert.False(SessionPolicy.CleanExit(main, tray, delta));
+    }
+
+    [Fact]
+    public void ReopeningOrNewBackgroundInstanceInvalidatesConsent()
+    {
+        var pet = new Instance(1, "pet.exe", Role.Background, "pet", @"C:\App\pet.exe");
+        var guard = new Instance(2, "guard.exe", Role.Background, "guard", @"C:\App\guard.exe");
+        bool Pending(params Instance[] current) => SessionPolicy.StillPending([pet, guard], current);
+        Assert.True(Pending(guard, pet));
+        Assert.True(Pending(guard));
+        Assert.False(Pending(pet, guard with { Pid = 3 }));
+        Assert.False(Pending(pet, guard, pet with { Role = Role.Main, Pid = 4 }));
+        Assert.False(Pending(pet with { Role = Role.Tray }));
+        Assert.False(SessionPolicy.StillPending([], [pet]));
     }
 
     [Fact]

@@ -75,13 +75,15 @@ public static class SessionPolicy
         !string.IsNullOrWhiteSpace(argument) && created > 0 && created < managedSince && sameUser && session == desktop && desktop > 0 &&
         Attribution.RunCommand(command, target, argument);
 
-    public static bool CleanExit(int? mainCode, int? trayCode, TimeSpan apart) =>
-        mainCode == 0 && trayCode == 0 && apart.Duration() <= TimeSpan.FromSeconds(15);
+    // Even two successful exits can be an application restart, not user intent.
+    public static bool MayAsk(int? configured, int? main, int? tray, TimeSpan mainAfterTray) =>
+        tray == 0 && (main == 0
+            ? mainAfterTray >= TimeSpan.FromSeconds(-15) && mainAfterTray <= TimeSpan.FromSeconds(15)
+            : configured is > 0 and <= 255 && main == configured &&
+              mainAfterTray > TimeSpan.Zero && mainAfterTray <= TimeSpan.FromSeconds(5));
 
-    // This is only permission to ask, not evidence of intentional exit.
-    public static bool MayAsk(int? configured, int main, int tray, TimeSpan mainAfterTray) =>
-        configured is > 0 and <= 255 && main == configured && tray == 0 &&
-        mainAfterTray > TimeSpan.Zero && mainAfterTray <= TimeSpan.FromSeconds(5);
+    public static bool StillPending(Instance[] pending, Instance[] current) =>
+        pending.Length > 0 && pending.All(p => p.Role == Role.Background) && current.All(pending.Contains);
 
     public static bool Owned(string path, Residual rule, string command, bool sameUser, int session, int ownSession,
         long created, long started, long exited) => sameUser && session > 0 && session == ownSession &&

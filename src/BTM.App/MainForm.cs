@@ -88,7 +88,7 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3.2 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3.2.2 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = PureWhite;
         ForeColor = Ink;
@@ -267,7 +267,7 @@ internal sealed class MainForm : Form
             string.Join("\n", approved.Select(p => $"• {p.File}（PID {p.Pid}）：" +
                 (p.File.Equals(Path.GetFileName(profile.Rule.Task.Target), StringComparison.OrdinalIgnoreCase)
                     ? "结束计划任务守护进程" : "仅请求正常关闭原挂件"))) + "\n\n";
-        if (MessageBox.Show(this, prior + $"以普通权限启动{profile.Rule.DisplayName}，本次会话请保持管家打开。\n\n主程序和托盘正常结束后，管家将尝试关闭本次启动的桌宠与守护组件。无窗口或无响应时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", "按需运行", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        if (MessageBox.Show(this, prior + $"以普通权限启动{profile.Rule.DisplayName}，本次会话请保持管家打开。\n\n主程序和托盘结束后，管家会先询问退出意图，经你确认才尝试关闭本次启动的桌宠与守护组件。无窗口或无响应时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", "按需运行", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         observing = true;
         launch.Enabled = manage.Enabled = false;
         var progress = new Progress<string>(text =>
@@ -278,9 +278,34 @@ internal sealed class MainForm : Form
         });
         var token = lifetime.Token;
         var session = new ManagedSession(profile);
-        Task<bool> ConfirmExit() => InvokeAsync(() => MessageBox.Show(this,
-            $"刚才是你从托盘退出了{profile.Rule.DisplayName}吗？\n\n主程序返回了非零退出码。若是闪退、自动重启或不确定，请选“否”。选“是”后将重新核验并尝试关闭本次启动的后台残留。",
-            "确认本次退出", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes, token);
+        Task<bool> ConfirmExit() => InvokeAsync(() =>
+        {
+            using var prompt = new Form
+            {
+                Text = "确认本次退出", TopMost = true, StartPosition = FormStartPosition.CenterScreen,
+                FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(18), Font = Font
+            };
+            var no = new Button { Text = "否", DialogResult = DialogResult.No, AutoSize = true };
+            var yes = new Button { Text = "是，清理残留", DialogResult = DialogResult.Yes, AutoSize = true };
+            var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+            layout.Controls.Add(new Label { AutoSize = true, Text =
+                $"刚才是你从托盘退出了{profile.Rule.DisplayName}吗？\n\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后，管家会复查是否重开或更新，再清理本次启动的后台残留。" });
+            var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
+            actions.Controls.AddRange([no, yes]);
+            layout.Controls.Add(actions);
+            prompt.Controls.Add(layout);
+            prompt.AcceptButton = prompt.CancelButton = no;
+            using var expiry = new System.Windows.Forms.Timer { Interval = 120000 };
+            expiry.Tick += (_, _) => prompt.DialogResult = DialogResult.No;
+            prompt.Shown += (_, _) =>
+            {
+                no.Focus();
+                session.Trace("exit-confirm-shown");
+                expiry.Start();
+            };
+            return !token.IsCancellationRequested && prompt.ShowDialog(this) == DialogResult.Yes;
+        }, token);
         try { sessionNote = await Task.Run(() => session.Run(progress, token, approved, ConfirmExit), token); }
         catch (OperationCanceledException) { session.Trace("cancelled"); sessionNote = "会话观察已停止。"; }
         catch (Exception ex) { session.Trace("paused " + ex.GetType().Name); sessionNote = "本次观察暂停：" + ex.Message; }
