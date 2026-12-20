@@ -1,0 +1,50 @@
+# BTM 检修索引
+
+从用户说的现象入手，先确定发生在哪一步，再改对应模块。行为编号及验收边界见[用户行为与验收](session-cases.md)；历史证据见 [M1](m1.md)、[M2](m2.md)、[M3 / P2](m3.md)；计划只写入[路线图](roadmap.md)。
+
+## 先分清三件事
+
+| 问题 | 依据 | 不能推断 |
+|---|---|---|
+| 启动限制生效了吗？ | 管理事务、各入口实际回读、未知项和警告 | 进程为零不等于拦住了自启；`Managed` 也不是现场未变的证明 |
+| 应用还在运行吗？ | 当前快照中已知的主程序、托盘、后台和运行服务 | 有进程不等于正在使用；没有窗口不等于用户选择退出 |
+| BTM 还在观察吗？ | 本次启动入口、观察者状态、最近事件 | 静态管理可在观察结束后继续生效；旧日志不能授权新进程操作 |
+
+## 按症状定位
+
+| 用户看到的现象 | 首查 / 下一步 | 回归入口 |
+|---|---|---|
+| 未安装、版本不符、入口计数异常 | [WindowsInventory](../src/BTM.App/WindowsInventory.cs) 采集 → [Inventory](../src/BTM.Core/Inventory.cs) 分类 → [Rule](../src/BTM.Core/Rule.cs) 归属。先看读取失败和未知项 | `InventoryTests` |
+| 预览与实际不符、解除未完成 | [ManagementDialog](../src/BTM.App/ManagementDialog.cs) 预览与 UAC → [Transaction](../src/BTM.Core/Management.cs) 写前记录/回滚 → [StartupSettings](../src/BTM.App/StartupSettings.cs) 读写。只恢复仍由本次事务持有的项 | `TransactionTests`；CFG-01 |
+| 构建只能查看方案、拒绝操作 | [LabProfile](../src/BTM.App/LabProfile.cs) 区分公开规则、嵌入授权与机器记录 → [HostScope](../src/BTM.App/HostScope.cs) 核对设备、版本、恢复包。不要为通过测试放宽授权 | `TransactionTests` 仅覆盖事务；真实权限另验 |
+| 快捷方式无法创建、移动后失效或删不掉 | [DesktopShortcuts](../src/BTM.App/DesktopShortcuts.cs) 目录 → [ShellShortcut](../src/BTM.App/ShellShortcut.cs) 属性回读 → [ShortcutStore](../src/BTM.App/ShortcutStore.cs) 位置、摘要、冲突。不可用外部同名文件代替原件 | `ShortcutTests`；LNK-01 |
+| 按钮能开，桌面打不开 | [Program](../src/BTM.App/Program.cs) 参数分派 → [LaunchRequest](../src/BTM.Core/LaunchRequest.cs) 登记 ID → [LaunchFlow](../src/BTM.App/LaunchFlow.cs) 共用预检和确认 | `LaunchTests`；OPEN-01 |
+| 重开被拒、排队后未启动 | [LaunchSlot](../src/BTM.App/LaunchSlot.cs) `Enter` / `ConfirmExit` / `CompleteCleanup` → [ManagedSession](../src/BTM.App/ManagedSession.cs) `Prepare`、`Check`。先区分确认前、确认后和外部启动 | `LaunchTests`；REOPEN-01～04 |
+| 退出后没弹窗、清理后仍有进程 | [ManagedSession](../src/BTM.App/ManagedSession.cs) `ObserveTray` / `Run` → [SessionPolicy](../src/BTM.Core/SessionPolicy.cs) `MayAsk`、`Owned`、`StillPending` → `LaunchSlot.Cleanup`。先判断是否本来就应跳过 | `SessionTests`、`LaunchTests`；EXIT、STOP |
+| 通知区、确认框或停止操作异常 | [LaunchTray](../src/BTM.App/LaunchTray.cs) 与 [MainForm](../src/BTM.App/MainForm.cs) 负责界面寿命；`LaunchFlow.Ask` 负责确认和撤回。不要在窗体中复制处置策略 | `LaunchTests` 仅测协调；显示、焦点和停止另验 |
+
+## 读日志的顺序
+
+授权宿主机构建的会话事件保存在本地 `%LOCALAPPDATA%\BTM\Sessions`。日志从同意启动后进入 `Run` 才开始，写入也可能失败。**没有日志不能证明没有点击，末尾缺少复查不能当作已清零。**
+
+1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
+2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。
+3. `residual … close-requested` 只表示已发出请求；`exited-after-request` 和 `forced` 分开统计。`verified cleaned=… remaining=…` 才是最后一次快照。`paused` 或重开中止后需要重新读取现场，不补执行旧动作。
+4. 排队成功应看到旧会话 `remaining=0`，再看到新会话 `session-request after-verified-cleanup`。不能只按日志文件修改顺序配对；还要核对版本、时序和新实例。旧版 P2b 在确认后也可能出现 `cleanup-stopped-managed-reopen`，与 P2.1 行为不同。
+
+## 最小检修流程
+
+1. 写下 **行为编号、构建提交、应用版本、启动入口、× 偏好、是否有托盘、已有组件、用户动作顺序、期望、实际**。时序问题注明确认前后；身份不明先停，不靠旧 PID 重试。
+2. 先用对应测试复现。以下在 Windows 仓库根目录执行，按涉及范围选择过滤器；发布前全跑。公开构建不需要私有规则。
+
+```powershell
+dotnet build BTM.slnx -c Release
+dotnet test BTM.slnx -c Release --no-build --filter "Case=REOPEN-02"
+dotnet test BTM.slnx -c Release --no-build --filter "Case=EXIT-02|Case=EXIT-05"
+dotnet test BTM.slnx -c Release --no-build --filter "FullyQualifiedName~LaunchTests|FullyQualifiedName~SessionTests"
+dotnet test BTM.slnx -c Release --no-build
+python -m unittest discover -s tests -v
+```
+
+3. `Case` 只筛选已标记的自动测试，零匹配不算通过。`EXIT-03`、`EXIT-06`、`STOP-02` 暂无专项自动用例；其他编号也不表示整条交互已被覆盖。修改最窄的责任点，同时补正常与拒绝路径。测试中使用合成身份、临时目录、模拟动作，不能操作已安装应用。通过不代表桌面体验通过。
+4. 仅对受影响行为做授权实测，另记录恢复结果。当前使用的本机包、Git 提交、CI 通过三者分别核对。公共仓库只存脱敏结论与合成用例，不提交真实规则、原始日志、用户目录、机器标识或恢复包。

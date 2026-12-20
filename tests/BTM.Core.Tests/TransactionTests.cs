@@ -120,6 +120,7 @@ public class TransactionTests
         public Transaction Session() => new(this, this);
     }
     [Fact]
+    [Trait("Case", "CFG-01")]
     public void BackupPrecedesWriteAndRestoresExactValuesInReverse()
     {
         var m = new Memory(); m.Session().Apply(Plan);
@@ -132,6 +133,7 @@ public class TransactionTests
         Assert.Equal([Slot.Login, Slot.Scheduled, Slot.Preload, Slot.Preload, Slot.Scheduled, Slot.Login], m.Written);
     }
     [Fact]
+    [Trait("Case", "CFG-01")]
     public void NoBackupMeansNoChanges()
     {
         var m = new Memory { Writable = false };
@@ -176,6 +178,7 @@ public class TransactionTests
         Assert.DoesNotContain(Slot.Preload, m.Written);
     }
     [Fact]
+    [Trait("Case", "CFG-01")]
     public void PartialConflictKeepsBackupButReleasesUnrelatedEntries()
     {
         var m = new Memory(); m.Session().Apply(Plan);
@@ -205,6 +208,7 @@ public class TransactionTests
     [InlineData(Role.Main, true)]
     [InlineData(Role.Tray, true)]
     [InlineData(Role.Background, false)]
+    [Trait("Case", "EXIT-01")]
     public void NeverTreatWindowCloseAsExit(Role role, bool blocked)
     {
         var s = new AppSnapshot(DateTimeOffset.Now, "sample", new(Installation.Verified, "root", "1.0", ""), false, [], [new(1, "a", role, "a", "root")], []);

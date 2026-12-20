@@ -7,6 +7,7 @@ namespace BTM.Core.Tests;
 public sealed class LaunchTests
 {
     [Fact]
+    [Trait("Case", "OPEN-01")]
     public void LaunchAcceptsExactlyOneRegisteredIdAndNoOtherArguments()
     {
         Assert.True(LaunchRequest.Matches(["--launch", "example-player"], "example-player"));
@@ -30,6 +31,7 @@ public sealed class LaunchTests
         Assert.False(LaunchRequest.Matches(["--launch", value], value));
 
     [Fact]
+    [Trait("Case", "OPEN-01")]
     [SupportedOSPlatform("windows")]
     public void ActiveSlotRejectsDuplicatesAndMaintenanceWithoutRevocation()
     {
@@ -46,7 +48,45 @@ public sealed class LaunchTests
         Assert.Throws<OperationCanceledException>(() => owner.Cleanup(CancellationToken.None, () => true));
     }
 
+    [Theory]
+    [Trait("Case", "EXIT-02")]
+    [Trait("Case", "EXIT-05")]
+    [InlineData(0, 200)]
+    [InlineData(1, 759)]
+    [SupportedOSPlatform("windows")]
+    public void MatchingExitPatternCannotAuthorizeCleanupWithoutConsent(int main, int deltaMs)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var slot = new LaunchSlot(Guid.NewGuid().ToString("N"));
+        Assert.Equal(LaunchAdmission.Acquired, slot.Enter(true));
+        slot.BeginExit();
+        // An app-initiated restart can produce exactly the same pair as a user exit.
+        Assert.True(SessionPolicy.MayAsk(1, main, 0, TimeSpan.FromMilliseconds(deltaMs)));
+        Assert.Throws<OperationCanceledException>(() => slot.Cleanup(CancellationToken.None, () => true));
+        Assert.Throws<OperationCanceledException>(() => slot.CompleteCleanup(CancellationToken.None));
+    }
+
     [Fact]
+    [Trait("Case", "STOP-01")]
+    [SupportedOSPlatform("windows")]
+    public void StoppingAfterFirstActionBlocksTheNextActionAndCompletion()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var slot = new LaunchSlot(Guid.NewGuid().ToString("N"));
+        using var stop = new CancellationTokenSource();
+        Assert.Equal(LaunchAdmission.Acquired, slot.Enter(true));
+        slot.BeginExit();
+        Assert.True(slot.ConfirmExit(stop.Token));
+        int actions = 0;
+        slot.Cleanup(stop.Token, () => ++actions);
+        stop.Cancel();
+        Assert.Throws<OperationCanceledException>(() => slot.Cleanup(stop.Token, () => ++actions));
+        Assert.Throws<OperationCanceledException>(() => slot.CompleteCleanup(stop.Token));
+        Assert.Equal(1, actions);
+    }
+
+    [Fact]
+    [Trait("Case", "REOPEN-01")]
     [SupportedOSPlatform("windows")]
     public void PendingReopenRevokesOldCleanupAndNextLeaseDoesNotInheritState()
     {
@@ -111,6 +151,7 @@ public sealed class LaunchTests
     }
 
     [Fact]
+    [Trait("Case", "REOPEN-02")]
     [SupportedOSPlatform("windows")]
     public void ConfirmedReopenBetweenTwoResidualsQueuesExactlyOneLaunch()
     {
@@ -145,6 +186,7 @@ public sealed class LaunchTests
     }
 
     [Fact]
+    [Trait("Case", "REOPEN-03")]
     [SupportedOSPlatform("windows")]
     public void CancelledOrUnverifiedCleanupDoesNotHandOffToWaitingRequest()
     {
@@ -164,6 +206,7 @@ public sealed class LaunchTests
     }
 
     [Fact]
+    [Trait("Case", "REOPEN-03")]
     [SupportedOSPlatform("windows")]
     public void WithdrawingWaiterReleasesQueueWithoutCancellingConfirmedCleanup()
     {

@@ -6,6 +6,7 @@ public class SessionTests
 {
     private const string Current = "{\"app_name\":\"example\",\"cur_path\":\"1.2.3\"}";
     [Fact]
+    [Trait("Case", "EXIT-05")]
     public void UpdateMarkersOverrideAnUnchangedVersion()
     {
         Assert.Null(SessionPolicy.UpdateReason(Current, "example", "1.2.3", false, false));
@@ -32,6 +33,7 @@ public class SessionTests
     [InlineData(0, 0, -15, true)]
     [InlineData(0, 0, 15, true)]
     [InlineData(0, 0, 16, false)]
+    [Trait("Case", "EXIT-02")]
     public void WithoutSpecialRuleOnlyPairedZeroCodesAllowPrompt(int? main, int? tray, int seconds, bool ok) =>
         Assert.Equal(ok, SessionPolicy.MayAsk(null, main, tray, TimeSpan.FromSeconds(seconds)));
     [Theory]
@@ -40,17 +42,41 @@ public class SessionTests
     [InlineData(null, 1, 0, 759, false)]
     [InlineData(1, 1, 0, -759, false)]
     [InlineData(1, 1, 0, 0, false)]
+    [InlineData(1, 1, 0, 5000, true)]
     [InlineData(1, 1, 0, 5001, false)]
     [InlineData(1, 1, 1, 759, false)]
     [InlineData(1, 2, 0, 759, false)]
     [InlineData(-1, -1, 0, 759, false)]
+    [Trait("Case", "EXIT-02")]
     public void TrayFirstPatternOnlyPermitsPrompt(int? configured, int main, int tray, int ms, bool expected)
     {
         var delta = TimeSpan.FromMilliseconds(ms);
         Assert.Equal(expected, SessionPolicy.MayAsk(configured, main, tray, delta));
     }
 
+    [Theory]
+    [Trait("Case", "EXIT-04")]
+    [InlineData(null, 0)]
+    [InlineData(0, null)]
+    [InlineData(1, null)]
+    [InlineData(null, null)]
+    public void AConfiguredExitCodeCannotReplaceAMissingProcessExit(int? main, int? tray) =>
+        Assert.False(SessionPolicy.MayAsk(1, main, tray, TimeSpan.FromMilliseconds(200)));
+
     [Fact]
+    [Trait("Case", "EXIT-02")]
+    public void PairedZeroBoundaryIsInclusiveInBothOrders()
+    {
+        foreach (int order in new[] { -1, 1 })
+        {
+            var limit = TimeSpan.FromSeconds(15 * order);
+            Assert.True(SessionPolicy.MayAsk(null, 0, 0, limit));
+            Assert.False(SessionPolicy.MayAsk(null, 0, 0, limit + TimeSpan.FromTicks(order)));
+        }
+    }
+
+    [Fact]
+    [Trait("Case", "REOPEN-04")]
     public void ReopeningOrNewBackgroundInstanceInvalidatesConsent()
     {
         var pet = new Instance(1, "pet.exe", Role.Background, "pet", @"C:\App\pet.exe");
@@ -65,6 +91,7 @@ public class SessionTests
     }
 
     [Fact]
+    [Trait("Case", "OPEN-02")]
     public void ExistingTaskHelperRequiresSeparateConsentAndUnchangedInstance()
     {
         const string path = @"C:\Example\helper.exe";

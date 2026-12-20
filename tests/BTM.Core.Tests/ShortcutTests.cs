@@ -6,6 +6,7 @@ using Xunit;
 namespace BTM.Core.Tests;
 
 [SupportedOSPlatform("windows")]
+[Trait("Case", "LNK-01")]
 public sealed class ShortcutTests
 {
     [Fact]
