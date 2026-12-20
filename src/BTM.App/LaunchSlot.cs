@@ -2,70 +2,114 @@ using System.Runtime.Versioning;
 
 namespace BTM.App;
 
-internal enum LaunchAdmission { Acquired, Busy, ReopenRequested }
+internal enum LaunchAdmission { Acquired, Busy, ReopenRequested, Queued, CleanupIncomplete }
 
-// Windows gives Local objects a Terminal Services session namespace. Callers add
-// the verified user SID and stable installation key, not the executable path/alias.
+// Local objects are scoped to the Windows desktop session. The caller adds the
+// user SID and stable installation key. No shared signal grants cleanup authority.
 [SupportedOSPlatform("windows")]
 internal sealed class LaunchSlot : IDisposable
 {
+    // Windows mutexes are recursive on one thread, including a nested UI loop.
     [ThreadStatic] private static HashSet<string>? held;
-    private readonly string name;
-    private readonly Mutex owner, transition;
-    private readonly EventWaitHandle pending, reopened;
-    private bool owns;
+    private readonly string name, queueName;
+    private readonly Mutex owner, transition, queue;
+    private readonly EventWaitHandle pending, reopened, cleaning, verified;
+    private readonly List<WaitHandle> handles = [];
+    private bool owns, waiting, requireVerified, exitStarted, confirmed;
 
     internal LaunchSlot(string scope)
     {
         name = @"Local\BTM.P2." + scope;
-        owner = new(false, name + ".Owner");
+        queueName = name + ".Queue";
         try
         {
-            transition = new(false, name + ".Transition");
-            try
-            {
-                pending = new(false, EventResetMode.ManualReset, name + ".Pending");
-                try { reopened = new(false, EventResetMode.ManualReset, name + ".Reopened"); }
-                catch { pending.Dispose(); throw; }
-            }
-            catch { transition.Dispose(); throw; }
+            owner = Track(new Mutex(false, name + ".Owner"));
+            transition = Track(new Mutex(false, name + ".Transition"));
+            queue = Track(new Mutex(false, queueName));
+            pending = Signal("Pending");
+            reopened = Signal("Reopened");
+            cleaning = Signal("Cleaning");
+            verified = Signal("Verified");
         }
-        catch { owner.Dispose(); throw; }
+        catch { Dispose(); throw; }
+
+        EventWaitHandle Signal(string suffix) => Track(new EventWaitHandle(false, EventResetMode.ManualReset, name + "." + suffix));
+        T Track<T>(T handle) where T : WaitHandle { handles.Add(handle); return handle; }
     }
 
     internal bool Reopened => reopened.WaitOne(0);
 
-    // Acquire and Dispose on the same thread. Background workers only enter the short transition lock.
+    // Enter, retry and Dispose on the UI thread. One waiting launch reserves
+    // the next admission; duplicates cannot overtake it as the owner exits.
     internal LaunchAdmission Enter(bool requestReopen) => UnderTransition(() =>
     {
         held ??= new(StringComparer.Ordinal);
-        if (!held.Contains(name) && Acquire(owner, 0))
+        if (owns || (waiting && requestReopen)) return LaunchAdmission.Busy;
+        if (!waiting)
         {
-            owns = true;
-            held.Add(name);
-            pending.Reset();
-            reopened.Reset();
-            return LaunchAdmission.Acquired;
+            if (held.Contains(queueName) || !Acquire(queue, 0)) return LaunchAdmission.Busy;
+            held.Add(queueName);
         }
-        if (!requestReopen || !pending.WaitOne(0) || Reopened) return LaunchAdmission.Busy;
-        reopened.Set();
-        return LaunchAdmission.ReopenRequested;
+        try
+        {
+            if (!held.Contains(name) && Acquire(owner, 0))
+            {
+                owns = true;
+                held.Add(name);
+                waiting = false;
+                if (requireVerified && !verified.WaitOne(0)) return LaunchAdmission.CleanupIncomplete;
+                pending.Reset();
+                reopened.Reset();
+                cleaning.Reset();
+                verified.Reset();
+                return LaunchAdmission.Acquired;
+            }
+            if (!requestReopen || Reopened) return LaunchAdmission.Busy;
+            if (cleaning.WaitOne(0))
+            {
+                waiting = requireVerified = true;
+                return LaunchAdmission.Queued;
+            }
+            if (!pending.WaitOne(0)) return LaunchAdmission.Busy;
+            reopened.Set();
+            waiting = true;
+            return LaunchAdmission.ReopenRequested;
+        }
+        finally { if (!waiting) ReleaseQueue(); }
     });
 
     internal void BeginExit() => UnderTransition(() =>
     {
-        if (!owns) throw new InvalidOperationException("没有受管会话，无法开始退出处理。");
+        if (!owns || exitStarted) throw new InvalidOperationException("无法重复开始退出处理。");
+        exitStarted = true;
         pending.Set();
         return true;
     });
 
-    // Serialize the last cancellation check and a single cleanup action with a
-    // reopen request. Never wait for the target to exit while holding this lock.
+    // Serialize the user's affirmative response with competing launch requests.
+    // If a reopen won the race, even a late Yes cannot revive the old consent.
+    internal bool ConfirmExit(CancellationToken token) => UnderTransition(() =>
+    {
+        if (!owns || !exitStarted || confirmed || Reopened || token.IsCancellationRequested) return false;
+        pending.Reset();
+        cleaning.Set();
+        confirmed = true;
+        return true;
+    });
+
     internal T Cleanup<T>(CancellationToken token, Func<T> action) => UnderTransition(() =>
     {
-        if (!owns || !pending.WaitOne(0) || Reopened) throw new OperationCanceledException();
+        if (!owns || !confirmed || Reopened) throw new OperationCanceledException();
         token.ThrowIfCancellationRequested();
         return action();
+    });
+
+    // Signal only after final inventory reports zero remaining components.
+    // A crash, cancellation or conflict never implies success to the queued UI.
+    internal void CompleteCleanup(CancellationToken token) => Cleanup(token, () =>
+    {
+        confirmed = false;
+        return verified.Set();
     });
 
     private T UnderTransition<T>(Func<T> action)
@@ -81,17 +125,22 @@ internal sealed class LaunchSlot : IDisposable
         catch (AbandonedMutexException) { return true; }
     }
 
+    private void ReleaseQueue()
+    {
+        queue.ReleaseMutex();
+        held!.Remove(queueName);
+        waiting = false;
+    }
+
     public void Dispose()
     {
+        if (waiting) ReleaseQueue();
         if (owns)
         {
             owner.ReleaseMutex();
             held!.Remove(name);
             owns = false;
         }
-        reopened.Dispose();
-        pending.Dispose();
-        transition.Dispose();
-        owner.Dispose();
+        foreach (var handle in handles) handle.Dispose();
     }
 }

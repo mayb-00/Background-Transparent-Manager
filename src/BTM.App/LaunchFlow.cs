@@ -9,16 +9,18 @@ internal sealed record LaunchOutcome(string Text, bool CloseQuietly = false, int
 internal static class LaunchFlow
 {
     internal static async Task<LaunchOutcome> Run(Form window, LabProfile profile, IProgress<string> progress,
-        CancellationToken token, bool trayMode = false)
+        CancellationToken token, bool trayMode = false, Action<bool>? onQueueChanged = null)
     {
         ManagedSession.RequireDesktop(profile);
         using var slot = new LaunchSlot(profile.LaunchScope);
         var admission = slot.Enter(requestReopen: true);
-        if (admission == LaunchAdmission.ReopenRequested)
+        bool queued = admission == LaunchAdmission.Queued;
+        if (queued || admission == LaunchAdmission.ReopenRequested)
         {
-            progress.Report("已撤销旧会话的清理许可，正在等待旧观察结束…");
+            if (queued) onQueueChanged?.Invoke(true);
+            progress.Report(queued ? "已排队 · 上次退出正在收尾，完成后将继续启动…" : "已撤销旧确认，正在等待旧观察结束…");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            timeout.CancelAfter(TimeSpan.FromSeconds(queued ? 60 : 10));
             try
             {
                 do
@@ -26,21 +28,26 @@ internal static class LaunchFlow
                     await Task.Delay(100, timeout.Token);
                     token.ThrowIfCancellationRequested();
                     admission = slot.Enter(requestReopen: false);
-                } while (admission != LaunchAdmission.Acquired);
+                } while (admission == LaunchAdmission.Busy);
+                if (admission == LaunchAdmission.CleanupIncomplete)
+                    return new("上次收尾未能确认完成，已取消排队启动。请打开管家重新检查。", ExitCode: 1);
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested)
             {
                 return new("旧观察尚未结束，未启动新会话。请稍后重试。", ExitCode: 1);
             }
+            finally { if (queued) onQueueChanged?.Invoke(false); }
         }
         if (admission != LaunchAdmission.Acquired) return new("该应用已有受管启动请求或会话，未重复启动。", ExitCode: 1);
 
         var session = new ManagedSession(profile);
         try
         {
-            progress.Report("正在复核启动条件…");
+            progress.Report(queued ? "上次收尾已完成，正在重新核对启动条件…" : "正在复核启动条件…");
             var approved = await Task.Run(session.Prepare, token);
             token.ThrowIfCancellationRequested();
+            if (queued && approved.Length != 0)
+                return new("排队期间出现其他组件，未启动或处理这些组件。请重新检查。", ExitCode: 1);
             var prior = approved.Length == 0 ? "" : "启动前将复核以下接管前组件，身份不符则取消：\n" +
                 string.Join("\n", approved.Select(p => $"• {p.File}（PID {p.Pid}）：" +
                     (p.File.Equals(Path.GetFileName(profile.Rule.Task.Target), StringComparison.OrdinalIgnoreCase)
@@ -49,7 +56,7 @@ internal static class LaunchFlow
             if (!Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，如有符合条件的后台残留，管家会在你确认后尝试关闭；必要时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", "同意启动", "取消", trayMode,
                 () => token.IsCancellationRequested))
                 return new("已取消启动，未处理任何组件。", CloseQuietly: true, ExitCode: 2);
-            return await Task.Run(() => session.Run(progress, token, approved, slot, ConfirmExit), token);
+            return await Task.Run(() => session.Run(progress, token, approved, slot, ConfirmExit, queued), token);
         }
         catch (OperationCanceledException) when (slot.Reopened)
         {
@@ -70,7 +77,7 @@ internal static class LaunchFlow
                 $"刚才是你主动退出了{profile.Rule.DisplayName}吗？\n\n从托盘退出，或点击 × 直接退出，都属于主动退出。\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后，管家会复查是否重开或更新，再清理本次启动的后台残留。",
                 "是，清理残留", "否", trayMode,
                 () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2),
-                () => session.Trace("exit-confirm-shown")));
+                () => session.Trace("exit-confirm-shown")) && slot.ConfirmExit(token));
         }
     }
 

@@ -84,15 +84,16 @@ internal sealed class HostScope
         return identity.User?.Value == profile.Sid && key?.GetValue("MachineGuid") is string guid && Digest(guid) == machine &&
             s.Install.State == Installation.Verified && s.Install.Root == root && s.Install.Version == profile.Version;
     }
-    private void ValidateScope(bool applied)
+    private void ValidateScope(bool applied, AppSnapshot? sessionScan = null)
     {
         var rule = profile.Rule;
-        var scan = new WindowsInventory(rule).Scan();
+        var scan = sessionScan ?? new WindowsInventory(rule).Scan();
         Require(Authorized(scan), "不是核准的电脑、账号或安装版本。");
         if (Policy.Block(scan) is string reason) throw new InvalidOperationException(reason);
         Require(scan.ServicesRunning == 0 && scan.Entries.Length == 4 && scan.Entries[3].Status == Startup.Manual &&
             scan.Entries[3].Running == false && scan.Entries[2].Running == false, "服务不在已批准的停止状态。");
-        Require(settings.Read(Slot.Login) == (applied ? new Setting("absent", "none") : login), "用户启动项或偏好已变化。");
+        var actualLogin = sessionScan == null ? settings.Read(Slot.Login) : settings.ReadVerified(scan, Slot.Login);
+        Require(actualLogin == (applied ? new Setting("absent", "none") : login), "用户启动项或偏好已变化。");
         var files = new[] { rule.Main, rule.Task.Target, rule.Services.Single(s => s.Hosted).Target.Replace("{version}", profile.Version) };
         Require(string.Join('|', files.Select(f => FileHash(Path.Combine(root, f)))) == fileHashes, "应用文件已变化。");
     }
@@ -127,7 +128,9 @@ internal sealed class HostScope
     {
         Preflight(true);
         Require(Recovery && journal.Load() is { } saved && TrialCycle.Complete(plan, saved, Phase.Managed), "没有完整的管理记录。");
-        Applied();
+        var scan = new WindowsInventory(profile.Rule).Scan();
+        ValidateScope(true, scan);
+        foreach (var c in plan.Changes) Require(settings.ReadVerified(scan, c.Slot) == c.After, "管理状态回读不符。");
     }
     internal void Change(bool restore)
     {

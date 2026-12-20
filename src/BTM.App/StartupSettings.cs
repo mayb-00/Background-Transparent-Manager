@@ -39,11 +39,19 @@ internal sealed class StartupSettings(LabProfile profile, Func<AppSnapshot, bool
     {
         if (found != expected) throw new InvalidOperationException("配置已变化，未进行覆盖。");
     }
-    public Setting Read(Slot slot) => Access(slot, null, null);
-    public void Replace(Slot slot, Setting expected, Setting next) => Access(slot, expected, next);
-    private Setting Access(Slot slot, Setting? expected, Setting? next)
+    public Setting Read(Slot slot) => Access(Scan(), slot, null, null);
+    public void Replace(Slot slot, Setting expected, Setting next) => Access(Scan(), slot, expected, next);
+
+    // Only a read-only session check can share its inventory between slots.
+    // Each underlying registry, task or service value is still read directly.
+    internal Setting ReadVerified(AppSnapshot scan, Slot slot)
     {
-        var scan = Scan();
+        if (!authorize(scan) || Policy.Block(scan) != null) throw new InvalidOperationException("会话核验状态已变化。");
+        return Access(scan, slot, null, null);
+    }
+
+    private Setting Access(AppSnapshot scan, Slot slot, Setting? expected, Setting? next)
+    {
         if (next != null && (scan.Processes.Any(p => p.Role is Role.Main or Role.Tray) || scan.Warnings.Length > 0 ||
             scan.Entries.Any(e => e.Kind == "系统服务" && e.Name != Service.Name && e.Running == true)))
             throw new InvalidOperationException("应用尚未退出、可能正在更新或状态不明，暂停修改。");

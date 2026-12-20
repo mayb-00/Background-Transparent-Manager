@@ -116,6 +116,8 @@ internal sealed class ManagedSession(LabProfile profile)
 
     private AppSnapshot Check()
     {
+        // Run expensive host checks first so the final process snapshot is fresh.
+        profile.Host?.RequireManaged();
         var s = new WindowsInventory(profile.Rule).Scan();
         if (!profile.Eligible(s) || s.Install.Root == null || (root.Length > 0 && root != s.Install.Root))
             throw new InvalidOperationException("测试账号、应用路径或版本已变化。");
@@ -125,7 +127,6 @@ internal sealed class ManagedSession(LabProfile profile)
             !b.Plan.Installation.StartsWith($"{profile.Sid}|{root}|{profile.Version}|", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("管理记录已变化。");
         transaction = b.Started;
-        profile.Host?.RequireManaged();
         if (s.Warnings.Length > 0) throw new InvalidOperationException(string.Join("\n", s.Warnings));
         if (ended != default && s.Processes.Any(p => p.Role is Role.Main or Role.Tray))
         {
@@ -191,11 +192,11 @@ internal sealed class ManagedSession(LabProfile profile)
     }
 
     public async Task<LaunchOutcome> Run(IProgress<string> progress, CancellationToken token, Instance[] approvedPrior,
-        LaunchSlot slot, Func<Task<bool>> confirmExit)
+        LaunchSlot slot, Func<Task<bool>> confirmExit, bool queued)
     {
         RequireDesktop(profile);
         traceEnabled = true;
-        Trace("session-request");
+        Trace(queued ? "session-request after-verified-cleanup" : "session-request");
         var initial = Check();
         if (approvedPrior.Length != 0 && initial.Processes.Length != 0)
         {
@@ -272,6 +273,7 @@ internal sealed class ManagedSession(LabProfile profile)
                 return new("未确认本次退出或确认已过期，未清理。", CloseQuietly: true);
             }
             Trace("exit-confirmed");
+            progress.Report("已确认退出 · 正在收尾，再次启动将排队等待");
             while (grace.Elapsed < TimeSpan.FromSeconds(6))
             {
                 EnsureNotReopened();
@@ -280,23 +282,39 @@ internal sealed class ManagedSession(LabProfile profile)
             var count = 0;
             foreach (var (target, rule, path, p) in owned)
             {
-                if (!Present(target) || !Owns(p, rule, path) || !Present(target)) continue;
-                if (!slot.Cleanup(token, () => !p.HasExited && p.CloseMainWindow()) || !p.WaitForExit(2000))
+                string role = rule.File == profile.Rule.Task.Target ? "helper" : "widget";
+                if (!Ready()) continue;
+                bool requested = slot.Cleanup(token, () => !p.HasExited && p.CloseMainWindow());
+                if (requested) Trace($"residual {role} close-requested");
+                if (requested && p.WaitForExit(2000)) Trace($"residual {role} exited-after-request");
+                else
                 {
-                    if (!Present(target) || !Owns(p, rule, path) || !Present(target)) continue;
+                    if (!Ready()) continue;
                     if (!slot.Cleanup(token, () =>
                         {
                             if (p.HasExited) return false;
                             p.Kill(entireProcessTree: false);
                             return true;
-                        })) continue;
+                        })) { Trace($"residual {role} already-exited"); continue; }
+                    Trace($"residual {role} forced");
                     if (!p.WaitForExit(3000)) throw new InvalidOperationException("组件未按时结束。");
                 }
                 count++;
+
+                bool Ready()
+                {
+                    EnsureNotReopened();
+                    if (p.HasExited) { Trace($"residual {role} already-exited"); return false; }
+                    if (!Owns(p, rule, path)) { Trace($"residual {role} identity-mismatch"); return false; }
+                    if (Present(target)) return true;
+                    Trace($"residual {role} no-longer-present");
+                    return false;
+                }
             }
             await Task.Delay(2000, token);
             EnsureNotReopened();
             var final = Check();
+            if (final.Processes.Length == 0) slot.CompleteCleanup(token);
             Trace($"verified cleaned={count} remaining={final.Processes.Length}");
             return final.Processes.Length == 0
                 ? new($"本次会话结束，处理 {count} 个残留。复查未见已知组件。", CloseQuietly: true)

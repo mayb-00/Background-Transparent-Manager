@@ -50,7 +50,13 @@ internal sealed class LaunchTray : ApplicationContext
         {
             tray.Visible = true;
             var progress = new Progress<string>(text => { if (!disposed && !done && !lifetime.IsCancellationRequested) ShowStatus(text); });
-            outcome = await LaunchFlow.Run(anchor, profile, progress, lifetime.Token, trayMode: true);
+            outcome = await LaunchFlow.Run(anchor, profile, progress, lifetime.Token, trayMode: true, onQueueChanged: queued =>
+            {
+                if (disposed) return;
+                tray.Text = queued ? "BTM · 等待重新启动" : "BTM · 按次观察";
+                stop.Text = queued ? "取消排队（不影响上次收尾）" : "停止观察（不退出应用）";
+                if (queued) tray.ShowBalloonTip(4000, "已收到启动请求", "正在完成上次退出，核验通过后继续启动，无需重复点击。", ToolTipIcon.Info);
+            });
         }
         catch (OperationCanceledException) { outcome = new("会话观察已停止。", CloseQuietly: true, ExitCode: 2); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { outcome = new("未完成受管启动：" + ex.Message, ExitCode: 1); }
