@@ -69,11 +69,39 @@ public class SessionTests
         Assert.False(Eligible([other], other));
     }
     [Fact]
+    public void ExistingWindowAndTaskRequireAnUnchangedPair()
+    {
+        var a = new Instance(2, "a.exe", Role.Background, "a", @"C:\App\a.exe");
+        var b = new Instance(3, "b.exe", Role.Background, "b", @"C:\App\b.exe");
+        bool Match(Instance[] current) => SessionPolicy.PriorSet(current, [a,b], a.Path, b.Path);
+        Assert.True(Match([b,a]));
+        Assert.False(Match([a]));
+        Assert.False(Match([a,b with { Pid = 4 }]));
+        Assert.False(Match([a,b,a]));
+        Assert.False(SessionPolicy.PriorSet([a,b], [a,b], a.Path, null));
+        Assert.False(SessionPolicy.PriorSet([b,b], [b,b], a.Path, b.Path));
+        Assert.False(SessionPolicy.PriorSet([b], [b], a.Path, null));
+    }
+
+    [Fact]
+    public void OnlyExactAlternateSourceIsAcceptedForNewWindow()
+    {
+        const string path = @"C:\App\b.exe";
+        var rule = new Residual("b.exe", "--tray", "--app");
+        Assert.True(rule.Matches(path + " --tray", path));
+        Assert.True(rule.Matches(path + " --app", path));
+        Assert.False(rule.Matches(path + " --app --other", path));
+        Assert.False(rule.Matches(path + " --other", path));
+        Assert.False(SessionPolicy.PriorIdentity("--app", path, path + " --tray", true, 2, 2, 10, 11));
+        Assert.False(SessionPolicy.Owned(path, rule, path + " --app", true, 2, 2, 10, 11, 12));
+    }
+
+    [Fact]
     public void OnlyCurrentSessionAndExactBackgroundRole()
     {
         const string path = @"C:\Apps\Example\widget.exe";
         bool Test(string args = "--pet", int session = 2, bool user = true, int created = 10) =>
-            SessionPolicy.Owned(path, "--pet", $"\"{path}\" {args}", user, session, 2, created, 5, 20);
+            SessionPolicy.Owned(path, new Residual("pet.exe", "--pet"), $"\"{path}\" {args}", user, session, 2, created, 5, 20);
         Assert.True(Test());
         Assert.False(Test("--renderer"));Assert.False(Test("--pet --other"));
         Assert.False(Test(session:3));Assert.False(Test(user:false));

@@ -2,7 +2,11 @@ using System.Text.Json;
 
 namespace BTM.Core;
 
-public sealed record Residual(string File, string Argument);
+public sealed record Residual(string File, string Argument, string? PriorWindowArgument = null)
+{
+    public bool Matches(string command, string path) => Attribution.RunCommand(command, path, Argument) ||
+        (PriorWindowArgument != null && Attribution.RunCommand(command, path, PriorWindowArgument));
+}
 public sealed record SessionRule(string Config, string Staged, string[] Updaters, Residual[] Residuals,
     int? ConfirmAfterTrayCode = null)
 {
@@ -12,7 +16,10 @@ public sealed record SessionRule(string Config, string Staged, string[] Updaters
         if (ConfirmAfterTrayCode is <= 0 or > 255 || !Leaf(Config) || !Config.EndsWith(".json") || !Leaf(Staged) || !Staged.EndsWith(".exe") ||
             Updaters.Any(f => !Leaf(f) || !f.EndsWith(".exe")) || Residuals.Length is 0 or > 8 ||
             Residuals.Any(r => !app.Programs.Any(p => p.File == r.File && p.Role == Role.Background) ||
-                string.IsNullOrWhiteSpace(r.Argument) || r.Argument.Any(char.IsControl)) ||
+                string.IsNullOrWhiteSpace(r.Argument) || r.Argument.Any(char.IsControl) ||
+                (r.PriorWindowArgument is string alt && (r.File == app.Task.Target || string.IsNullOrWhiteSpace(alt) ||
+                    alt.Any(char.IsControl) || alt != alt.Trim()))) ||
+            Residuals.Count(r => r.PriorWindowArgument != null) > 1 ||
             Residuals.DistinctBy(r => r.File, StringComparer.OrdinalIgnoreCase).Count() != Residuals.Length)
             throw new InvalidDataException("无效的会话规则");
     }
@@ -47,13 +54,25 @@ public static class SessionPolicy
         return null;
     }
 
+    public static bool PriorSet(Instance[] current, Instance[] approved, string taskPath, string? windowPath) =>
+        approved.Length is 1 or 2 && current.Length == approved.Length && approved.All(current.Contains) &&
+        approved.DistinctBy(p => p.Pid).Count() == approved.Length &&
+        approved.DistinctBy(p => p.Path, StringComparer.OrdinalIgnoreCase).Count() == approved.Length &&
+        approved.All(p => p.Role == Role.Background &&
+            (string.Equals(p.Path, taskPath, StringComparison.OrdinalIgnoreCase) ||
+             (windowPath != null && string.Equals(p.Path, windowPath, StringComparison.OrdinalIgnoreCase))));
+
     // A task-launched helper from before management is not a residual of the new
     // session. The caller must explicitly consent to this exact observed instance.
     public static bool ExistingHelper(Instance[] current, Instance? approved, string target,
         string argument, string command, bool sameUser, int session, int desktop, long created, long managedSince) =>
         approved is { Role: Role.Background } && current.Length == 1 && current[0] == approved &&
-        !string.IsNullOrWhiteSpace(argument) && string.Equals(approved.Path, target, StringComparison.OrdinalIgnoreCase) &&
-        created > 0 && created < managedSince && sameUser && session == desktop && desktop > 0 &&
+        string.Equals(approved.Path, target, StringComparison.OrdinalIgnoreCase) &&
+        PriorIdentity(argument, target, command, sameUser, session, desktop, created, managedSince);
+
+    public static bool PriorIdentity(string argument, string target, string command, bool sameUser,
+        int session, int desktop, long created, long managedSince) =>
+        !string.IsNullOrWhiteSpace(argument) && created > 0 && created < managedSince && sameUser && session == desktop && desktop > 0 &&
         Attribution.RunCommand(command, target, argument);
 
     public static bool CleanExit(int? mainCode, int? trayCode, TimeSpan apart) =>
@@ -64,7 +83,7 @@ public static class SessionPolicy
         configured is > 0 and <= 255 && main == configured && tray == 0 &&
         mainAfterTray > TimeSpan.Zero && mainAfterTray <= TimeSpan.FromSeconds(5);
 
-    public static bool Owned(string path, string args, string command, bool sameUser, int session, int ownSession,
+    public static bool Owned(string path, Residual rule, string command, bool sameUser, int session, int ownSession,
         long created, long started, long exited) => sameUser && session > 0 && session == ownSession &&
-        created >= started && created <= exited && Attribution.RunCommand(command, path, args);
+        created >= started && created <= exited && rule.Matches(command, path);
 }

@@ -37,13 +37,14 @@ internal static class ManagementDialog
         }
         return text + "\n" + (reasons == null ? "" : reasons + "\n") + Scope + "\n\n仅核准的虚拟机、用户和版本可执行。当前预览没有修改任何配置。";
     }
-    internal static async Task OpenAsync(bool restore)
+    internal static async Task<bool> OpenAsync(bool restore)
     {
         using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, restore ? "--restore" : "--manage") { UseShellExecute = true, Verb = "runas", WorkingDirectory = Environment.SystemDirectory })
             ?? throw new InvalidOperationException("无法启动授权窗口");
         await process.WaitForExitAsync();
         if (process.ExitCode == 5) throw new UnauthorizedAccessException("授权账号或测试环境不匹配，没有执行修改。");
         if (process.ExitCode is not (0 or 1 or 2)) throw new InvalidOperationException("管理窗口意外结束，请重新检查配置与恢复状态。");
+        return process.ExitCode == 0;
     }
 
     // Elevated instance accepts no caller-specified values or paths. Build
@@ -83,7 +84,8 @@ internal static class ManagementDialog
                 if (plan.Installation != fresh.Installation || !plan.Changes.SequenceEqual(fresh.Changes)) throw new InvalidOperationException("预览后配置已变化，请刷新。");
                 transaction.Apply(plan);
             }
-            MessageBox.Show(restore ? "已回读确认原配置。" : "已回读确认启动配置。重启验证前，不能确认已阻止自启。", caption);
+            // Report successful readback in the ordinary desktop window. Do not keep
+            // the elevated process and its transaction mutex alive for a second click.
             return 0;
         }
         catch (Exception ex) { MessageBox.Show(ex.Message, "操作未完成", MessageBoxButtons.OK, MessageBoxIcon.Warning); return 1; }

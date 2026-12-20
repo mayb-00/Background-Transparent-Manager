@@ -28,21 +28,25 @@ internal static class Program
                     host.Preflight(true);
                     var scan = Load(false);
                     var receipt = new MachineJournal().Load()!;
-                    var helper = false;
-                    if (ManagedSession.Candidate(profile, scan))
-                    {
-                        using var process = System.Diagnostics.Process.GetProcessById(scan.Processes[0].Pid);
-                        helper = new ManagedSession(profile).MatchesHelper(scan, scan.Processes[0], process,
+                    var priorVerified = ManagedSession.Candidate(profile, scan) &&
+                        new ManagedSession(profile).MatchesPrior(scan, scan.Processes,
                             host.Recovery ? receipt.Started : DateTimeOffset.UtcNow);
-                    }
-                    output.WriteLine(JsonSerializer.Serialize(new { scan.Enabled, phase = receipt.Phase.ToString(), helper, scan.ServicesRunning }));
+                    var helper = priorVerified && scan.Processes.Any(p => p.File.Equals(
+                        Path.GetFileName(profile.Rule.Task.Target), StringComparison.OrdinalIgnoreCase));
+                    output.WriteLine(JsonSerializer.Serialize(new { scan.Enabled, phase = receipt.Phase.ToString(), helper,
+                        priorVerified, priorCount = scan.Processes.Length, scan.ServicesRunning }));
                     return 0;
                 }
                 var options = new JsonSerializerOptions { WriteIndented = true, Converters = { new JsonStringEnumConverter() } };
                 output.WriteLine(JsonSerializer.Serialize(Load(example), options));
                 return 0;
             }
-            catch (Exception ex) { output.WriteLine(JsonSerializer.Serialize(new { error = ex.Message })); return 1; }
+            catch (Exception ex)
+            {
+                output.WriteLine(JsonSerializer.Serialize(new { error = ex.Message, type = ex.GetType().Name,
+                    code = ex.HResult }));
+                return 1;
+            }
         }
         ApplicationConfiguration.Initialize();
         try { Application.Run(new MainForm(example)); }

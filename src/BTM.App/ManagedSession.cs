@@ -29,12 +29,16 @@ internal sealed class ManagedSession(LabProfile profile)
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    internal static bool Candidate(LabProfile profile, AppSnapshot scan) =>
-        scan.Processes is [{ Role: Role.Background } p] && scan.Install.Root != null &&
-        profile.Host != null && profile.Session.Residuals.Any(r => r.File == profile.Rule.Task.Target) &&
-        string.Equals(p.Path, Path.Combine(scan.Install.Root, profile.Rule.Task.Target), StringComparison.OrdinalIgnoreCase);
+    private static Residual? PriorWindow(LabProfile profile) => profile.Session.Residuals.SingleOrDefault(r => r.PriorWindowArgument != null);
+    private static string? WindowPath(LabProfile profile, string directory) => PriorWindow(profile) is { } window
+        ? Path.Combine(directory, window.File.Replace("{version}", profile.Version)) : null;
 
-    internal bool MatchesHelper(AppSnapshot scan, Instance approved, Process p, DateTimeOffset managedSince)
+    internal static bool Candidate(LabProfile profile, AppSnapshot scan) =>
+        scan.Install.Root is string directory && profile.Host != null &&
+        profile.Session.Residuals.Any(r => r.File == profile.Rule.Task.Target) &&
+        SessionPolicy.PriorSet(scan.Processes, scan.Processes, Path.Combine(directory, profile.Rule.Task.Target), WindowPath(profile, directory));
+
+    private bool MatchesHelper(AppSnapshot scan, Instance approved, Process p, DateTimeOffset managedSince)
     {
         if (!Candidate(profile, scan) || p.HasExited || p.Id != approved.Pid || p.MainWindowHandle != IntPtr.Zero ||
             !string.Equals(p.MainModule?.FileName, approved.Path, StringComparison.OrdinalIgnoreCase)) return false;
@@ -43,12 +47,51 @@ internal sealed class ManagedSession(LabProfile profile)
             p.StartTime.ToUniversalTime().Ticks, managedSince.UtcTicks);
     }
 
-    private async Task ReleaseExisting(Instance approved, CancellationToken token)
+    internal bool MatchesPrior(AppSnapshot scan, Instance[] approved, DateTimeOffset since)
     {
-        using var p = Process.GetProcessById(approved.Pid);
+        if (!Candidate(profile, scan) || scan.Install.Root is not string directory || !profile.Eligible(scan) ||
+            scan.Warnings.Length != 0 || scan.Uncertain != 0) return false;
+        var task = Path.Combine(directory, profile.Rule.Task.Target);
+        var window = WindowPath(profile, directory);
+        if (!SessionPolicy.PriorSet(scan.Processes, approved, task, window)) return false;
+        foreach (var target in approved)
+        {
+            using var p = Process.GetProcessById(target.Pid);
+            _ = p.SafeHandle;
+            bool visible = string.Equals(target.Path, window, StringComparison.OrdinalIgnoreCase);
+            var argument = visible ? PriorWindow(profile)!.PriorWindowArgument! : profile.Rule.Task.Arguments;
+            if (p.HasExited || (p.MainWindowHandle != IntPtr.Zero) != visible ||
+                !string.Equals(p.MainModule?.FileName, target.Path, StringComparison.OrdinalIgnoreCase) ||
+                !SessionPolicy.PriorIdentity(argument, target.Path, CommandLine(p.Id), SameUser(p), p.SessionId,
+                    desktop, p.StartTime.ToUniversalTime().Ticks, since.UtcTicks)) return false;
+        }
+        return true;
+    }
+
+    private async Task ReleaseExisting(Instance[] approved, CancellationToken token)
+    {
+        var currentSet = Check();
+        if (!MatchesPrior(currentSet, approved, transaction!.Value))
+            throw new InvalidOperationException("接管前组件的身份、来源或时间不符，未处理。");
+        var widget = approved.SingleOrDefault(x => string.Equals(x.Path, WindowPath(profile, root), StringComparison.OrdinalIgnoreCase));
+        if (widget != null)
+        {
+            using var prior = Process.GetProcessById(widget.Pid);
+            _ = prior.SafeHandle;
+            if (!MatchesPrior(Check(), approved, transaction.Value) || prior.HasExited)
+                throw new InvalidOperationException("挂件或会话状态已变化，取消启动。");
+            token.ThrowIfCancellationRequested();
+            if (!prior.CloseMainWindow() || !prior.WaitForExit(4000))
+                throw new InvalidOperationException("原挂件未响应关闭请求，未强制结束。请检查后重试。");
+            Trace("prior-window-closed");
+            await Task.Delay(1000, token);
+        }
+        var helper = approved.SingleOrDefault(x => x != widget);
+        if (helper == null) return;
+        using var p = Process.GetProcessById(helper.Pid);
         _ = p.SafeHandle;
         var current = Check();
-        if (!MatchesHelper(current, approved, p, transaction!.Value))
+        if (!MatchesHelper(current, helper, p, transaction!.Value))
             throw new InvalidOperationException("既有组件不符合计划任务的身份或时间条件，未处理。");
         token.ThrowIfCancellationRequested();
         p.Kill(entireProcessTree: false);
@@ -99,16 +142,16 @@ internal sealed class ManagedSession(LabProfile profile)
         throw new InvalidOperationException("未确认本次启动的主程序和托盘，未接管退出。 ");
     }
 
-    public async Task<string> Run(IProgress<string> progress, CancellationToken token, Instance? approvedHelper, Func<Task<bool>> confirmExit)
+    public async Task<string> Run(IProgress<string> progress, CancellationToken token, Instance[] approvedPrior, Func<Task<bool>> confirmExit)
     {
         using var identity = WindowsIdentity.GetCurrent();
         if (!profile.CanManage || desktop == 0 || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
             throw new InvalidOperationException("请在桌面以普通用户权限打开管家。");
         Trace("session-request");
         var initial = Check();
-        if (approvedHelper != null && initial.Processes.Length != 0)
+        if (approvedPrior.Length != 0 && initial.Processes.Length != 0)
         {
-            await ReleaseExisting(approvedHelper, token);
+            await ReleaseExisting(approvedPrior, token);
             initial = Check();
         }
         if (initial.Processes.Length != 0) throw new InvalidOperationException("存在其他运行组件，不能接管已有会话。");
@@ -165,9 +208,9 @@ internal sealed class ManagedSession(LabProfile profile)
             using var p = Process.GetProcessById(target.Pid);
             _ = p.SafeHandle; // pin the process object, never end a process tree or reopen by name
             var command = CommandLine(p.Id, out var parent);
-            if (ask && parent != main.Id && parent != tray.Id) continue;
+            if ((ask || r.PriorWindowArgument != null) && parent != main.Id && parent != tray.Id) continue;
             if (!string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase) ||
-                !SessionPolicy.Owned(path, r.Argument, command, SameUser(p), p.SessionId, desktop,
+                !SessionPolicy.Owned(path, r, command, SameUser(p), p.SessionId, desktop,
                     p.StartTime.ToUniversalTime().Ticks, started.Ticks, ended.Ticks)) continue;
             if (!Check().Processes.Contains(target) || p.HasExited) continue;
             token.ThrowIfCancellationRequested();
@@ -198,18 +241,22 @@ internal sealed class ManagedSession(LabProfile profile)
     private static string CommandLine(int pid) => CommandLine(pid, out _);
     private static string CommandLine(int pid, out int parent)
     {
-        object? locator = null, services = null, process = null;
+        object? locator = null, services = null, process = null, properties = null, parentField = null, commandField = null;
         try
         {
             locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator", true)!)!;
             services = ((dynamic)locator).ConnectServer(".", @"root\cimv2");
             process = ((dynamic)services).Get($"Win32_Process.Handle='{pid}'");
-            parent = Convert.ToInt32(((dynamic)process).ParentProcessId);
-            return ((dynamic)process).CommandLine ?? "";
+            // Use explicit SWbem properties: dynamic field dispatch can fail on the second instance.
+            properties = ((dynamic)process).Properties_;
+            parentField = ((dynamic)properties).Item("ParentProcessId");
+            commandField = ((dynamic)properties).Item("CommandLine");
+            parent = Convert.ToInt32(((dynamic)parentField).Value);
+            return ((dynamic)commandField).Value as string ?? "";
         }
         finally
         {
-            foreach (var obj in new[] { process, services, locator })
+            foreach (var obj in new[] { commandField, parentField, properties, process, services, locator })
                 if (obj != null && Marshal.IsComObject(obj)) Marshal.ReleaseComObject(obj);
         }
     }

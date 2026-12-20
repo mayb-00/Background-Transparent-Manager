@@ -88,7 +88,7 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3.1 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "H3.2 本机按需运行" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = PureWhite;
         ForeColor = Ink;
@@ -262,8 +262,11 @@ internal sealed class MainForm : Form
     private async Task StartSession()
     {
         if (observing || managing || example || snapshot == null || LabProfile.Current is not { CanManage: true } profile) return;
-        var helper = ManagedSession.Candidate(profile, snapshot) ? snapshot.Processes[0] : null;
-        var prior = helper == null ? "" : $"启动前：将核对并结束原计划任务留下的 {helper.File}（PID {helper.Pid}）。身份不符则取消。\n\n";
+        Instance[] approved = ManagedSession.Candidate(profile, snapshot) ? snapshot.Processes : [];
+        var prior = approved.Length == 0 ? "" : "启动前将复核以下接管前组件，身份不符则取消：\n" +
+            string.Join("\n", approved.Select(p => $"• {p.File}（PID {p.Pid}）：" +
+                (p.File.Equals(Path.GetFileName(profile.Rule.Task.Target), StringComparison.OrdinalIgnoreCase)
+                    ? "结束计划任务守护进程" : "仅请求正常关闭原挂件"))) + "\n\n";
         if (MessageBox.Show(this, prior + $"以普通权限启动{profile.Rule.DisplayName}，本次会话请保持管家打开。\n\n主程序和托盘正常结束后，管家将尝试关闭本次启动的桌宠与守护组件。无窗口或无响应时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", "按需运行", MessageBoxButtons.YesNo, MessageBoxIcon.Information, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         observing = true;
         launch.Enabled = manage.Enabled = false;
@@ -278,7 +281,7 @@ internal sealed class MainForm : Form
         Task<bool> ConfirmExit() => InvokeAsync(() => MessageBox.Show(this,
             $"刚才是你从托盘退出了{profile.Rule.DisplayName}吗？\n\n主程序返回了非零退出码。若是闪退、自动重启或不确定，请选“否”。选“是”后将重新核验并尝试关闭本次启动的后台残留。",
             "确认本次退出", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes, token);
-        try { sessionNote = await Task.Run(() => session.Run(progress, token, helper, ConfirmExit), token); }
+        try { sessionNote = await Task.Run(() => session.Run(progress, token, approved, ConfirmExit), token); }
         catch (OperationCanceledException) { session.Trace("cancelled"); sessionNote = "会话观察已停止。"; }
         catch (Exception ex) { session.Trace("paused " + ex.GetType().Name); sessionNote = "本次观察暂停：" + ex.Message; }
         finally
@@ -310,7 +313,12 @@ internal sealed class MainForm : Form
         managing = true;
         manage.Enabled = refresh.Enabled = launch.Enabled = false;
         sessionNote = "";
-        try { await ManagementDialog.OpenAsync(manage.Text != "开启管理"); }
+        try
+        {
+            bool restore = manage.Text != "开启管理";
+            if (await ManagementDialog.OpenAsync(restore))
+                sessionNote = restore ? "已回读确认原配置。" : "启动限制已回读确认。原有进程尚未处理；关闭管家不会解除管理。";
+        }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { MessageBox.Show(this, "已取消授权，未执行操作。"); }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "授权未完成"); }
         finally { managing = false; if (!IsDisposed) await RefreshData(); }
