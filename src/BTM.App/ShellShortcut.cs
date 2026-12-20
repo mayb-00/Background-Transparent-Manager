@@ -22,11 +22,15 @@ internal static class ShellShortcut
             ((dynamic)link).IconLocation = target + ",0";
             ((dynamic)link).Save();
             check = ((dynamic)shell).CreateShortcut(path);
-            if (!string.Equals((string)((dynamic)check).TargetPath, target, StringComparison.OrdinalIgnoreCase) ||
-                (string)((dynamic)check).Arguments != arguments ||
-                !string.Equals((string)((dynamic)check).WorkingDirectory, working, StringComparison.OrdinalIgnoreCase) ||
-                (string)((dynamic)check).Description != description)
-                throw new InvalidDataException("快捷方式回读与预期不符，未发布。");
+            List<string> mismatches = [];
+            if (!string.Equals((string)((dynamic)check).TargetPath, target, StringComparison.OrdinalIgnoreCase))
+                mismatches.Add("TargetPath");
+            if ((string)((dynamic)check).Arguments != arguments) mismatches.Add("Arguments");
+            if (!string.Equals((string)((dynamic)check).WorkingDirectory, working, StringComparison.OrdinalIgnoreCase))
+                mismatches.Add("WorkingDirectory");
+            if ((string)((dynamic)check).Description != description) mismatches.Add("Description");
+            if (mismatches.Count != 0)
+                throw new InvalidDataException("快捷方式回读与预期不符，未发布：" + string.Join(", ", mismatches));
         }
         finally
         {
