@@ -78,6 +78,17 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 6})
         self.assertNotIn('private-value', json.dumps(result))
 
+    def test_preexisting_only_is_not_preference_consent_or_verified_zero(self):
+        self.log('c', 'preserved-start excluded=2', 'round-start 1', 'main-start',
+                 'exit main=0 tray=0 deltaMs=176', 'exit-review PreservedOnly', 'preserved-only remaining=2')
+        self.log('d', 'main-start', 'preserved-only remaining=0')
+        self.log('e', 'main-start', 'preserved-only remaining=2 extra')
+        result = replay(self.folder)
+        self.assertEqual(result['observed_events'], {'preserved_only': 1})
+        self.assertEqual(result['prompts'], 0)
+        self.assertEqual(result['timing_ms']['pair_to_verify']['samples'], 0)
+        self.assertEqual(result['pair_only_baseline'], {'unlabelled': 3})
+
     def test_saved_keep_is_neither_explicit_feedback_nor_cleanup(self):
         self.log('e', 'main-start', 'exit main=0 tray=0 deltaMs=179', 'exit-preference keep')
         result = replay(self.folder)
