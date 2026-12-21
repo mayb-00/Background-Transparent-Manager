@@ -48,6 +48,16 @@ def rounds(lines):
     for line in lines:
         timestamp, _, event = line.strip().partition(' ')
         key = event.partition(' ')[0]
+        if key == 'observation-stop-request':
+            source = event.partition(' ')[2]
+            try:
+                valid_time = datetime.fromisoformat(timestamp).tzinfo is not None
+            except ValueError:
+                valid_time = False
+            if not valid_time or 'stop' in current or source not in {'main-window', 'tray-menu', 'host-closing', 'disposing'}:
+                source = 'unknown'
+            current['stop'] = source
+            continue
         window = WINDOW.fullmatch(event)
         if window:
             try:
@@ -91,7 +101,7 @@ def replay(folder, code=None, labels=None):
                                            for k, v in labels.items()):
         raise ValueError('Invalid independent label map')
     signals, scores, outcomes = Counter(), Counter(), Counter()
-    windows = Counter()
+    windows, stops = Counter(), Counter()
     durations = {name: [] for name in STAGES}
     seen = set()
     files = prompts = unreadable = 0
@@ -112,6 +122,8 @@ def replay(folder, code=None, labels=None):
             label = labels.get(ref, 'unknown')
             prompts += int('exit-confirm-shown' in events)
             windows.update(events.get('windows', ()))
+            if 'stop' in events:
+                stops[events['stop']] += 1
             # Observed UI responses are not independent labels and cannot train or authorize a decision.
             for event, name in [('exit-confirmed', 'cleanup_confirmed'), ('exit-feedback keep', 'keep'),
                                 ('exit-preference keep', 'keep_by_preference'),
@@ -138,6 +150,7 @@ def replay(folder, code=None, labels=None):
                     durations[stage].append((events[end] - events[start]).total_seconds() * 1000)
     return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
             'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'observed_events': dict(outcomes),
+            'observation_stop_requests': dict(stops),
             'window_observations': dict(windows), 'pair_only_baseline': dict(scores),
             'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}
                           for k, v in durations.items()}}

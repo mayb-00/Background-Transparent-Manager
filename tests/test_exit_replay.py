@@ -64,6 +64,20 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 1})
         self.assertEqual(result['timing_ms']['pair_to_verify']['samples'], 0)
 
+    def test_stopping_observation_is_not_an_application_exit(self):
+        self.log('a', 'main-start', 'tray-observed', 'observation-stop-request main-window')
+        self.log('b', 'main-start', 'tray-observed')
+        self.log('c', 'main-start', 'exit main=0 tray=0 deltaMs=175', 'round-start 2',
+                 'main-start', 'observation-stop-request tray-menu')
+        self.log('d', 'main-start', 'observation-stop-request private-value')
+        self.log('e', 'main-start', 'observation-stop-request host-closing', 'observation-stop-request disposing')
+        result = replay(self.folder)
+        self.assertEqual(result['observation_stop_requests'], {'main-window': 1, 'tray-menu': 1, 'unknown': 2})
+        self.assertEqual(result['signals'], {'missing': 5, 'paired_zero': 1})
+        self.assertEqual(result['observed_events'], {})
+        self.assertEqual(result['pair_only_baseline'], {'unlabelled': 6})
+        self.assertNotIn('private-value', json.dumps(result))
+
     def test_saved_keep_is_neither_explicit_feedback_nor_cleanup(self):
         self.log('e', 'main-start', 'exit main=0 tray=0 deltaMs=179', 'exit-preference keep')
         result = replay(self.folder)
