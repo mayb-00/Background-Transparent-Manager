@@ -55,6 +55,19 @@ class ReplayTests(unittest.TestCase):
                                                      'natural_during_grace': 1, 'unconfirmed': 1})
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 4})
 
+    def test_window_samples_are_whitelisted_and_not_intent_evidence(self):
+        self.log('a', 'main-start', 'exit main=0 tray=0 deltaMs=179',
+                 'residual widget window-after-wait=changed',
+                 'residual widget window-after-wait=changed original=hidden',
+                 'residual helper window-after-wait=gone original=unresolved',
+                 'residual widget window-after-wait=changed original=private-data')
+        result = replay(self.folder)
+        self.assertEqual(result['window_observations'], {'widget:changed:not-recorded': 1,
+                         'widget:changed:hidden': 1, 'helper:gone:unresolved': 1})
+        self.assertNotIn('private-data', json.dumps(result))
+        self.assertEqual(result['pair_only_baseline'], {'unlabelled': 1})
+        self.assertEqual(result['observed_events'], {})
+
     def test_conservative_on_ambiguous_timing_and_malformed_files(self):
         for main, ms in [(0, 15000), (0, -15000), (1, 0), (1, 5000)]:
             self.assertEqual(signal(f'exit main={main} tray=0 deltaMs={ms}', 1), 'boundary')

@@ -9,6 +9,8 @@ from statistics import median
 
 
 PAIR = re.compile(r'exit main=(-?\d+) tray=(-?\d+) deltaMs=(-?\d+)')
+WINDOW = re.compile(r'residual (widget|helper) window-after-wait=(same|changed|gone)'
+                    r'(?: original=(visible|hidden|unresolved|unknown))?')
 LABELS = {'intentional', 'continue', 'restart', 'update', 'crash', 'unknown'}
 STAGES = {
     'pair_to_prompt': ('exit', 'exit-confirm-shown'),
@@ -46,6 +48,15 @@ def rounds(lines):
     for line in lines:
         timestamp, _, event = line.strip().partition(' ')
         key = event.partition(' ')[0]
+        window = WINDOW.fullmatch(event)
+        if window:
+            try:
+                if datetime.fromisoformat(timestamp).tzinfo is not None:
+                    role, selected, original = window.groups()
+                    current.setdefault('windows', []).append(f'{role}:{selected}:{original or "not-recorded"}')
+            except ValueError:
+                pass  # A malformed diagnostic must not alter the exit signal.
+            continue
         if event in ('exit-feedback keep', 'exit-prompt targets-gone', 'cleanup-natural all-exited', 'exit-unconfirmed'):
             current[event] = True
             continue
@@ -79,6 +90,7 @@ def replay(folder, code=None, labels=None):
                                            for k, v in labels.items()):
         raise ValueError('Invalid independent label map')
     signals, scores, outcomes = Counter(), Counter(), Counter()
+    windows = Counter()
     durations = {name: [] for name in STAGES}
     seen = set()
     files = prompts = unreadable = 0
@@ -98,6 +110,7 @@ def replay(folder, code=None, labels=None):
             seen.add(ref)
             label = labels.get(ref, 'unknown')
             prompts += int('exit-confirm-shown' in events)
+            windows.update(events.get('windows', ()))
             # Observed UI responses are not independent labels and cannot train or authorize a decision.
             for event, name in [('exit-confirmed', 'cleanup_confirmed'), ('exit-feedback keep', 'keep'),
                                 ('exit-unconfirmed', 'unconfirmed'), ('exit-prompt targets-gone', 'targets_gone'),
@@ -122,7 +135,7 @@ def replay(folder, code=None, labels=None):
                     durations[stage].append((events[end] - events[start]).total_seconds() * 1000)
     return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
             'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'observed_events': dict(outcomes),
-            'pair_only_baseline': dict(scores),
+            'window_observations': dict(windows), 'pair_only_baseline': dict(scores),
             'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}
                           for k, v in durations.items()}}
 

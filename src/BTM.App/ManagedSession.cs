@@ -480,10 +480,11 @@ internal sealed class ManagedSession(LabProfile profile)
                 string role = candidate.Rule.File == profile.Rule.Task.Target ? "helper" : "widget";
                 if (!Ready()) continue;
                 IntPtr originalWindow = IntPtr.Zero;
+                uint originalThread = 0;
                 bool requested = slot.Cleanup(token, () =>
                 {
                     if (p.HasExited) return false;
-                    originalWindow = WindowGate.Check(p);
+                    originalWindow = WindowGate.Check(p, out originalThread);
                     token.ThrowIfCancellationRequested();
                     return originalWindow != IntPtr.Zero && !p.HasExited && p.CloseMainWindow();
                 });
@@ -500,7 +501,8 @@ internal sealed class ManagedSession(LabProfile profile)
                         p.Refresh();
                         var after = p.MainWindowHandle;
                         string state = after == IntPtr.Zero ? "gone" : after == originalWindow ? "same" : "changed";
-                        Trace($"residual {role} window-after-wait={state}");
+                        string original = WindowGate.OriginalState(p, originalWindow, originalThread);
+                        Trace($"residual {role} window-after-wait={state} original={original}");
                     }
                     if (!Ready()) continue;
                     if (!slot.Cleanup(token, () =>

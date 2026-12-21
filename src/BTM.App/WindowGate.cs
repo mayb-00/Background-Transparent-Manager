@@ -21,14 +21,40 @@ internal static class WindowGate
         name.Equals("UAC_InputIndicatorOverlayWnd", StringComparison.OrdinalIgnoreCase) ||
         name.Equals("UAC Input Indicator", StringComparison.OrdinalIgnoreCase);
 
-    internal static IntPtr Check(Process pinned)
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr window);
+
+    // A matching owner is a snapshot, not a guarantee against HWND reuse.
+    // Both reads bracket the visibility query. Never use this result for actions.
+    internal static string OriginalState(Process pinned, IntPtr window, uint thread)
     {
+        uint before = GetWindowThreadProcessId(window, out uint first);
+        bool visible = before != 0 && first == pinned.Id && before == thread && IsWindowVisible(window);
+        uint after = GetWindowThreadProcessId(window, out uint last);
+        return Classify(!pinned.HasExited, (uint)pinned.Id, thread, before, first, after, last, visible);
+    }
+
+    internal static string Classify(bool live, uint pid, uint thread, uint before, uint first,
+        uint after, uint last, bool visible)
+    {
+        if (!live || thread == 0 || before != after) return "unknown";
+        if (before == 0) return "unresolved";
+        if (first != pid || last != pid || before != thread) return "unknown";
+        return visible ? "visible" : "hidden";
+    }
+
+    internal static IntPtr Check(Process pinned) => Check(pinned, out _);
+
+    internal static IntPtr Check(Process pinned, out uint thread)
+    {
+        thread = 0;
         pinned.Refresh();
         if (pinned.HasExited) return IntPtr.Zero;
         var window = pinned.MainWindowHandle;
         if (window == IntPtr.Zero) return window;
         var name = new StringBuilder(257);
-        if (GetWindowThreadProcessId(window, out uint pid) == 0 || pid != pinned.Id ||
+        thread = GetWindowThreadProcessId(window, out uint pid);
+        if (thread == 0 || pid != pinned.Id ||
             GetClassNameW(window, name, name.Capacity) == 0 || BlockedClass(name.ToString()) || pinned.HasExited)
             throw new WindowVetoException();
         return window;
