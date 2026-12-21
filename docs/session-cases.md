@@ -16,7 +16,7 @@
 | EXIT-04 | 禁用托盘、启动即退、只结束一个角色或实例被替换 | 不猜测另一角色已退出，不降级为只看主进程 | 缺少配对信号有合成测试；无托盘运行未适配 |
 | EXIT-05 | 崩溃、自动重启、更新准备或更新状态不明 | 有冲突就跳过；即使退出码与主动退出相同也不自动清理 | 旧版待更新现场、合成更新判据；崩溃与重启识别待验 |
 | EXIT-06 | 用户希望继续独立使用挂件，或其他应用共享组件 | 退出主应用不等于同意退出独立功能。归属或授权不足就保留 | P2.2 `PreservedStartTests` 验证旧组件排除；仍不能推断用户是否想保留本次新建的挂件 |
-| REOPEN-01 | 在确认框出现时、尚未确认前点受管入口 | 撤回旧许可，迟到的同意无效。再次核验，不复用旧授权 | `PendingReopenRevokesOldCleanupAndNextLeaseDoesNotInheritState`、`PreservedStartTests`；P2.2 提供有条件的「保留并启动」，实机待验 |
+| REOPEN-01 | 在确认框出现时、尚未确认前点受管入口 | 撤回旧许可，迟到的同意无效。再次核验，不复用旧授权 | `PendingReopenRevokesOldCleanupAndNextLeaseDoesNotInheritState`、`PreservedStartTests`；P2.2 同构建受管入口实机通过一次：旧确认撤回、保留并启动、再退出只通知保留两项，未清零 |
 | REOPEN-02 | 已确认，在保护期或处理两项残留之间点受管入口 | 仅排队一次，旧会话清零并释放后重新预检。失败、超时或取消不得自动补启动 | P2.1 实机一次接续；`ConfirmedReopenBetweenTwoResidualsQueuesExactlyOneLaunch` 等合成测试 |
 | REOPEN-03 | 等待中取消、重复点击，或旧观察者意外退出 | 取消等待不取消旧收尾；不能把意外释放当作复查成功 | `WithdrawingWaiterReleasesQueueWithoutCancellingConfirmedCleanup`、`CancelledOrUnverifiedCleanupDoesNotHandOffToWaitingRequest`；桌面交互待验 |
 | REOPEN-04 | 从原快捷方式、原 EXE 或其他入口重开 | 发现新主程序、托盘或新增组件即停止旧清理。不声称快照能捕获短暂重开 | H3.2.2 原链接重开保护实机；其他入口待验 |
