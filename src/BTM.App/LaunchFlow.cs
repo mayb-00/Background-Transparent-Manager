@@ -66,14 +66,14 @@ internal static class LaunchFlow
             bool quick = store?.Matches(scope) == true;
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
             bool remember = false;
-            if (!quick && !Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
-                () => token.IsCancellationRequested, rememberChoice: scope == null ? null : value => remember = value))
+            if (!quick && Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
+                () => token.IsCancellationRequested, rememberChoice: scope == null ? null : value => remember = value) != DialogResult.Yes)
                 return new("已取消启动，未处理任何组件。", CloseQuietly: true, ExitCode: 2);
             token.ThrowIfCancellationRequested();
             if (remember && store != null && scope != null && !store.Remember(scope))
                 MessageBox.Show(window, "无法核对启动偏好是否保存。本次仍按你的确认启动，可在管家恢复启动询问。", "按需运行");
             return await Task.Run(() => session.Run(progress, token, preparation, slot,
-                (ticket, targets) => ConfirmExit(preserving, ticket, targets), ConfirmRestart, queued,
+                (ticket, targets, gone) => ConfirmExit(preserving, ticket, targets, gone), ConfirmRestart, queued,
                 quick ? () => store!.Matches(scope) : null), token);
         }
         catch (OperationCanceledException) when (slot.Reopened)
@@ -103,19 +103,25 @@ internal static class LaunchFlow
                 $"旧退出确认已撤销。是否重新启动{profile.Rule.DisplayName}？\n\n继续观察以下组件：\n{ListTargets(targets)}\n\n现在不会关闭它们。最终退出时将重新询问，取消则停止观察并保留组件。",
                 "重新启动并继续观察", "取消", trayMode,
                 () => token.IsCancellationRequested || expiry.Elapsed >= TimeSpan.FromMinutes(2),
-                () => session.Trace("continuous-reopen prompt-shown")));
+                () => session.Trace("continuous-reopen prompt-shown")) == DialogResult.Yes);
         }
 
-        Task<bool> ConfirmExit(bool preserving, int ticket, Instance[] targets)
+        Task<ExitResponse> ConfirmExit(bool preserving, int ticket, Instance[] targets, Func<bool> gone)
         {
             var expiry = System.Diagnostics.Stopwatch.StartNew();
-            string limited = preserving ? "\n启动前已存在的组件不在清理范围内。" : "";
-            string scope = ticket > 1 ? "本轮及此前连续观察的组件" : "本次启动的后台残留";
-            return window.InvokeAsync(() => Ask(window, "确认本次退出",
-                $"刚才是你主动退出了{profile.Rule.DisplayName}吗？\n\n从托盘退出，或点击 × 直接退出，都属于主动退出。\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后将复查重开和更新，再尝试关闭{scope}，必要时强制结束：\n{ListTargets(targets)}{limited}",
-                "是，清理残留", "否", trayMode,
-                () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2),
-                () => session.Trace("exit-confirm-shown")) && slot.ConfirmExit(token, ticket));
+            string limited = preserving ? "\n启动前已有的组件不会处理。" : "";
+            string scope = ticket > 1 ? "连续观察的组件" : "本次启动的组件";
+            return window.InvokeAsync(() =>
+            {
+                var answer = Ask(window, "确认本次退出",
+                    $"你刚刚主动退出了{profile.Rule.DisplayName}吗？\n闪退、重启或已重新打开，请选“不确定”。\n\n{scope}：\n{ListTargets(targets)}{limited}\n\n清理前会重新核验，必要时强制结束以上组件。",
+                    "已退出，清理组件", "不确定", trayMode,
+                    () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2) || gone(),
+                    () => session.Trace("exit-confirm-shown"), allowKeep: true);
+                if (answer == DialogResult.No) return ExitResponse.Keep;
+                return answer == DialogResult.Yes && slot.ConfirmExit(token, ticket)
+                    ? ExitResponse.Confirmed : ExitResponse.Unconfirmed;
+            });
         }
     }
 
@@ -126,10 +132,10 @@ internal static class LaunchFlow
             "恢复启动询问", MessageBoxButtons.OK, reset ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
-    private static bool Ask(Form owner, string title, string text, string accept, string decline,
-        bool trayMode, Func<bool> cancelled, Action? shown = null, Action<bool>? rememberChoice = null)
+    private static DialogResult Ask(Form owner, string title, string text, string accept, string decline,
+        bool trayMode, Func<bool> cancelled, Action? shown = null, Action<bool>? rememberChoice = null, bool allowKeep = false)
     {
-        if (cancelled()) return false;
+        if (cancelled()) return DialogResult.Cancel;
         using var prompt = new Form
         {
             Text = title, TopMost = trayMode || shown != null, ShowInTaskbar = trayMode,
@@ -137,7 +143,7 @@ internal static class LaunchFlow
             MaximizeBox = false, MinimizeBox = false, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink,
             Padding = new Padding(18), Font = owner.Font
         };
-        var no = new Button { Text = decline, DialogResult = DialogResult.No, AutoSize = true };
+        var no = new Button { Text = decline, DialogResult = DialogResult.Cancel, AutoSize = true };
         var yes = new Button { Text = accept, DialogResult = DialogResult.Yes, AutoSize = true };
         var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(480, 0), Text = text });
@@ -151,15 +157,18 @@ internal static class LaunchFlow
                 Text = "仅限本次管理和当前版本。退出清理仍需确认，可在管家或托盘恢复启动询问。" });
         }
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
-        actions.Controls.AddRange([no, yes]);
+        actions.Controls.Add(no);
+        if (allowKeep) actions.Controls.Add(new Button { Text = "已退出，保留组件", DialogResult = DialogResult.No, AutoSize = true });
+        actions.Controls.Add(yes);
         layout.Controls.Add(actions);
         prompt.Controls.Add(layout);
         prompt.AcceptButton = prompt.CancelButton = no;
         using var watch = new System.Windows.Forms.Timer { Interval = 100 };
-        watch.Tick += (_, _) => { if (cancelled()) prompt.DialogResult = DialogResult.No; };
+        watch.Tick += (_, _) => { if (cancelled()) prompt.DialogResult = DialogResult.Cancel; };
         prompt.Shown += (_, _) => { no.Focus(); shown?.Invoke(); watch.Start(); };
-        if (prompt.ShowDialog(owner) != DialogResult.Yes || cancelled()) return false;
-        if (remember != null) rememberChoice?.Invoke(remember.Checked);
-        return true;
+        var answer = prompt.ShowDialog(owner);
+        if (cancelled()) return DialogResult.Cancel;
+        if (answer == DialogResult.Yes && remember != null) rememberChoice?.Invoke(remember.Checked);
+        return answer;
     }
 }

@@ -26,7 +26,7 @@ internal sealed class WindowsInventory(Rule rule)
             entries.Add(Read("系统服务", service.Name, service.Label, () => ScanService(service)));
         var instances = FindProcesses();
         if (LabProfile.Current is { } lab && lab.Rule == rule && install is { Root: not null, Version: not null } &&
-            UpdateReason(lab.Session, install.Root, install.Version) is string reason) warnings.Add(reason);
+            UpdateReason(lab.Session, install.Root, install.Version, instances) is string reason) warnings.Add(reason);
         if (install.State == Installation.NotFound && (entries.Any(e => e.Status != Startup.Missing) || warnings.Count > 0))
             install = new(Installation.Uncertain, null, null, "存在未核验的组件或读取限制，无法确认是否已安装");
         var tested = install.State == Installation.Verified && rule.TestedVersions.Contains(install.Version);
@@ -188,20 +188,25 @@ internal sealed class WindowsInventory(Rule rule)
         return (mode, $"{detail}  ·  {state}\n{image}" + (service.Hosted ? $"\nServiceDll：{expected}" : ""), running);
     }
 
-    private string? UpdateReason(SessionRule session, string root, string version)
+    private string? UpdateReason(SessionRule session, string root, string version, Instance[] instances)
     {
         try
         {
             var config = new FileInfo(Path.Combine(root, session.Config));
             if (config.Length > 65536 || config.Attributes.HasFlag(FileAttributes.ReparsePoint)) return SessionPolicy.Unknown;
             var staged = Directory.EnumerateFileSystemEntries(root, session.Staged).Any();
-            foreach (var file in session.Updaters)
+            // Take a fresh snapshot after signature checks. A late candidate can veto
+            // a previously idle/background-only result, never authorize an action.
+            bool idle = instances.All(p => p.Role == Role.Background);
+            bool updater = false;
+            var updateNames = session.Updaters.Select(f => Path.GetFileNameWithoutExtension(f)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            ProcessBatch.Visit(idle ? session.Updaters.Concat(rule.Programs.Select(p => p.File)) : session.Updaters, p =>
             {
-                var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file));
-                foreach (var p in processes) p.Dispose();
-                if (processes.Length != 0) return SessionPolicy.UpdateReason(File.ReadAllText(config.FullName), rule.UninstallKey, version, staged, true);
-            }
-            return SessionPolicy.UpdateReason(File.ReadAllText(config.FullName), rule.UninstallKey, version, staged, false);
+                if (updateNames.Contains(p.ProcessName)) updater = true;
+                else if (!instances.Any(x => x.Pid == p.Id && string.Equals(Path.GetFileNameWithoutExtension(x.File),
+                    p.ProcessName, StringComparison.OrdinalIgnoreCase))) warnings.Add("复查发现新组件，请重新检查。");
+            });
+            return SessionPolicy.UpdateReason(File.ReadAllText(config.FullName), rule.UninstallKey, version, staged, updater);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return SessionPolicy.Unknown; }
     }
@@ -209,14 +214,16 @@ internal sealed class WindowsInventory(Rule rule)
     private Instance[] FindProcesses()
     {
         var matched = new Dictionary<int, Instance>();
-        foreach (var program in rule.Programs)
+        var programs = rule.Programs.ToLookup(x => Path.GetFileNameWithoutExtension(x.File), StringComparer.OrdinalIgnoreCase);
+        try { ProcessBatch.Visit(rule.Programs.Select(x => x.File), Inspect); }
+        catch (Exception e) when (e is not OutOfMemoryException) { warnings.Add("进程清单读取不完整"); }
+        return [.. matched.Values.OrderBy(p => p.Role).ThenBy(p => p.Pid)];
+
+        void Inspect(Process p)
         {
-            var name = Path.GetFileNameWithoutExtension(program.File);
-            Process[] candidates;
-            try { candidates = Process.GetProcessesByName(name); }
-            catch (Exception e) when (e is not OutOfMemoryException) { warnings.Add("进程清单读取不完整"); continue; }
-            foreach (var p in candidates) using (p)
+            foreach (var program in programs[p.ProcessName])
             {
+                var name = Path.GetFileNameWithoutExtension(program.File);
                 try
                 {
                     var path = p.MainModule?.FileName;
@@ -232,6 +239,5 @@ internal sealed class WindowsInventory(Rule rule)
                 catch (Exception e) when (e is not OutOfMemoryException) { warnings.Add($"{name}：无法核验部分进程"); }
             }
         }
-        return [.. matched.Values.OrderBy(p => p.Role).ThenBy(p => p.Pid)];
     }
 }

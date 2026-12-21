@@ -11,6 +11,9 @@
     <!-- Exercise Windows adapters without referencing WinForms or a private profile. -->
     <Compile Include="../../src/BTM.App/LaunchSlot.cs" Link="LaunchSlot.cs" />
     <Compile Include="../../src/BTM.App/ObservationLifetime.cs" Link="ObservationLifetime.cs" />
+    <Compile Include="../../src/BTM.App/ExitTiming.cs" Link="ExitTiming.cs" />
+    <Compile Include="../../src/BTM.App/ProcessBatch.cs" Link="ProcessBatch.cs" />
+    <Compile Include="../../src/BTM.App/WindowGate.cs" Link="WindowGate.cs" />
     <Compile Include="../../src/BTM.App/ShortcutStore.cs" Link="ShortcutStore.cs" />
     <Compile Include="../../src/BTM.App/ShellShortcut.cs" Link="ShellShortcut.cs" />
     <None Include="../../samples/example.json" Link="example.json" CopyToOutputDirectory="PreserveNewest" />

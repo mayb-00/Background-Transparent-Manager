@@ -22,6 +22,7 @@
 | 普通启动重复弹框或希望撤回 | [LaunchPreference](../src/BTM.Core/LaunchPreference.cs) 核对范围 → [LaunchPreferenceStore](../src/BTM.App/LaunchPreferenceStore.cs) 仅当前用户 → `LaunchFlow` / `ManagedSession.Run` 二次检查；撤回用「恢复启动询问」 | `LaunchPreferenceTests`；OPEN-01、OPEN-02、REOPEN-01、REOPEN-02 |
 | 重开被拒、排队后未启动 | [LaunchSlot](../src/BTM.App/LaunchSlot.cs) `Enter` / `ConfirmExit` / `CompleteCleanup` → [ManagedSession](../src/BTM.App/ManagedSession.cs) `Prepare`、`Check`。先区分确认前、确认后和外部启动 | `LaunchTests`；REOPEN-01～04 |
 | 连续重开未接续、旧轮确认是否失效 | [ContinuousReopen](../src/BTM.Core/ContinuousReopen.cs) 完整集合 → `LaunchSlot.OfferContinuation` / `FinishPrompt` 轮次 → `ManagedSession.VerifyCycle` / `RunRound` 句柄及重新核验 | `ContinuousReopenTests`；REOPEN-01、REOPEN-02、STOP-01 |
+| 关闭请求无效、辅助窗口拦截、等待未结束 | [WindowGate](../src/BTM.App/WindowGate.cs) → `ManagedSession` 的 `Ready` / `FinishExit` → [ExitTiming](../src/BTM.App/ExitTiming.cs)。新进程警告另查 [ProcessBatch](../src/BTM.App/ProcessBatch.cs) 与 `WindowsInventory.UpdateReason` | `ExitTimingTests`、`ProcessBatchTests`；EXIT-03、EXIT-06、STOP-01 |
 | 旧组件挡住启动、退出只剩保留项 | [PreservedStart](../src/BTM.Core/PreservedStart.cs) 保留资格和排除名单 → `ManagedSession.InspectBackground` 采集身份 → `SessionPolicy.ReviewExit` 区分保留、无残留和待核验 | `PreservedStartTests`、`SessionTests`；REOPEN-01、STOP-01、EXIT-06 |
 | 退出后没弹窗、清理后仍有进程 | [ManagedSession](../src/BTM.App/ManagedSession.cs) `ObserveTray` / `Run` → [SessionPolicy](../src/BTM.Core/SessionPolicy.cs) `MayAsk`、`Owned`、`StillPending` → `LaunchSlot.Cleanup`。先判断是否本来就应跳过 | `SessionTests`、`LaunchTests`；EXIT、STOP |
 | 通知区、确认框或停止操作异常 | [LaunchTray](../src/BTM.App/LaunchTray.cs) 与 [MainForm](../src/BTM.App/MainForm.cs) 负责界面寿命；`LaunchFlow.Ask` 负责确认和撤回。不要在窗体中复制处置策略 | `LaunchTests` 仅测协调；显示、焦点和停止另验 |
@@ -33,6 +34,8 @@
 新构建的 `observation-stop-request` 由 [ObservationLifetime](../src/BTM.App/ObservationLifetime.cs) 保留首次取消来源：`tray-menu`（托盘停止）、`main-window`（主窗用户关闭路径）、`host-closing`（其他窗体关闭）、`disposing`（释放）。会话工作返回后才尝试写入已启用的本地日志。该条记录仅表示停止请求，不代表应用已退出、清理完成或授权；进程异常中断可能没有尾记录。旧版本不会补写。
 
 P2.4 `launch-preference ordinary` 表示免询问偏好复核通过，不是启动成功。`round-start` 是每轮尝试，仍以 `main-start` 确认进程已创建。`exit-confirmed` → `cleanup-grace-complete` → `cleanup-actions-complete` → `verified` 分别拆出保护期剩余等待、核验和处理、沉降及最终扫描。日志时刻为墙钟，不替代内部单调计时。旧版本没有的阶段不要按零耗时处理。
+
+P2.5：`exit-feedback keep` 表示明确保留，`exit-unconfirmed` 仍含不确定、关闭和超时。`exit-prompt targets-gone` 是提示期间候选均已退出，后续还要看清单。`cleanup-natural all-exited` 表示未发送处理动作前候选全退；稳定等待可与保护期重叠。`no-window`、`close-not-sent` 和 `window-after-wait=same/changed/gone` 区分没有主窗、请求未发出、等待后选中窗口相同/不同/未找到；不代表应用已退出。`paused WindowVetoException` 应检查是否有辅助窗口或归属变化，不得绕过核验。
 
 1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
 2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。

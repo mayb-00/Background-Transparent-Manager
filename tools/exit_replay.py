@@ -46,6 +46,9 @@ def rounds(lines):
     for line in lines:
         timestamp, _, event = line.strip().partition(' ')
         key = event.partition(' ')[0]
+        if event in ('exit-feedback keep', 'exit-prompt targets-gone', 'cleanup-natural all-exited', 'exit-unconfirmed'):
+            current[event] = True
+            continue
         if key not in {'session-request', 'round-start', 'main-start', 'exit', 'exit-confirm-shown',
                       'exit-confirmed', 'cleanup-grace-complete', 'cleanup-actions-complete', 'verified'}:
             continue
@@ -75,7 +78,7 @@ def replay(folder, code=None, labels=None):
     if not isinstance(labels, dict) or any(not re.fullmatch(r'[0-9a-f]{32}:[1-9][0-9]*', k) or v not in LABELS
                                            for k, v in labels.items()):
         raise ValueError('Invalid independent label map')
-    signals, scores = Counter(), Counter()
+    signals, scores, outcomes = Counter(), Counter(), Counter()
     durations = {name: [] for name in STAGES}
     seen = set()
     files = prompts = unreadable = 0
@@ -95,6 +98,12 @@ def replay(folder, code=None, labels=None):
             seen.add(ref)
             label = labels.get(ref, 'unknown')
             prompts += int('exit-confirm-shown' in events)
+            # Observed UI responses are not independent labels and cannot train or authorize a decision.
+            for event, name in [('exit-confirmed', 'cleanup_confirmed'), ('exit-feedback keep', 'keep'),
+                                ('exit-unconfirmed', 'unconfirmed'), ('exit-prompt targets-gone', 'targets_gone'),
+                                ('cleanup-natural all-exited', 'natural_during_grace')]:
+                if event in events:
+                    outcomes[name] += 1
             category = ('missing' if 'invalid' in events or 'main-start' not in events
                         else signal(events.get('pair', ''), code))
             signals[category] += 1
@@ -112,7 +121,8 @@ def replay(folder, code=None, labels=None):
                 if 'invalid' not in events and start in events and end in events and events[end] >= events[start]:
                     durations[stage].append((events[end] - events[start]).total_seconds() * 1000)
     return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
-            'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'pair_only_baseline': dict(scores),
+            'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'observed_events': dict(outcomes),
+            'pair_only_baseline': dict(scores),
             'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}
                           for k, v in durations.items()}}
 

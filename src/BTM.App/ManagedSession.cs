@@ -85,8 +85,8 @@ internal sealed class ManagedSession(LabProfile profile)
             if (!MatchesPrior(Check(), approved, transaction.Value) || prior.HasExited)
                 throw new InvalidOperationException("挂件或会话状态已变化，取消启动。");
             token.ThrowIfCancellationRequested();
-            var first = prior.MainWindowHandle;
-            if (!prior.CloseMainWindow()) throw new InvalidOperationException("无法正常关闭原挂件，取消启动。");
+            var first = WindowGate.Check(prior);
+            if (first == IntPtr.Zero || !prior.CloseMainWindow()) throw new InvalidOperationException("无法正常关闭原挂件，取消启动。");
             if (!prior.WaitForExit(2000))
             {
                 // A widget can own a second visible surface. Never retry the same window.
@@ -95,7 +95,8 @@ internal sealed class ManagedSession(LabProfile profile)
                     MatchesPrior(Check(), approved, transaction.Value) && !prior.HasExited)
                 {
                     token.ThrowIfCancellationRequested();
-                    prior.CloseMainWindow();
+                    var next = WindowGate.Check(prior);
+                    if (next != IntPtr.Zero && next != first) prior.CloseMainWindow();
                 }
                 if (!prior.WaitForExit(2000))
                     throw new InvalidOperationException("原挂件未响应关闭请求，未强制结束。请检查后重试。");
@@ -254,7 +255,7 @@ internal sealed class ManagedSession(LabProfile profile)
     }
 
     public async Task<LaunchOutcome> Run(IProgress<string> progress, CancellationToken token, LaunchPreparation preparation,
-        LaunchSlot slot, Func<int, Instance[], Task<bool>> confirmExit, Func<Instance[], Task<bool>> confirmRestart, bool queued,
+        LaunchSlot slot, Func<int, Instance[], Func<bool>, Task<ExitResponse>> confirmExit, Func<Instance[], Task<bool>> confirmRestart, bool queued,
         Func<bool>? stillRemembered = null)
     {
         RequireDesktop(profile);
@@ -313,7 +314,7 @@ internal sealed class ManagedSession(LabProfile profile)
 
     // null means the same observer received a pre-consent request, not permission to launch.
     private async Task<LaunchOutcome?> RunRound(IProgress<string> progress, CancellationToken token, PreservedInstance[] kept,
-        LaunchSlot slot, Func<int, Instance[], Task<bool>> confirmExit, List<PinnedResidual> owned, int cycle)
+        LaunchSlot slot, Func<int, Instance[], Func<bool>, Task<ExitResponse>> confirmExit, List<PinnedResidual> owned, int cycle)
     {
         token.ThrowIfCancellationRequested();
         ended = default;
@@ -406,7 +407,21 @@ internal sealed class ManagedSession(LabProfile profile)
         }
         Trace("exit-confirm-request");
         var elapsed = Stopwatch.StartNew();
-        bool confirmed = await confirmExit(ticket, owned.Select(c => c.Target).ToArray());
+        // While the worker awaits the dialog, the UI only polls already pinned handles.
+        // A lost handle cancels the dialog; it cannot count as an observed exit.
+        Exception? probeError = null;
+        bool DismissIfGone()
+        {
+            try { return owned.All(c => c.Process.HasExited); }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                probeError = ex;
+                return true;
+            }
+        }
+        var response = await confirmExit(ticket, owned.Select(c => c.Target).ToArray(), DismissIfGone);
+        if (probeError != null) throw new InvalidOperationException("观察对象无法核对，停止收尾。", probeError);
+        bool confirmed = response == ExitResponse.Confirmed;
         if (!confirmed && slot.FinishPrompt(ticket, token))
         {
             if (elapsed.Elapsed < TimeSpan.FromMinutes(2)) return null;
@@ -420,40 +435,86 @@ internal sealed class ManagedSession(LabProfile profile)
         {
             if (!confirmed || elapsed.Elapsed > TimeSpan.FromMinutes(2))
             {
+                if (owned.All(c => c.Process.HasExited))
+                {
+                    Trace("exit-prompt targets-gone");
+                    var live = Check();
+                    EnsureNotReopened();
+                    if (live.Processes.Length == 0)
+                    {
+                        RequirePinsExited();
+                        Trace("verified cleaned=0 remaining=0");
+                        return new("候选组件已自行退出，复查未见已知残留。", CloseQuietly: true);
+                    }
+                    Trace($"exit-prompt remaining={live.Processes.Length}");
+                    return new("原候选已退出，仍有其他组件在运行，未处理。");
+                }
+                if (response == ExitResponse.Keep && elapsed.Elapsed <= TimeSpan.FromMinutes(2))
+                {
+                    Trace("exit-feedback keep");
+                    return new("已按你的选择保留组件。", CloseQuietly: true);
+                }
                 Trace("exit-unconfirmed");
                 return new("未确认本次退出或确认已过期，未清理。", CloseQuietly: true);
             }
             Trace("exit-confirmed");
             progress.Report("已确认退出 · 正在收尾，再次启动将排队等待");
-            var deadline = TimeSpan.FromSeconds(6);
-            while (grace.Elapsed < deadline)
+            EnsureNotReopened();
+            bool gone = await ExitTiming.ObserveUntil(ct => Task.WhenAll(owned.Select(c => c.Process.WaitForExitAsync(ct))),
+                grace, ExitTiming.Protection, token);
+            TimeSpan? natural = null;
+            if (gone || owned.All(c => c.Process.HasExited))
             {
-                EnsureNotReopened();
-                await Task.Delay(Math.Max(1, (int)Math.Ceiling((deadline - grace.Elapsed).TotalMilliseconds)), token);
+                RequirePinsExited();
+                natural = grace.Elapsed;
+                Trace("cleanup-natural all-exited");
             }
+            await ExitTiming.DelayUntil(grace, ExitTiming.Protection, token);
             EnsureNotReopened();
             Trace("cleanup-grace-complete");
-            if (cycle > 1) VerifyCycle(owned, Check());
+            if (cycle > 1 && natural == null) VerifyCycle(owned, Check());
             var count = 0;
             foreach (var candidate in owned)
             {
                 var p = candidate.Process;
                 string role = candidate.Rule.File == profile.Rule.Task.Target ? "helper" : "widget";
                 if (!Ready()) continue;
-                bool requested = slot.Cleanup(token, () => !p.HasExited && p.CloseMainWindow());
+                IntPtr originalWindow = IntPtr.Zero;
+                bool requested = slot.Cleanup(token, () =>
+                {
+                    if (p.HasExited) return false;
+                    originalWindow = WindowGate.Check(p);
+                    token.ThrowIfCancellationRequested();
+                    return originalWindow != IntPtr.Zero && !p.HasExited && p.CloseMainWindow();
+                });
                 if (requested) Trace($"residual {role} close-requested");
-                if (requested && p.WaitForExit(2000)) Trace($"residual {role} exited-after-request");
+                else if (!p.HasExited) Trace($"residual {role} " + (originalWindow == IntPtr.Zero ? "no-window" : "close-not-sent"));
+                if (requested && await ExitTiming.ObserveUntil(p.WaitForExitAsync, Stopwatch.StartNew(), ExitTiming.NormalClose, token))
+                    Trace($"residual {role} exited-after-request");
                 else
                 {
+                    if (requested && !p.HasExited)
+                    {
+                        // Diagnose a surviving window without capturing titles, logging handles
+                        // or sending a second close message to an unreviewed surface.
+                        p.Refresh();
+                        var after = p.MainWindowHandle;
+                        string state = after == IntPtr.Zero ? "gone" : after == originalWindow ? "same" : "changed";
+                        Trace($"residual {role} window-after-wait={state}");
+                    }
                     if (!Ready()) continue;
                     if (!slot.Cleanup(token, () =>
                         {
+                            if (p.HasExited) return false;
+                            _ = WindowGate.Check(p);
+                            token.ThrowIfCancellationRequested();
                             if (p.HasExited) return false;
                             p.Kill(entireProcessTree: false);
                             return true;
                         })) { Trace($"residual {role} already-exited"); continue; }
                     Trace($"residual {role} forced");
-                    if (!p.WaitForExit(3000)) throw new InvalidOperationException("组件未按时结束。");
+                    if (!await ExitTiming.ObserveUntil(p.WaitForExitAsync, Stopwatch.StartNew(), TimeSpan.FromSeconds(3), token))
+                        throw new InvalidOperationException("组件未按时结束。");
                 }
                 count++;
 
@@ -468,7 +529,10 @@ internal sealed class ManagedSession(LabProfile profile)
                 }
             }
             Trace("cleanup-actions-complete");
-            await Task.Delay(2000, token);
+            if (natural is TimeSpan exited)
+                await ExitTiming.DelayUntil(grace, ExitTiming.NaturalDeadline(exited), token);
+            else
+                await ExitTiming.DelayUntil(Stopwatch.StartNew(), ExitTiming.Settle, token);
             EnsureNotReopened();
             var final = Check();
             if (final.Processes.Length == 0)

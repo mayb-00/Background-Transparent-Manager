@@ -44,6 +44,17 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['timing_ms']['pair_to_verify'], {'samples': 1, 'median': 4000})
         self.assertEqual(result['timing_ms']['actions']['median'], 1000)
 
+    def test_retention_and_natural_exit_are_not_intent_labels(self):
+        pair = 'exit main=0 tray=0 deltaMs=175'
+        self.log('a', 'main-start', pair, 'exit-confirm-shown', 'exit-feedback keep')
+        self.log('b', 'main-start', pair, 'exit-prompt targets-gone', 'verified cleaned=0 remaining=0')
+        self.log('c', 'main-start', pair, 'exit-confirmed', 'cleanup-natural all-exited')
+        self.log('d', 'main-start', pair, 'exit-unconfirmed')
+        result = replay(self.folder)
+        self.assertEqual(result['observed_events'], {'keep': 1, 'targets_gone': 1, 'cleanup_confirmed': 1,
+                                                     'natural_during_grace': 1, 'unconfirmed': 1})
+        self.assertEqual(result['pair_only_baseline'], {'unlabelled': 4})
+
     def test_conservative_on_ambiguous_timing_and_malformed_files(self):
         for main, ms in [(0, 15000), (0, -15000), (1, 0), (1, 5000)]:
             self.assertEqual(signal(f'exit main={main} tray=0 deltaMs={ms}', 1), 'boundary')

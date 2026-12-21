@@ -30,6 +30,10 @@ public sealed record SessionRule(string Config, string Staged, string[] Updaters
 // These observations can only narrow the next step; none grants cleanup consent.
 public enum ExitReview { NoResiduals, PreservedOnly, IncompleteSignal, UnexpectedRole, CheckOwnership }
 
+// Explicitly retaining the components is not the same as denying an intentional exit.
+// Confirmed still requires the live owner's ticket and all per-instance checks.
+public enum ExitResponse { Unconfirmed, Keep, Confirmed }
+
 public static class SessionPolicy
 {
     public const string Unknown = "无法确认更新状态，已暂停修改和清理。";
