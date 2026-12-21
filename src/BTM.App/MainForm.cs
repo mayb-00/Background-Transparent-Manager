@@ -383,8 +383,9 @@ internal sealed class MainForm : Form
             var profile = example ? null : LabProfile.Current;
             launch.Visible = profile is { CanManage: true } && manage.Text == "解除管理";
             launch.Text = observing ? "正在观察" : "启动" + scan.Name;
-            launch.Enabled = !observing && profile != null && (scan.Processes.Length == 0 || ManagedSession.Candidate(profile, scan)) &&
-                SessionPolicy.Block(scan, true) == null && profile.Eligible(scan);
+            launch.Enabled = !observing && profile != null && SessionPolicy.Block(scan, true) == null && profile.Eligible(scan) &&
+                (scan.Processes.Length == 0 || ManagedSession.Candidate(profile, scan) ||
+                 (profile.Host != null && profile.LaunchId != null && PreservedStart.CanInspect(profile.Session, scan.Processes, queued: false)));
             manage.Enabled = !observing && (!launch.Visible || scan.Warnings.Length == 0);
             identity.Enabled = true;
             identity.Text = $"{scan.Name}   {scan.Install.Version}   ·   安装详情 ›";

@@ -20,6 +20,7 @@
 | 快捷方式无法创建、移动后失效或删不掉 | [DesktopShortcuts](../src/BTM.App/DesktopShortcuts.cs) 目录 → [ShellShortcut](../src/BTM.App/ShellShortcut.cs) 属性回读 → [ShortcutStore](../src/BTM.App/ShortcutStore.cs) 位置、摘要、冲突。不可用外部同名文件代替原件 | `ShortcutTests`；LNK-01 |
 | 按钮能开，桌面打不开 | [Program](../src/BTM.App/Program.cs) 参数分派 → [LaunchRequest](../src/BTM.Core/LaunchRequest.cs) 登记 ID → [LaunchFlow](../src/BTM.App/LaunchFlow.cs) 共用预检和确认 | `LaunchTests`；OPEN-01 |
 | 重开被拒、排队后未启动 | [LaunchSlot](../src/BTM.App/LaunchSlot.cs) `Enter` / `ConfirmExit` / `CompleteCleanup` → [ManagedSession](../src/BTM.App/ManagedSession.cs) `Prepare`、`Check`。先区分确认前、确认后和外部启动 | `LaunchTests`；REOPEN-01～04 |
+| 旧组件挡住启动、退出只剩保留项 | [PreservedStart](../src/BTM.Core/PreservedStart.cs) 保留资格和排除名单 → `ManagedSession.InspectBackground` 采集身份 → `SessionPolicy.ReviewExit` 区分保留、无残留和待核验 | `PreservedStartTests`、`SessionTests`；REOPEN-01、STOP-01、EXIT-06 |
 | 退出后没弹窗、清理后仍有进程 | [ManagedSession](../src/BTM.App/ManagedSession.cs) `ObserveTray` / `Run` → [SessionPolicy](../src/BTM.Core/SessionPolicy.cs) `MayAsk`、`Owned`、`StillPending` → `LaunchSlot.Cleanup`。先判断是否本来就应跳过 | `SessionTests`、`LaunchTests`；EXIT、STOP |
 | 通知区、确认框或停止操作异常 | [LaunchTray](../src/BTM.App/LaunchTray.cs) 与 [MainForm](../src/BTM.App/MainForm.cs) 负责界面寿命；`LaunchFlow.Ask` 负责确认和撤回。不要在窗体中复制处置策略 | `LaunchTests` 仅测协调；显示、焦点和停止另验 |
 
@@ -30,7 +31,8 @@
 1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
 2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。
 3. `residual … close-requested` 只表示已发出请求；`exited-after-request` 和 `forced` 分开统计。`verified cleaned=… remaining=…` 才是最后一次快照。`paused` 或重开中止后需要重新读取现场，不补执行旧动作。
-4. 排队成功应看到旧会话 `remaining=0`，再看到新会话 `session-request after-verified-cleanup`。不能只按日志文件修改顺序配对；还要核对版本、时序和新实例。旧版 P2b 在确认后也可能出现 `cleanup-stopped-managed-reopen`，与 P2.1 行为不同。
+4. P2.2 的 `preserved-start excluded=…` 是排除名单大小，不是清理数。`exit-review` 只记录下一步检查类别，不代表识别到了主动退出。`preserved-only` 表示未处理保留项，不能算清零。
+5. 排队成功应看到旧会话 `remaining=0`，再看到新会话 `session-request after-verified-cleanup`。不能只按日志文件修改顺序配对；还要核对版本、时序和新实例。旧版 P2b 在确认后也可能出现 `cleanup-stopped-managed-reopen`，与 P2.1 行为不同。
 
 ## 最小检修流程
 
@@ -46,5 +48,5 @@ dotnet test BTM.slnx -c Release --no-build
 python -m unittest discover -s tests -v
 ```
 
-3. `Case` 只筛选已标记的自动测试，零匹配不算通过。`EXIT-03`、`EXIT-06`、`STOP-02` 暂无专项自动用例；其他编号也不表示整条交互已被覆盖。修改最窄的责任点，同时补正常与拒绝路径。测试中使用合成身份、临时目录、模拟动作，不能操作已安装应用。通过不代表桌面体验通过。
+3. `Case` 只筛选已标记的自动测试，零匹配不算通过。`STOP-02` 暂无专项自动用例；其他编号也不表示整条交互已被覆盖。修改最窄的责任点，同时补正常与拒绝路径。测试中使用合成身份、临时目录、模拟动作，不能操作已安装应用。通过不代表桌面体验通过。
 4. 仅对受影响行为做授权实测，另记录恢复结果。当前使用的本机包、Git 提交、CI 通过三者分别核对。公共仓库只存脱敏结论与合成用例，不提交真实规则、原始日志、用户目录、机器标识或恢复包。

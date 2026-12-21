@@ -15,7 +15,8 @@ internal static class LaunchFlow
         using var slot = new LaunchSlot(profile.LaunchScope);
         var admission = slot.Enter(requestReopen: true);
         bool queued = admission == LaunchAdmission.Queued;
-        if (queued || admission == LaunchAdmission.ReopenRequested)
+        bool reopening = admission == LaunchAdmission.ReopenRequested;
+        if (queued || reopening)
         {
             if (queued) onQueueChanged?.Invoke(true);
             progress.Report(queued ? "已排队 · 上次退出正在收尾，完成后将继续启动…" : "已撤销旧确认，正在等待旧观察结束…");
@@ -44,19 +45,22 @@ internal static class LaunchFlow
         try
         {
             progress.Report(queued ? "上次收尾已完成，正在重新核对启动条件…" : "正在复核启动条件…");
-            var approved = await Task.Run(session.Prepare, token);
+            var preparation = await Task.Run(() => session.Prepare(queued, reopening), token);
             token.ThrowIfCancellationRequested();
-            if (queued && approved.Length != 0)
-                return new("排队期间出现其他组件，未启动或处理这些组件。请重新检查。", ExitCode: 1);
-            var prior = approved.Length == 0 ? "" : "启动前将复核以下接管前组件，身份不符则取消：\n" +
-                string.Join("\n", approved.Select(p => $"• {p.File}（PID {p.Pid}）：" +
+            var prior = preparation.ReleaseBeforeStart.Length == 0 ? "" : "启动前将复核以下接管前组件，身份不符则取消：\n" +
+                string.Join("\n", preparation.ReleaseBeforeStart.Select(p => $"• {p.File}（PID {p.Pid}）：" +
                     (p.File.Equals(Path.GetFileName(profile.Rule.Task.Target), StringComparison.OrdinalIgnoreCase)
                         ? "结束计划任务守护进程" : "仅请求正常关闭原挂件"))) + "\n\n";
+            bool preserving = preparation.Keep.Length != 0;
+            if (preserving)
+                prior = "以下组件已在运行，本次不会关闭它们。退出后它们可能继续运行：\n" +
+                    string.Join("\n", preparation.Keep.Select(x => $"• {x.Instance.File}（PID {x.Instance.Pid}）")) + "\n\n";
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
-            if (!Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，如有符合条件的后台残留，管家会在你确认后尝试关闭；必要时可能强制结束已核验的残留进程。更新、重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", "同意启动", "取消", trayMode,
+            if (!Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
                 () => token.IsCancellationRequested))
                 return new("已取消启动，未处理任何组件。", CloseQuietly: true, ExitCode: 2);
-            return await Task.Run(() => session.Run(progress, token, approved, slot, ConfirmExit, queued), token);
+            return await Task.Run(() => session.Run(progress, token, preparation, slot,
+                () => ConfirmExit(preserving), queued), token);
         }
         catch (OperationCanceledException) when (slot.Reopened)
         {
@@ -70,11 +74,12 @@ internal static class LaunchFlow
             return new("本次会话已暂停：" + ex.Message, ExitCode: 1);
         }
 
-        Task<bool> ConfirmExit()
+        Task<bool> ConfirmExit(bool preserving)
         {
             var expiry = System.Diagnostics.Stopwatch.StartNew();
+            string limited = preserving ? "\n启动前已存在的组件不在清理范围内。" : "";
             return window.InvokeAsync(() => Ask(window, "确认本次退出",
-                $"刚才是你主动退出了{profile.Rule.DisplayName}吗？\n\n从托盘退出，或点击 × 直接退出，都属于主动退出。\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后，管家会复查是否重开或更新，再清理本次启动的后台残留。",
+                $"刚才是你主动退出了{profile.Rule.DisplayName}吗？\n\n从托盘退出，或点击 × 直接退出，都属于主动退出。\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后，管家会复查是否重开或更新，再清理本次启动的后台残留。{limited}",
                 "是，清理残留", "否", trayMode,
                 () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2),
                 () => session.Trace("exit-confirm-shown")) && slot.ConfirmExit(token));

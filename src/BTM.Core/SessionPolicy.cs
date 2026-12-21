@@ -8,7 +8,7 @@ public sealed record Residual(string File, string Argument, string? PriorWindowA
         (PriorWindowArgument != null && Attribution.RunCommand(command, path, PriorWindowArgument));
 }
 public sealed record SessionRule(string Config, string Staged, string[] Updaters, Residual[] Residuals,
-    int? ConfirmAfterTrayCode = null)
+    int? ConfirmAfterTrayCode = null, bool AllowPreservedStart = false)
 {
     public void Validate(Rule app)
     {
@@ -24,6 +24,9 @@ public sealed record SessionRule(string Config, string Staged, string[] Updaters
             throw new InvalidDataException("无效的会话规则");
     }
 }
+
+// These observations can only narrow the next step; none grants cleanup consent.
+public enum ExitReview { NoResiduals, PreservedOnly, IncompleteSignal, UnexpectedRole, CheckOwnership }
 
 public static class SessionPolicy
 {
@@ -81,6 +84,15 @@ public static class SessionPolicy
             ? mainAfterTray >= TimeSpan.FromSeconds(-15) && mainAfterTray <= TimeSpan.FromSeconds(15)
             : configured is > 0 and <= 255 && main == configured &&
               mainAfterTray > TimeSpan.Zero && mainAfterTray <= TimeSpan.FromSeconds(5));
+
+    public static ExitReview ReviewExit(Instance[] pending, PreservedInstance[] kept,
+        int? configured, int? main, int? tray, TimeSpan mainAfterTray)
+    {
+        if (pending.Length == 0) return ExitReview.NoResiduals;
+        if (pending.Any(p => p.Role != Role.Background)) return ExitReview.UnexpectedRole;
+        if (pending.All(p => PreservedStart.Excludes(kept, p))) return ExitReview.PreservedOnly;
+        return MayAsk(configured, main, tray, mainAfterTray) ? ExitReview.CheckOwnership : ExitReview.IncompleteSignal;
+    }
 
     public static bool StillPending(Instance[] pending, Instance[] current) =>
         pending.Length > 0 && pending.All(p => p.Role == Role.Background) && current.All(pending.Contains);

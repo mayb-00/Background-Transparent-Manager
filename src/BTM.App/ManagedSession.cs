@@ -6,6 +6,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace BTM.App;
 
+internal sealed record LaunchPreparation(Instance[] ReleaseBeforeStart, PreservedInstance[] Keep);
+
 // One user-issued launch. Existing interactive sessions are never adopted.
 internal sealed class ManagedSession(LabProfile profile)
 {
@@ -182,28 +184,68 @@ internal sealed class ManagedSession(LabProfile profile)
         _ = Check();
     }
 
-    internal Instance[] Prepare()
+    internal LaunchPreparation Prepare(bool queued, bool reopening)
     {
         var scan = Check();
-        if (scan.Processes.Length == 0) return [];
-        if (!MatchesPrior(scan, scan.Processes, transaction!.Value))
-            throw new InvalidOperationException("存在其他运行组件，不接管已有会话。可打开管家检查，或使用原快捷方式（本次不观察）。");
-        return scan.Processes;
+        if (scan.Processes.Length == 0) return new([], []);
+        if (!queued && !reopening && MatchesPrior(scan, scan.Processes, transaction!.Value))
+            return new(scan.Processes, []);
+        if (!PreservedStart.CanInspect(profile.Session, scan.Processes, queued)) throw CannotKeep();
+        var keep = InspectBackground(scan);
+        if (!PreservedStart.MatchesPreview(keep, keep)) throw CannotKeep();
+        return new([], keep);
     }
 
-    public async Task<LaunchOutcome> Run(IProgress<string> progress, CancellationToken token, Instance[] approvedPrior,
+    private static InvalidOperationException CannotKeep() => new(
+        "已有组件的来源或状态无法确认，未启动或清理。可打开管家检查，或使用原快捷方式（本次不观察）。");
+
+    private PreservedInstance[] InspectBackground(AppSnapshot scan)
+    {
+        if (!profile.Session.AllowPreservedStart || profile.Host == null || profile.LaunchId == null ||
+            scan.Processes.Length > profile.Session.Residuals.Length) throw CannotKeep();
+        var items = new List<PreservedInstance>();
+        foreach (var target in scan.Processes)
+        {
+            if (target.Role != Role.Background) throw CannotKeep();
+            var rule = profile.Session.Residuals.SingleOrDefault(r => string.Equals(
+                Path.Combine(root, r.File.Replace("{version}", profile.Version)), target.Path, StringComparison.OrdinalIgnoreCase));
+            if (rule == null || (string.Equals(rule.File, profile.Rule.Task.Target, StringComparison.OrdinalIgnoreCase) &&
+                rule.Argument == profile.Rule.Task.Arguments)) throw CannotKeep();
+            using var p = Process.GetProcessById(target.Pid);
+            _ = p.SafeHandle;
+            long created = p.StartTime.ToUniversalTime().Ticks;
+            var command = CommandLine(p.Id);
+            if (p.HasExited || p.MainModule?.FileName is not string path ||
+                !PreservedStart.MayKeep(target, rule, path, command, SameUser(p), p.SessionId, desktop,
+                    created, transaction!.Value.UtcTicks, scan.Time.UtcTicks) || p.HasExited) throw CannotKeep();
+            items.Add(new(target, created));
+        }
+        return [.. items];
+    }
+
+    public async Task<LaunchOutcome> Run(IProgress<string> progress, CancellationToken token, LaunchPreparation preparation,
         LaunchSlot slot, Func<Task<bool>> confirmExit, bool queued)
     {
         RequireDesktop(profile);
         traceEnabled = true;
         Trace(queued ? "session-request after-verified-cleanup" : "session-request");
         var initial = Check();
-        if (approvedPrior.Length != 0 && initial.Processes.Length != 0)
+        var kept = preparation.Keep;
+        if (kept.Length > 0)
         {
-            await ReleaseExisting(approvedPrior, token);
-            initial = Check();
+            if (queued || preparation.ReleaseBeforeStart.Length != 0 ||
+                !PreservedStart.MatchesPreview(kept, InspectBackground(initial))) throw CannotKeep();
+            Trace($"preserved-start excluded={kept.Length}");
         }
-        if (initial.Processes.Length != 0) throw new InvalidOperationException("存在其他运行组件，不能接管已有会话。");
+        else
+        {
+            if (preparation.ReleaseBeforeStart.Length != 0 && initial.Processes.Length != 0)
+            {
+                await ReleaseExisting(preparation.ReleaseBeforeStart, token);
+                initial = Check();
+            }
+            if (initial.Processes.Length != 0) throw new InvalidOperationException("存在其他运行组件，不能接管已有会话。");
+        }
         token.ThrowIfCancellationRequested();
         using var main = Process.Start(new ProcessStartInfo(Path.Combine(root, profile.Rule.Main))
         { WorkingDirectory = root, UseShellExecute = false }) ?? throw new InvalidOperationException("启动失败");
@@ -212,7 +254,8 @@ internal sealed class ManagedSession(LabProfile profile)
         progress.Report("已启动，正在核对主程序与托盘…");
         using var tray = await ObserveTray(main, token);
         Trace("tray-observed");
-        progress.Report("本次会话中 · 主程序与托盘均结束后复查，关闭管家将停止观察");
+        progress.Report(kept.Length > 0 ? "本次会话中 · 既有组件已排除，仅观察本次新启动的组件" :
+            "本次会话中 · 主程序与托盘均结束后复查，停止观察不会退出应用");
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
         try
         {
@@ -231,10 +274,23 @@ internal sealed class ManagedSession(LabProfile profile)
         progress.Report("主程序与托盘已结束 · 正在复查重开和更新");
         var pending = Check().Processes;
         EnsureNotReopened();
-        if (pending.Length == 0) return new("本次会话结束，复查未见已知残留。", CloseQuietly: true);
-        if (!SessionPolicy.MayAsk(profile.Session.ConfirmAfterTrayCode, main.ExitCode, tray.ExitCode, delta))
-            return new($"无法确认正常退出（主程序 {main.ExitCode}，托盘 {tray.ExitCode}），跳过清理。");
-        if (pending.Any(p => p.Role != Role.Background)) return new("存在未知组件，未清理。");
+        var review = SessionPolicy.ReviewExit(pending, kept, profile.Session.ConfirmAfterTrayCode, main.ExitCode, tray.ExitCode, delta);
+        Trace($"exit-review {review}");
+        switch (review)
+        {
+            case ExitReview.NoResiduals:
+                Trace("verified cleaned=0 remaining=0");
+                return new("本次会话结束，复查未见已知残留。", CloseQuietly: true);
+            case ExitReview.PreservedOnly:
+                Trace($"preserved-only remaining={pending.Length}");
+                return new($"仍有 {pending.Length} 个不属于本次清理范围的组件，已保留。");
+            case ExitReview.IncompleteSignal:
+                return new($"无法确认正常退出（主程序 {main.ExitCode}，托盘 {tray.ExitCode}），跳过清理。");
+            case ExitReview.CheckOwnership:
+                break;
+            default:
+                return new("存在未知组件，未清理。");
+        }
 
         // Pin candidates before asking. Consent never covers a process which
         // appears later, even if it uses the same PID or executable.
@@ -248,6 +304,7 @@ internal sealed class ManagedSession(LabProfile profile)
                 var candidates = pending.Where(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase)).ToArray();
                 if (candidates.Length != 1) continue;
                 var target = candidates[0];
+                if (PreservedStart.Excludes(kept, target)) continue;
                 var p = Process.GetProcessById(target.Pid);
                 bool keep = false;
                 try
@@ -316,9 +373,11 @@ internal sealed class ManagedSession(LabProfile profile)
             var final = Check();
             if (final.Processes.Length == 0) slot.CompleteCleanup(token);
             Trace($"verified cleaned={count} remaining={final.Processes.Length}");
-            return final.Processes.Length == 0
-                ? new($"本次会话结束，处理 {count} 个残留。复查未见已知组件。", CloseQuietly: true)
-                : new($"仍有 {final.Processes.Length} 个已知进程，不继续尝试，请检查详情。");
+            if (final.Processes.Length == 0)
+                return new($"本次会话结束，处理 {count} 个残留。复查未见已知组件。", CloseQuietly: true);
+            if (final.Processes.All(p => PreservedStart.Excludes(kept, p)))
+                return new($"处理 {count} 个本次残留，另有 {final.Processes.Length} 个组件不在清理范围内，已保留。");
+            return new($"仍有 {final.Processes.Length} 个已知进程，不继续尝试，请检查详情。");
         }
         finally { foreach (var candidate in owned) candidate.Process.Dispose(); }
 

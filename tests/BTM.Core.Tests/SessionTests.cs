@@ -76,6 +76,30 @@ public class SessionTests
     }
 
     [Fact]
+    [Trait("Case", "EXIT-03")]
+    public void NothingToCleanDoesNotRequireAnIntentDecision()
+    {
+        Assert.Equal(ExitReview.NoResiduals, SessionPolicy.ReviewExit([], [], null, 0, 0, TimeSpan.Zero));
+        Assert.Equal(ExitReview.NoResiduals, SessionPolicy.ReviewExit([], [], null, 1, 2, TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact]
+    [Trait("Case", "EXIT-06")]
+    [Trait("Case", "REOPEN-01")]
+    public void ReusedBackgroundIsNotAZeroResultOrAReasonToAsk()
+    {
+        var pet = new Instance(1, "pet.exe", Role.Background, "pet", @"C:\App\pet.exe");
+        var guard = new Instance(2, "guard.exe", Role.Background, "guard", @"C:\App\guard.exe");
+        PreservedInstance[] kept = [new(pet, 100)];
+        ExitReview Review(params Instance[] current) => SessionPolicy.ReviewExit(current, kept, null, 0, 0, TimeSpan.Zero);
+        Assert.Equal(ExitReview.PreservedOnly, Review(pet));
+        Assert.Equal(ExitReview.CheckOwnership, Review(pet, guard));
+        Assert.Equal(ExitReview.UnexpectedRole, Review(pet with { Role = Role.Main }));
+        Assert.Equal(ExitReview.UnexpectedRole, Review(pet, guard with { Role = Role.Tray }));
+        Assert.Equal(ExitReview.IncompleteSignal, SessionPolicy.ReviewExit([pet, guard], kept, null, 0, null, TimeSpan.Zero));
+    }
+
+    [Fact]
     [Trait("Case", "REOPEN-04")]
     public void ReopeningOrNewBackgroundInstanceInvalidatesConsent()
     {
