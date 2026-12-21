@@ -1,0 +1,104 @@
+using Xunit;
+
+namespace BTM.Core.Tests;
+
+[Trait("Case", "STOP-02")]
+public sealed class LockResumeTests
+{
+    private static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    [Fact]
+    public void ResumeRequiresSeparateOptInAndCannotMixWithSampling()
+    {
+        var rule = new SessionRule("settings.json", "stage.exe", [], []);
+        Assert.False(rule.AllowLockResume);
+        var invalid = rule with { AllowLockResume = true };
+        Assert.Throws<InvalidDataException>(() => invalid.Validate(null!));
+        var mixed = invalid with { AllowPreservedStart = true, ObserveLockPair = true };
+        Assert.Throws<InvalidDataException>(() => mixed.Validate(null!));
+    }
+
+    [Fact]
+    public async Task OnlyOneLockDuringActiveWaitCanResumeAndExitIsStillRequired()
+    {
+        var gate = new LockResume();
+        var exit = Signal();
+        var resumed = Signal();
+        int calls = 0;
+        Assert.False(gate.TryPause());
+        var wait = gate.WaitForExit(exit.Task, () => ++calls == 1, step =>
+        {
+            if (step == "lock-resume continued") resumed.SetResult();
+        }, default);
+        gate.Unlock();
+        Assert.True(gate.TryPause());
+        Assert.False(gate.TryPause());
+        Assert.False(wait.IsCompleted);
+        Assert.Equal(0, calls);
+        gate.Unlock();
+        await resumed.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.False(gate.TryPause());
+        Assert.False(wait.IsCompleted);
+        exit.SetResult();
+        Assert.True(await wait);
+        Assert.Equal(1, calls);
+        Assert.False(gate.TryPause());
+        await Assert.ThrowsAsync<InvalidOperationException>(() => gate.WaitForExit(exit.Task, () => true, _ => { }, default));
+    }
+
+    [Fact]
+    public async Task OrdinaryExitDoesNotCallVerifierOrArmAnotherRound()
+    {
+        var gate = new LockResume();
+        Assert.False(await gate.WaitForExit(Task.CompletedTask, () => throw new Exception(), _ => { }, default));
+        Assert.False(gate.TryPause());
+        Assert.False(gate.StoppedOnLock);
+    }
+
+    [Theory]
+    [InlineData("ended")]
+    [InlineData("cancelled")]
+    [InlineData("mismatch")]
+    [InlineData("exception")]
+    [InlineData("cancel-inside")]
+    [InlineData("exit-inside")]
+    [InlineData("timeout")]
+    public async Task NoFallThroughToExitReviewOnConflict(string mode)
+    {
+        var gate = new LockResume();
+        var exit = Signal();
+        using var parent = new CancellationTokenSource();
+        var events = new List<string>();
+        var wait = gate.WaitForExit(exit.Task, () =>
+        {
+            if (mode == "exit-inside") exit.SetResult();
+            if (mode == "cancel-inside") parent.Cancel();
+            if (mode == "exception") throw new InvalidOperationException();
+            return mode != "mismatch";
+        }, events.Add, parent.Token, mode == "timeout" ? TimeSpan.FromMilliseconds(50) : null);
+        Assert.True(gate.TryPause());
+        if (mode == "ended") exit.SetResult();
+        if (mode == "cancelled") parent.Cancel();
+        if (mode != "timeout") gate.Unlock();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait.WaitAsync(TimeSpan.FromSeconds(3)));
+        gate.Unlock();
+        Assert.False(gate.TryPause());
+        Assert.DoesNotContain("lock-resume continued", events);
+        if (mode != "cancelled") Assert.True(gate.StoppedOnLock);
+    }
+
+    [Fact]
+    public async Task ConcurrentExitAndPauseNeverReportSuccessfulContinuationWithoutUnlock()
+    {
+        for (int i = 0; i < 64; i++)
+        {
+            var gate = new LockResume();
+            var exit = Signal();
+            var wait = gate.WaitForExit(exit.Task, () => throw new Exception(), _ => { }, default);
+            var pause = Task.Run(gate.TryPause);
+            exit.SetResult();
+            if (await pause) await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait);
+            else Assert.False(await wait);
+        }
+    }
+}

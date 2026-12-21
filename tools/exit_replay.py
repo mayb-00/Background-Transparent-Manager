@@ -15,6 +15,7 @@ LABELS = {'intentional', 'continue', 'restart', 'update', 'crash', 'unknown'}
 STOP_SOURCES = {'main-window', 'tray-menu', 'host-closing', 'disposing', 'session-lock',
                 'session-disconnect', 'power-suspend', 'power-resume', 'listener-lost'}
 PROBE_RESULTS = {'pair-present', 'pair-ended', 'mismatch', 'unavailable', 'interrupted'}
+RESUME_RESULTS = {'continued', 'pair-ended', 'timeout', 'mismatch', 'interrupted', 'unavailable'}
 STAGES = {
     'pair_to_prompt': ('exit', 'exit-confirm-shown'),
     'consent_to_recheck': ('exit-confirmed', 'cleanup-grace-recheck'),
@@ -53,6 +54,22 @@ def rounds(lines):
     for line in lines:
         timestamp, _, event = line.strip().partition(' ')
         key = event.partition(' ')[0]
+        if key == 'lock-resume':
+            step = event.partition(' ')[2]
+            last = current.get('resume')
+            try:
+                when = datetime.fromisoformat(timestamp)
+                valid = (when.tzinfo is not None and 'tray' in current and when >= current.get('resume_time', current['tray'])
+                         and not any(k in current for k in ('stop', 'exit', 'exit-confirmed', 'probe')))
+                current['resume_time'] = when
+            except ValueError:
+                valid = False
+            if valid and ((last is None and step in ('armed', 'not-armed')) or
+                          (last == 'armed' and step == 'paused') or (last == 'paused' and step in RESUME_RESULTS)):
+                current['resume'] = step
+            else:
+                current['resume'] = 'unknown'
+            continue
         if key == 'lock-probe':
             sample = event.partition(' ')[2]
             try:
@@ -144,7 +161,7 @@ def replay(folder, code=None, labels=None):
         raise ValueError('Invalid independent label map')
     signals, scores, outcomes = Counter(), Counter(), Counter()
     windows, stops, verification = Counter(), Counter(), Counter()
-    probes, labelled_signals = Counter(), Counter()
+    probes, resumes, labelled_signals = Counter(), Counter(), Counter()
     durations = {name: [] for name in STAGES}
     seen = set()
     files = prompts = unreadable = 0
@@ -168,11 +185,13 @@ def replay(folder, code=None, labels=None):
             verification['unknown' if 'invalid' in events else events.get('verification', 'not_recorded')] += 1
             if 'stop' in events:
                 stops[events['stop']] += 1
+            if 'resume' in events:
+                resumes['unknown' if 'invalid' in events or 'probe' in events else events['resume']] += 1
             if 'probe' in events:
-                valid = events.get('stop') == 'session-lock' and not any(k in events for k in (
+                valid = 'resume' not in events and events.get('stop') == 'session-lock' and not any(k in events for k in (
                     'invalid', 'exit', 'exit-confirm-shown', 'exit-confirmed', 'verification'))
                 probes[events['probe'] if valid else 'unknown'] += 1
-            elif events.get('stop') == 'session-lock':
+            elif events.get('stop') == 'session-lock' and 'resume' not in events:
                 probes['not_recorded'] += 1
             # Observed UI responses are not independent labels and cannot train or authorize a decision.
             for event, name in [('exit-confirmed', 'cleanup_confirmed'), ('exit-feedback keep', 'keep'),
@@ -203,7 +222,7 @@ def replay(folder, code=None, labels=None):
     return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
             'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'observed_events': dict(outcomes),
             'observation_stop_requests': dict(stops), 'verification': dict(verification),
-            'lock_probes': dict(probes), 'signal_by_intent_label': dict(labelled_signals),
+            'lock_probes': dict(probes), 'lock_resume': dict(resumes), 'signal_by_intent_label': dict(labelled_signals),
             'window_observations': dict(windows), 'pair_only_baseline': dict(scores),
             'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}
                           for k, v in durations.items()}}

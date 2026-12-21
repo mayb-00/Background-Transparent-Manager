@@ -78,6 +78,24 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 6})
         self.assertNotIn('private-value', json.dumps(result))
 
+    def test_resume_requires_ordered_evidence_and_is_not_cleanup_or_intent(self):
+        prefix = ('main-start', 'tray-observed', 'lock-resume armed', 'lock-resume paused')
+        for i, result in enumerate(['continued', 'pair-ended', 'timeout', 'unavailable', 'mismatch', 'interrupted']):
+            self.log(str(i), *prefix, 'lock-resume ' + result)
+        self.log('a', *prefix, 'lock-resume continued', 'lock-resume continued')
+        self.log('b', *prefix, 'observation-stop-request session-lock', 'lock-resume continued')
+        self.log('c', *prefix, 'lock-resume private detail')
+        self.log('d', 'main-start', 'tray-observed', 'lock-resume continued')
+        self.log('e', *prefix)
+        self.log('f', *prefix, 'lock-resume continued', 'exit main=0 tray=0 deltaMs=123', 'exit-feedback keep')
+        r = replay(self.folder)
+        self.assertEqual(r['lock_resume'], {'continued': 2, 'pair-ended': 1, 'timeout': 1, 'unavailable': 1,
+                                            'mismatch': 1, 'interrupted': 1, 'paused': 1, 'unknown': 4})
+        self.assertEqual(r['lock_probes'], {})
+        self.assertEqual(r['observed_events'], {'keep': 1})
+        self.assertEqual(r['pair_only_baseline'], {'unlabelled': 12})
+        self.assertNotIn('private detail', json.dumps(r))
+
     def test_lock_diagnostics_are_not_exit_signals_or_intent_labels(self):
         stop = 'observation-stop-request session-lock'
         start = ('main-start', 'tray-observed')

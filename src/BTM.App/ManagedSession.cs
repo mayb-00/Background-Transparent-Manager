@@ -20,6 +20,7 @@ internal sealed class ManagedSession(LabProfile profile)
     private readonly Guid session = Guid.NewGuid();
     private bool traceEnabled;
     internal LockProbe? Probe { get; set; }
+    internal LockResume? Resume { get; set; }
 
     // Fixed diagnostic events only. Never write command lines, user identifiers or window titles.
     internal void Trace(string step)
@@ -353,20 +354,65 @@ internal sealed class ManagedSession(LabProfile profile)
     }
 
     // A point-in-time observation, not a replacement for Check() or residual ownership.
-    private bool SameLockedPair(Process main, Process tray)
+    private AppSnapshot? ActivePair(Process main, Process tray)
     {
         RequireDesktop(profile);
         if (main.HasExited || tray.HasExited || transaction == null ||
             journal.Load() is not { Phase: Phase.Managed } current || current.Started != transaction ||
             !current.Plan.Installation.StartsWith($"{profile.Sid}|{root}|{profile.Version}|", StringComparison.OrdinalIgnoreCase))
-            return false;
+            return null;
         var scan = new WindowsInventory(profile.Rule).Scan();
         return profile.Eligible(scan) && scan.Install.Root == root && SessionPolicy.DuplicateCandidate(scan, profile.Version) &&
-            Matches(main, Role.Main) && Matches(tray, Role.Tray) && !main.HasExited && !tray.HasExited;
+            Matches(main, Role.Main) && Matches(tray, Role.Tray) && !main.HasExited && !tray.HasExited ? scan : null;
 
         bool Matches(Process process, Role role) => process.SessionId == desktop && SameUser(process) &&
             scan.Processes.Any(item => item.Role == role && item.Pid == process.Id &&
                 string.Equals(item.Path, process.MainModule?.FileName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    // Exclusion and veto evidence only. Normal exit handling must independently
+    // establish ownership, pin targets and obtain fresh consent even after a resume.
+    private sealed class LockBaseline(PreservedInstance[] items) : IDisposable
+    {
+        internal readonly List<Process> Handles = [];
+        internal bool Matches(PreservedInstance[] current) => ContinuousReopen.Matches(items, current) &&
+            Handles.Count == items.Length && Handles.All(p => !p.HasExited);
+        public void Dispose() { foreach (var p in Handles) p.Dispose(); }
+    }
+
+    private PreservedInstance[] ActiveBackground(Process main, Process tray)
+    {
+        var scan = ActivePair(main, tray) ?? throw CannotKeep();
+        return InspectBackground(scan with { Processes = scan.Processes.Where(p => p.Role == Role.Background).ToArray() });
+    }
+
+    private LockBaseline? CaptureBaseline(Process main, Process tray, PreservedInstance[] kept)
+    {
+        LockBaseline? pins = null;
+        try
+        {
+            var items = ActiveBackground(main, tray);
+            if (items.Length != profile.Session.Residuals.Length || !kept.All(items.Contains)) throw CannotKeep();
+            pins = new(items);
+            foreach (var item in items)
+            {
+                var p = Process.GetProcessById(item.Instance.Pid);
+                pins.Handles.Add(p);
+                _ = p.SafeHandle;
+                if (p.HasExited || p.StartTime.ToUniversalTime().Ticks != item.CreatedUtcTicks) throw CannotKeep();
+                if (kept.Contains(item)) continue;
+                _ = CommandLine(p.Id, out int parent);
+                if (item.CreatedUtcTicks < started.Ticks || (parent != main.Id && parent != tray.Id)) throw CannotKeep();
+            }
+            if (!pins.Matches(items)) throw CannotKeep();
+            return pins;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            pins?.Dispose();
+            Trace("lock-resume not-armed");
+            return null;
+        }
     }
 
     // null means the same observer received a pre-consent request, not permission to launch.
@@ -387,6 +433,14 @@ internal sealed class ManagedSession(LabProfile profile)
         progress.Report(kept.Length > 0 ? "本次会话中 · 既有组件已排除，仅观察本次新启动的组件" :
             "本次会话中 · 主程序与托盘均结束后复查，停止观察不会退出应用");
         var probe = cycle == 1 ? Probe : null;
+        var resume = cycle == 1 ? Resume : null;
+        if (resume != null)
+        {
+            // Allow the initial helper launch to settle, without delaying an early exit.
+            await ExitTiming.ObserveUntil(main.WaitForExitAsync, Stopwatch.StartNew(), TimeSpan.FromMilliseconds(500), token);
+        }
+        using var baseline = resume == null ? null : CaptureBaseline(main, tray, kept);
+        bool continued = false;
         using var wait = probe == null ? CancellationTokenSource.CreateLinkedTokenSource(token) : new CancellationTokenSource();
         try
         {
@@ -396,19 +450,33 @@ internal sealed class ManagedSession(LabProfile profile)
             slot.SetObserving(true);
             try
             {
-                try { await firstExit.WaitAsync(token); }
+                try
+                {
+                    if (resume == null || baseline == null) await firstExit.WaitAsync(token);
+                    else continued = await resume.WaitForExit(firstExit, () =>
+                    {
+                        RequireDesktop(profile);
+                        profile.Host!.VerifyActive(transaction!.Value);
+                        return baseline.Matches(ActiveBackground(main, tray));
+                    }, step =>
+                    {
+                        Trace(step);
+                        if (step == "lock-resume continued") progress.Report("解锁复核通过 · 已继续观察原会话");
+                    }, token);
+                }
                 finally { slot.SetObserving(false); }
             }
             catch (OperationCanceledException) when (probe != null && token.IsCancellationRequested)
             {
                 // Only the pinned exit waits survive cancellation; never fall through to BeginExit.
-                await probe.Record(firstExit, () => SameLockedPair(main, tray), Trace);
+                await probe.Record(firstExit, () => ActivePair(main, tray) != null, Trace);
                 throw;
             }
             await Task.WhenAll(mainExit, trayExit).WaitAsync(TimeSpan.FromSeconds(16), token);
         }
         catch (TimeoutException) { Trace("exit-timeout"); return new("主程序和托盘未一起结束，跳过清理。"); }
         finally { wait.Cancel(); }
+        token.ThrowIfCancellationRequested();
         var delta = main.ExitTime.ToUniversalTime() - tray.ExitTime.ToUniversalTime();
         Trace($"exit main={main.ExitCode} tray={tray.ExitCode} deltaMs={(long)delta.TotalMilliseconds}");
         ended = (main.ExitTime > tray.ExitTime ? main.ExitTime : tray.ExitTime).ToUniversalTime();
@@ -418,6 +486,8 @@ internal sealed class ManagedSession(LabProfile profile)
         var snapshot = Check();
         var pending = snapshot.Processes;
         EnsureNotReopened();
+        if (continued && pending.Length != 0 && !baseline!.Matches(InspectBackground(snapshot)))
+            throw new InvalidOperationException("解锁后组件已变化，已停止收尾。");
         var review = SessionPolicy.ReviewExit(pending, kept, profile.Session.ConfirmAfterTrayCode, main.ExitCode, tray.ExitCode, delta);
         Trace($"exit-review {review}");
         switch (review)
@@ -649,7 +719,7 @@ internal sealed class ManagedSession(LabProfile profile)
 
         void RequirePinsExited()
         {
-            if (owned.Any(c => !c.Process.HasExited))
+            if (owned.Any(c => !c.Process.HasExited) || (continued && baseline!.Handles.Any(p => !p.HasExited)))
                 throw new InvalidOperationException("仍有受观察的实例在运行，无法确认清零。");
         }
 

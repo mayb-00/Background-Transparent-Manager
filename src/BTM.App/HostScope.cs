@@ -106,6 +106,10 @@ internal sealed class HostScope
             scan.Entries[3].Running == false && scan.Entries[2].Running == false, "服务不在已批准的停止状态。");
         var actualLogin = sessionScan == null ? settings.Read(Slot.Login) : settings.ReadVerified(scan, Slot.Login);
         Require(actualLogin == (applied ? new Setting("absent", "none") : login), "用户启动项或偏好已变化。");
+        VerifyFiles(rule);
+    }
+    private void VerifyFiles(Rule rule)
+    {
         var files = new[] { rule.Main, rule.Task.Target, rule.Services.Single(s => s.Hosted).Target.Replace("{version}", profile.Version) };
         Require(string.Join('|', files.Select(f => FileHash(Path.Combine(root, f)))) == fileHashes, "应用文件已变化。");
     }
@@ -143,6 +147,21 @@ internal sealed class HostScope
         var scan = new WindowsInventory(profile.Rule).Scan();
         ValidateScope(true, scan);
         foreach (var c in plan.Changes) Require(settings.ReadVerified(scan, c.Slot) == c.After, "管理状态回读不符。");
+    }
+    // Read-only, while the original pair is still active. Never substitute this
+    // for RequireManaged at launch, exit, or before a configuration change.
+    internal void VerifyActive(DateTimeOffset started)
+    {
+        Preflight(true);
+        Require(Recovery && journal.Load() is { } saved && saved.Started == started &&
+            TrialCycle.Complete(plan, saved, Phase.Managed), "管理事务已变化。");
+        var scan = new WindowsInventory(profile.Rule).Scan();
+        Require(Authorized(scan) && SessionPolicy.DuplicateCandidate(scan, profile.Version) &&
+            scan.Entries.Length == 4 && scan.Entries[3].Status == Startup.Manual &&
+            scan.Entries[3].Running == false && scan.Entries[2].Running == false, "活动会话状态已变化。");
+        Require(settings.Read(Slot.Login) == new Setting("absent", "none"), "用户启动项或偏好已变化。");
+        foreach (var change in plan.Changes) Require(settings.Read(change.Slot) == change.After, "管理状态回读不符。");
+        VerifyFiles(profile.Rule);
     }
     internal void Change(bool restore)
     {
