@@ -12,20 +12,23 @@ public class SessionTests
         var tray = new Instance(2, "tray.exe", Role.Tray, "tray", "tray.exe");
         var app = new AppSnapshot(DateTimeOffset.UtcNow, "example", new(Installation.Verified, "root", "1.0", ""),
             true, [], [main, tray], []);
-        Assert.True(SessionPolicy.DuplicateCandidate(app));
+        static bool Candidate(AppSnapshot snapshot) => SessionPolicy.DuplicateCandidate(snapshot, "1.0");
+        Assert.True(Candidate(app));
         Assert.NotNull(SessionPolicy.Block(app, true));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Processes = [main] }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Processes = [tray] }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Processes = [main, tray, tray with { Pid = 3 }] }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Processes = [main, tray with { Pid = 1 }] }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Tested = false }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Example = true }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Warnings = ["update"] }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Install = app.Install with { State = Installation.Uncertain } }));
+        Assert.False(Candidate(app with { Processes = [main] }));
+        Assert.False(Candidate(app with { Processes = [tray] }));
+        Assert.False(Candidate(app with { Processes = [main, tray, tray with { Pid = 3 }] }));
+        Assert.False(Candidate(app with { Processes = [main, tray with { Pid = 1 }] }));
+        Assert.True(Candidate(app with { Tested = false }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app, "1.1"));
+        Assert.False(SessionPolicy.DuplicateCandidate(app, ""));
+        Assert.False(Candidate(app with { Example = true }));
+        Assert.False(Candidate(app with { Warnings = ["update"] }));
+        Assert.False(Candidate(app with { Install = app.Install with { State = Installation.Uncertain } }));
         var entry = new Entry("service", "sample", "sample", Startup.Manual, "", true);
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Entries = [entry] }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Entries = [entry with { Running = false, Status = Startup.Enabled }] }));
-        Assert.False(SessionPolicy.DuplicateCandidate(app with { Entries = [entry with { Running = false, Status = Startup.Unknown }] }));
+        Assert.False(Candidate(app with { Entries = [entry] }));
+        Assert.False(Candidate(app with { Entries = [entry with { Running = false, Status = Startup.Enabled }] }));
+        Assert.False(Candidate(app with { Entries = [entry with { Running = false, Status = Startup.Unknown }] }));
     }
 
     [Fact, Trait("Case", "OPEN-01"), Trait("Case", "STOP-01")]

@@ -196,7 +196,7 @@ internal sealed class ManagedSession(LabProfile profile)
     // request needs a notice. No window titles, commands or input are inspected.
     internal bool VisibleDuplicate(AppSnapshot scan)
     {
-        if (profile.Host == null || !SessionPolicy.DuplicateCandidate(scan)) return false;
+        if (profile.Host == null || !SessionPolicy.DuplicateCandidate(scan, profile.Version)) return false;
         try
         {
             using var tray = Open(scan.Processes.Single(p => p.Role == Role.Tray));

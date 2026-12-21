@@ -98,7 +98,7 @@ internal sealed class HostScope
         Require(Authorized(scan), "不是核准的电脑、账号或安装版本。");
         if (Policy.Block(scan) is string reason)
         {
-            if (sessionScan != null && SessionPolicy.DuplicateCandidate(scan))
+            if (sessionScan != null && SessionPolicy.DuplicateCandidate(scan, profile.Version))
                 throw new ActiveApplicationException(reason, scan);
             throw new InvalidOperationException(reason);
         }
