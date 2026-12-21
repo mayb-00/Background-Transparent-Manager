@@ -78,6 +78,22 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 6})
         self.assertNotIn('private-value', json.dumps(result))
 
+    def test_timeout_stage_is_never_inferred_from_old_logs_or_query_failure(self):
+        prefix = ('main-start', 'tray-observed', 'lock-resume armed', 'lock-resume paused')
+        for i, stage in enumerate(['no-unlock', 'late-unlock', 'dispatch', 'recheck', 'private']):
+            self.log(str(i), *prefix, 'lock-timeout ' + stage, 'lock-resume timeout')
+        self.log('a', *prefix, 'lock-resume timeout', 'observation-stop-request session-lock')
+        self.log('b', *prefix, 'lock-resume query-timeout')
+        self.log('c', *prefix, 'lock-timeout dispatch', 'lock-timeout recheck', 'lock-resume timeout')
+        self.log('d', *prefix, 'lock-resume continued', 'lock-timing waitMs=120000 recheckMs=520 limitSec=180')
+        self.log('e', *prefix, 'lock-resume continued', 'lock-timing waitMs=120000 recheckMs=500 limitSec=60')
+        r = replay(self.folder)
+        self.assertEqual(r['lock_timeout_stages'], {'no-unlock': 1, 'late-unlock': 1, 'dispatch': 1,
+                         'recheck': 1, 'unknown': 2, 'not_recorded': 1})
+        self.assertEqual(r['timing_ms']['unlock_to_resume'], {'samples': 1, 'median': 520})
+        self.assertEqual(r['lock_resume']['query-timeout'], 1)
+        self.assertNotIn('private', json.dumps(r))
+
     def test_only_complete_successful_resume_has_split_timings(self):
         prefix = ('main-start', 'tray-observed', 'lock-resume armed', 'lock-resume paused')
         continued = 'lock-resume continued'

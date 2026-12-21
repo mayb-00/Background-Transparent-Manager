@@ -15,7 +15,7 @@ LABELS = {'intentional', 'continue', 'restart', 'update', 'crash', 'unknown'}
 STOP_SOURCES = {'main-window', 'tray-menu', 'host-closing', 'disposing', 'session-lock',
                 'session-disconnect', 'power-suspend', 'power-resume', 'listener-lost'}
 PROBE_RESULTS = {'pair-present', 'pair-ended', 'mismatch', 'unavailable', 'interrupted'}
-RESUME_RESULTS = {'continued', 'pair-ended', 'timeout', 'mismatch', 'interrupted', 'unavailable'}
+RESUME_RESULTS = {'continued', 'pair-ended', 'timeout', 'query-timeout', 'mismatch', 'interrupted', 'unavailable'}
 STAGES = {
     'pair_to_prompt': ('exit', 'exit-confirm-shown'),
     'consent_to_recheck': ('exit-confirmed', 'cleanup-grace-recheck'),
@@ -54,16 +54,26 @@ def rounds(lines):
     for line in lines:
         timestamp, _, event = line.strip().partition(' ')
         key = event.partition(' ')[0]
+        if key == 'lock-timeout':
+            stage = event.partition(' ')[2]
+            try:
+                valid = (current.get('resume') == 'paused' and 'timeout_stage' not in current and
+                         datetime.fromisoformat(timestamp) >= current['resume_time'] and
+                         stage in {'no-unlock', 'late-unlock', 'dispatch', 'recheck'})
+            except (ValueError, TypeError):
+                valid = False
+            current['timeout_stage'] = stage if valid else 'unknown'
+            continue
         if key == 'lock-timing':
-            match = re.fullmatch(r'lock-timing waitMs=([0-9]{1,5}) recheckMs=([0-9]{1,5})', event)
+            match = re.fullmatch(r'lock-timing waitMs=([0-9]{1,6}) recheckMs=([0-9]{1,6})(?: limitSec=(60|180))?', event)
             valid = (match and current.get('resume') == 'continued' and 'lock_times' not in current
                      and 'exit' not in current and 'stop' not in current)
             try:
                 valid = valid and datetime.fromisoformat(timestamp) >= current['resume_time']
             except (ValueError, TypeError):
                 valid = False
-            values = tuple(map(int, match.groups())) if valid else None
-            current['lock_times'] = values if values and sum(values) < 60000 else None
+            values = tuple(map(int, match.groups()[:2])) if valid else None
+            current['lock_times'] = values if values and sum(values) < int(match[3] or 60) * 1000 else None
             continue
         if key == 'lock-resume':
             step = event.partition(' ')[2]
@@ -172,7 +182,7 @@ def replay(folder, code=None, labels=None):
         raise ValueError('Invalid independent label map')
     signals, scores, outcomes = Counter(), Counter(), Counter()
     windows, stops, verification = Counter(), Counter(), Counter()
-    probes, resumes, labelled_signals = Counter(), Counter(), Counter()
+    probes, resumes, labelled_signals, timeouts = Counter(), Counter(), Counter(), Counter()
     durations = {name: [] for name in (*STAGES, 'lock_to_unlock', 'unlock_to_resume')}
     seen = set()
     files = prompts = unreadable = 0
@@ -199,7 +209,9 @@ def replay(folder, code=None, labels=None):
             if 'resume' in events:
                 state = 'unknown' if 'invalid' in events or 'probe' in events else events['resume']
                 resumes[state] += 1
-                if state == 'continued' and events.get('lock_times'):
+                if state == 'timeout':
+                    timeouts[events.get('timeout_stage', 'not_recorded')] += 1
+                if state == 'continued' and events.get('lock_times') and 'timeout_stage' not in events:
                     wait, recheck = events['lock_times']
                     durations['lock_to_unlock'].append(wait)
                     durations['unlock_to_resume'].append(recheck)
@@ -238,7 +250,8 @@ def replay(folder, code=None, labels=None):
     return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
             'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'observed_events': dict(outcomes),
             'observation_stop_requests': dict(stops), 'verification': dict(verification),
-            'lock_probes': dict(probes), 'lock_resume': dict(resumes), 'signal_by_intent_label': dict(labelled_signals),
+            'lock_probes': dict(probes), 'lock_resume': dict(resumes), 'lock_timeout_stages': dict(timeouts),
+            'signal_by_intent_label': dict(labelled_signals),
             'window_observations': dict(windows), 'pair_only_baseline': dict(scores),
             'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}
                           for k, v in durations.items()}}

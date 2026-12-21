@@ -12,6 +12,8 @@ public sealed class LockResumeTests
     {
         var rule = new SessionRule("settings.json", "stage.exe", [], []);
         Assert.False(rule.AllowLockResume);
+        Assert.False(rule.ExtendedLockWait);
+        Assert.Throws<InvalidDataException>(() => (rule with { ExtendedLockWait = true }).Validate(null!));
         var invalid = rule with { AllowLockResume = true };
         Assert.Throws<InvalidDataException>(() => invalid.Validate(null!));
         var mixed = invalid with { AllowPreservedStart = true, ObserveLockPair = true };
@@ -63,7 +65,31 @@ public sealed class LockResumeTests
         Assert.True(await wait.WaitAsync(TimeSpan.FromSeconds(3)));
         Assert.Equal(4, events.Count);
         Assert.Equal("lock-resume continued", events[2]);
-        Assert.Matches(@"^lock-timing waitMs=[0-9]{1,5} recheckMs=[0-9]{1,5}$", events[3]);
+        Assert.Matches(@"^lock-timing waitMs=[0-9]{1,5} recheckMs=[0-9]{1,5} limitSec=60$", events[3]);
+    }
+
+    [Theory]
+    [InlineData(false, 60)]
+    [InlineData(true, 180)]
+    public async Task CannotExtendAnExistingGatePastItsDisclosedLimit(bool extended, int seconds)
+    {
+        var gate = new LockResume(extended);
+        Assert.Equal(seconds, gate.LimitSeconds);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => gate.WaitForExit(Signal().Task,
+            () => true, _ => { }, default, TimeSpan.FromSeconds(seconds + 1)));
+    }
+
+    [Fact]
+    public async Task QueryTimeoutIsNotEvidenceOfMissingUnlock()
+    {
+        var gate = new LockResume(true);
+        var events = new List<string>();
+        var wait = gate.WaitForExit(Signal().Task, () => throw new TimeoutException(), events.Add, default);
+        Assert.True(gate.TryPause());
+        gate.Unlock();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => wait.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal("lock-resume query-timeout", events.Last());
+        Assert.DoesNotContain("lock-timeout no-unlock", events);
     }
 
     [Fact]
@@ -106,6 +132,7 @@ public sealed class LockResumeTests
         Assert.DoesNotContain("lock-resume continued", events);
         Assert.DoesNotContain(events, x => x.StartsWith("lock-timing", StringComparison.Ordinal));
         if (mode != "cancelled") Assert.True(gate.StoppedOnLock);
+        if (mode == "timeout") Assert.Contains("lock-timeout no-unlock", events);
     }
 
     [Fact]

@@ -9,11 +9,13 @@ public sealed record Residual(string File, string Argument, string? PriorWindowA
 }
 public sealed record SessionRule(string Config, string Staged, string[] Updaters, Residual[] Residuals,
     int? ConfirmAfterTrayCode = null, bool AllowPreservedStart = false, bool AllowContinuousReopen = false,
-    bool ObserveLockPair = false, bool AllowLockResume = false)
+    bool ObserveLockPair = false, bool AllowLockResume = false, bool ExtendedLockWait = false)
 {
     public void Validate(Rule app)
     {
         static bool Leaf(string s) => !string.IsNullOrWhiteSpace(s) && s == Path.GetFileName(s) && s.IndexOfAny(['/', '\\', ':']) < 0;
+        if (ExtendedLockWait && !AllowLockResume)
+            throw new InvalidDataException("延长锁屏等待需要先启用解锁接续。");
         if (AllowLockResume && (!AllowPreservedStart || ObserveLockPair))
             throw new InvalidDataException("解锁接续需要支持保留启动，且不能同时启用只读抽样。");
         if (AllowContinuousReopen && !AllowPreservedStart)

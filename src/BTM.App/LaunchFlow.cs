@@ -23,7 +23,7 @@ internal static class LaunchFlow
         using var probe = admission == LaunchAdmission.Acquired && profile.Host != null &&
             profile.LaunchId != null && profile.Session.ObserveLockPair ? new LockProbe(lifetime.Token) : null;
         var resume = admission == LaunchAdmission.Acquired && profile.Host != null &&
-            profile.LaunchId != null && profile.Session.AllowLockResume ? new LockResume() : null;
+            profile.LaunchId != null && profile.Session.AllowLockResume ? new LockResume(profile.Session.ExtendedLockWait) : null;
         using var boundary = new SessionBoundary(lifetime.Token, probe, resume);
         var token = boundary.Token;
         bool queued = admission == LaunchAdmission.Queued;
@@ -86,7 +86,7 @@ internal static class LaunchFlow
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
             if (session.Probe != null) surface += "本次实验在锁屏后最多等待解锁 60 秒，只读复核原主程序和托盘，不恢复清理。";
             string interruption = session.Resume == null ? "锁屏、断开会话或休眠将停止本次观察，解锁后不自动接管。" :
-                "仅在首轮使用中可暂停一次，60 秒内解锁并通过复核后继续观察。其他中断停止观察。清理仍需单独确认。";
+                $"仅在首轮使用中可暂停一次，{session.Resume.LimitSeconds} 秒内解锁并通过复核后继续观察。其他中断停止观察。清理仍需单独确认。";
             bool remember = false;
             if (!quick && Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。{interruption}\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
                 () => token.IsCancellationRequested, rememberChoice: scope == null ? null : value => remember = value) != DialogResult.Yes)

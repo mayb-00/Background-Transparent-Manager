@@ -4,8 +4,9 @@ namespace BTM.Core;
 
 // Single-use barrier between the first live pair and exit processing. No prompt,
 // consent, cleanup ticket or launch capability exists on the paused side.
-public sealed class LockResume
+public sealed class LockResume(bool extendedWait = false)
 {
+    public int LimitSeconds { get; } = extendedWait ? 180 : 60;
     private enum Phase { Initial, Armed, Paused, Checking, Resumed, Closed }
     private readonly object sync = new();
     private readonly TaskCompletionSource paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -40,8 +41,8 @@ public sealed class LockResume
     public async Task<bool> WaitForExit(Task firstExit, Func<bool> verify, Action<string> trace,
         CancellationToken token, TimeSpan? timeout = null)
     {
-        var limit = timeout ?? TimeSpan.FromSeconds(60);
-        if (limit <= TimeSpan.Zero || limit > TimeSpan.FromSeconds(60)) throw new ArgumentOutOfRangeException(nameof(timeout));
+        var limit = timeout ?? TimeSpan.FromSeconds(LimitSeconds);
+        if (limit <= TimeSpan.Zero || limit > TimeSpan.FromSeconds(LimitSeconds)) throw new ArgumentOutOfRangeException(nameof(timeout));
         lock (sync)
         {
             if (phase != Phase.Initial) throw new InvalidOperationException();
@@ -65,6 +66,7 @@ public sealed class LockResume
             trace("lock-resume paused");
             string failure = "interrupted";
             TimeSpan checkedAt = default;
+            bool checking = false;
             try
             {
                 var remaining = limit - elapsed.Elapsed;
@@ -74,22 +76,36 @@ public sealed class LockResume
                 token.ThrowIfCancellationRequested();
                 if (firstExit.IsCompleted) failure = "pair-ended";
                 else if (elapsed.Elapsed >= limit) failure = "timeout";
-                else if (!verify()) failure = "mismatch";
-                else lock (sync)
+                else
                 {
-                    token.ThrowIfCancellationRequested();
-                    checkedAt = elapsed.Elapsed;
-                    if (firstExit.IsCompleted) failure = "pair-ended";
-                    else if (checkedAt >= limit) failure = "timeout";
-                    else phase = Phase.Resumed;
+                    checking = true;
+                    bool matches = verify();
+                    lock (sync)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        checkedAt = elapsed.Elapsed;
+                        if (firstExit.IsCompleted) failure = "pair-ended";
+                        else if (checkedAt >= limit) failure = "timeout";
+                        else if (!matches) failure = "mismatch";
+                        else phase = Phase.Resumed;
+                    }
                 }
             }
-            catch (TimeoutException) { failure = "timeout"; }
+            catch (TimeoutException) { failure = checking ? "query-timeout" : "timeout"; }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) when (ex is not OutOfMemoryException) { failure = "unavailable"; }
             if (phase != Phase.Resumed)
             {
                 StoppedOnLock = true;
+                if (failure == "timeout")
+                {
+                    // Stop accepting notifications before classifying the wait. A missing
+                    // notification does not prove that Windows remained locked.
+                    lock (sync) phase = Phase.Closed;
+                    string stage = checking ? "recheck" : !unlocked.Task.IsCompletedSuccessfully ? "no-unlock" :
+                        await unlocked.Task.ConfigureAwait(false) >= limit ? "late-unlock" : "dispatch";
+                    trace("lock-timeout " + stage);
+                }
                 trace("lock-resume " + failure);
                 throw new OperationCanceledException(token);
             }
@@ -98,7 +114,7 @@ public sealed class LockResume
             var wait = await unlocked.Task.ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             trace("lock-resume continued");
-            trace(FormattableString.Invariant($"lock-timing waitMs={(long)wait.TotalMilliseconds} recheckMs={(long)(checkedAt - wait).TotalMilliseconds}"));
+            trace(FormattableString.Invariant($"lock-timing waitMs={(long)wait.TotalMilliseconds} recheckMs={(long)(checkedAt - wait).TotalMilliseconds} limitSec={LimitSeconds}"));
             await firstExit.WaitAsync(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             return true;
