@@ -255,7 +255,7 @@ internal sealed class ManagedSession(LabProfile profile)
     }
 
     public async Task<LaunchOutcome> Run(IProgress<string> progress, CancellationToken token, LaunchPreparation preparation,
-        LaunchSlot slot, Func<int, Instance[], Func<bool>, Task<ExitResponse>> confirmExit, Func<Instance[], Task<bool>> confirmRestart, bool queued,
+        LaunchSlot slot, Func<int, Instance[], Func<bool>, bool, Task<ExitResponse>> confirmExit, Func<Instance[], Task<bool>> confirmRestart, bool queued,
         Func<bool>? stillRemembered = null)
     {
         RequireDesktop(profile);
@@ -314,7 +314,7 @@ internal sealed class ManagedSession(LabProfile profile)
 
     // null means the same observer received a pre-consent request, not permission to launch.
     private async Task<LaunchOutcome?> RunRound(IProgress<string> progress, CancellationToken token, PreservedInstance[] kept,
-        LaunchSlot slot, Func<int, Instance[], Func<bool>, Task<ExitResponse>> confirmExit, List<PinnedResidual> owned, int cycle)
+        LaunchSlot slot, Func<int, Instance[], Func<bool>, bool, Task<ExitResponse>> confirmExit, List<PinnedResidual> owned, int cycle)
     {
         token.ThrowIfCancellationRequested();
         ended = default;
@@ -419,7 +419,9 @@ internal sealed class ManagedSession(LabProfile profile)
                 return true;
             }
         }
-        var response = await confirmExit(ticket, owned.Select(c => c.Target).ToArray(), DismissIfGone);
+        var targets = owned.Select(c => c.Target).ToArray();
+        bool keepEligible = LaunchPreference.MayRememberKeep(cycle, main.ExitCode, tray.ExitCode, kept.Length, pending, targets);
+        var response = await confirmExit(ticket, targets, DismissIfGone, keepEligible);
         if (probeError != null) throw new InvalidOperationException("观察对象无法核对，停止收尾。", probeError);
         bool confirmed = response == ExitResponse.Confirmed;
         if (!confirmed && slot.FinishPrompt(ticket, token))
@@ -449,10 +451,15 @@ internal sealed class ManagedSession(LabProfile profile)
                     Trace($"exit-prompt remaining={live.Processes.Length}");
                     return new("原候选已退出，仍有其他组件在运行，未处理。");
                 }
+                if (response == ExitResponse.KeepByPreference && keepEligible)
+                {
+                    Trace("exit-preference keep");
+                    return new("已按偏好保留组件。", CloseQuietly: true);
+                }
                 if (response == ExitResponse.Keep && elapsed.Elapsed <= TimeSpan.FromMinutes(2))
                 {
                     Trace("exit-feedback keep");
-                    return new("已按你的选择保留组件。", CloseQuietly: true);
+                    return new("已按你的选择保留组件。", CloseQuietly: true, ExplicitKeep: keepEligible);
                 }
                 Trace("exit-unconfirmed");
                 return new("未确认本次退出或确认已过期，未清理。", CloseQuietly: true);

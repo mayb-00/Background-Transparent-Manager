@@ -39,6 +39,8 @@ P2.5：`exit-feedback keep` 表示明确保留，`exit-unconfirmed` 仍含不确
 
 P2.6 `window-after-wait` 后的 `original=visible/hidden` 指归属匹配时的可见标志（不是用户实际可见性）；`unresolved` 表示两次都查不到归属，不能断言窗口已销毁；`unknown` 表示归属不一致或进程已退出。同线程句柄复用仍可能漏检。离线回放 `window_observations` 按角色、当前主窗关系和原窗状态计样本，旧格式为 `not-recorded`。不用于判断退出意图或选择下一关闭目标。回归：`WindowObservationTests`、`test_exit_replay.py`。
 
+P2.7：`exit-confirm-request` 只是进入决策，`exit-confirm-shown` 才表示弹框。`exit-preference keep` 是自动保留（回放 `keep_by_preference`），与本次明确选择 `exit-feedback keep` 分开；前者不是意图标签，后者也不证明偏好已写入。查 `LaunchPreference.MayRememberKeep/KeepScope`、`LaunchFlow` 和 `LaunchPreferenceTests`。自动保留只在当前用户 `Software\BTM\KeepPreferences` 保存范围摘要，不读写启动偏好值。更换构建后旧摘要不再匹配。
+
 1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
 2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。
 3. `residual … close-requested` 只表示已发出请求；`exited-after-request` 和 `forced` 分开统计。`verified cleaned=… remaining=…` 才是最后一次快照。`paused` 或重开中止后需要重新读取现场，不补执行旧动作。

@@ -18,5 +18,22 @@ public static class LaunchPreference
         return Convert.ToHexString(SHA256.HashData(bytes));
     }
 
+    // Called only after the normal exit review and live identity checks. Never grants consent.
+    public static bool MayRememberKeep(int cycle, int mainCode, int trayCode, int preserved,
+        Instance[] pending, Instance[] pinned) => cycle == 1 && mainCode == 0 && trayCode == 0 && preserved == 0 &&
+        pending.Length > 0 && pending.Length == pinned.Length && pending.All(p => p.Role == Role.Background) &&
+        pending.Select(p => p.Pid).Distinct().Count() == pending.Length && pending.ToHashSet().SetEquals(pinned);
+
+    // A separate domain: a keep digest cannot be replayed as a launch preference.
+    public static string? KeepScope(string? ordinary, int ticket, IEnumerable<string> paths)
+    {
+        if (ticket != 1 || ordinary is not { Length: 64 } || !ordinary.All(Uri.IsHexDigit)) return null;
+        var files = paths.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (files.Length == 0 || files.Any(string.IsNullOrWhiteSpace) ||
+            files.Distinct(StringComparer.OrdinalIgnoreCase).Count() != files.Length) return null;
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { purpose = "keep-only-v1", ordinary, files })));
+    }
+
     public static bool Matches(string? scope, string? stored) => scope is { Length: 64 } && scope == stored;
 }

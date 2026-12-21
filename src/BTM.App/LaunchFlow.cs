@@ -2,7 +2,7 @@ using BTM.Core;
 
 namespace BTM.App;
 
-internal sealed record LaunchOutcome(string Text, bool CloseQuietly = false, int ExitCode = 0);
+internal sealed record LaunchOutcome(string Text, bool CloseQuietly = false, int ExitCode = 0, bool ExplicitKeep = false);
 
 // Called on the WinForms thread by both launch surfaces. Only scans and session work
 // run off-thread; the cross-process admission is released on the acquiring thread.
@@ -46,6 +46,7 @@ internal static class LaunchFlow
         if (admission != LaunchAdmission.Acquired) return new("该应用已有受管启动请求或会话，未重复启动。", ExitCode: 1);
 
         var session = new ManagedSession(profile);
+        string? saveKeep = null;
         try
         {
             progress.Report(queued ? "上次收尾已完成，正在重新核对启动条件…" : "正在复核启动条件…");
@@ -72,9 +73,17 @@ internal static class LaunchFlow
             token.ThrowIfCancellationRequested();
             if (remember && store != null && scope != null && !store.Remember(scope))
                 MessageBox.Show(window, "无法核对启动偏好是否保存。本次仍按你的确认启动，可在管家恢复启动询问。", "按需运行");
-            return await Task.Run(() => session.Run(progress, token, preparation, slot,
-                (ticket, targets, gone) => ConfirmExit(preserving, ticket, targets, gone), ConfirmRestart, queued,
+            var keepStore = scope == null ? null : new LaunchPreferenceStore(profile.LaunchId!, keepOnly: true);
+            var outcome = await Task.Run(() => session.Run(progress, token, preparation, slot,
+                (ticket, targets, gone, eligible) => ConfirmExit(preserving, ticket, targets, gone,
+                    eligible ? LaunchPreference.KeepScope(scope, ticket, targets.Select(t => t.Path)) : null,
+                    keepStore), ConfirmRestart, queued,
                 quick ? () => store!.Matches(scope) : null), token);
+            // A late click may have lost to a reopen, cancellation or all targets exiting.
+            if (outcome.ExplicitKeep && saveKeep != null && !token.IsCancellationRequested && !slot.Reopened &&
+                keepStore?.Remember(saveKeep) != true)
+                return new("本次已保留组件，但无法确认偏好是否保存。如需取消自动保留，请在管家恢复退出询问。");
+            return outcome;
         }
         catch (OperationCanceledException) when (slot.Reopened)
         {
@@ -106,18 +115,23 @@ internal static class LaunchFlow
                 () => session.Trace("continuous-reopen prompt-shown")) == DialogResult.Yes);
         }
 
-        Task<ExitResponse> ConfirmExit(bool preserving, int ticket, Instance[] targets, Func<bool> gone)
+        Task<ExitResponse> ConfirmExit(bool preserving, int ticket, Instance[] targets, Func<bool> gone,
+            string? keepScope, LaunchPreferenceStore? keepStore)
         {
             var expiry = System.Diagnostics.Stopwatch.StartNew();
             string limited = preserving ? "\n启动前已有的组件不会处理。" : "";
             string scope = ticket > 1 ? "连续观察的组件" : "本次启动的组件";
             return window.InvokeAsync(() =>
             {
+                saveKeep = null;
+                if (keepScope != null && keepStore?.Matches(keepScope) == true)
+                    return ExitResponse.KeepByPreference;
                 var answer = Ask(window, "确认本次退出",
                     $"你刚刚主动退出了{profile.Rule.DisplayName}吗？\n闪退、重启或已重新打开，请选“不确定”。\n\n{scope}：\n{ListTargets(targets)}{limited}\n\n清理前会重新核验，必要时强制结束以上组件。",
                     "已退出，清理组件", "不确定", trayMode,
                     () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2) || gone(),
-                    () => session.Trace("exit-confirm-shown"), allowKeep: true);
+                    () => session.Trace("exit-confirm-shown"), allowKeep: true,
+                    rememberChoice: keepScope == null ? null : value => saveKeep = value ? keepScope : null);
                 if (answer == DialogResult.No) return ExitResponse.Keep;
                 return answer == DialogResult.Yes && slot.ConfirmExit(token, ticket)
                     ? ExitResponse.Confirmed : ExitResponse.Unconfirmed;
@@ -125,9 +139,15 @@ internal static class LaunchFlow
         }
     }
 
-    internal static void ResetPreference(Form owner, string appId)
+    internal static void ResetPreference(Form owner, string appId, bool keepOnly = false)
     {
-        bool reset = new LaunchPreferenceStore(appId).Reset();
+        bool reset = new LaunchPreferenceStore(appId, keepOnly).Reset();
+        if (keepOnly)
+        {
+            MessageBox.Show(owner, reset ? "已取消自动保留。下次遇到可处理的组件时将再次询问。启动偏好不变。" : "无法确认保留偏好已清除，请检查本机账户权限。",
+                "恢复退出询问", MessageBoxButtons.OK, reset ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            return;
+        }
         MessageBox.Show(owner, reset ? "下次普通启动将再次询问。当前观察和退出确认不变。" : "无法确认启动偏好已清除，请检查本机账户权限。",
             "恢复启动询问", MessageBoxButtons.OK, reset ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
@@ -151,10 +171,12 @@ internal static class LaunchFlow
         if (rememberChoice != null)
         {
             remember = new CheckBox { AutoSize = true, MaximumSize = new Size(480, 0),
-                Text = "下次普通启动不再询问（含受管快捷方式和同一启动命令）" };
+                Text = allowKeep ? "以后普通启动后，退出时遇到相同组件直接保留，不再询问" : "下次普通启动不再询问（含受管快捷方式和同一启动命令）" };
+            if (allowKeep) remember.CheckedChanged += (_, _) => yes.Enabled = !remember.Checked;
             layout.Controls.Add(remember);
             layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(480, 0),
-                Text = "仅限本次管理和当前版本。退出清理仍需确认，可在管家或托盘恢复启动询问。" });
+                Text = allowKeep ? "勾选后请点“已退出，保留组件”。仅限本次管理和当前版本，可在管家或托盘恢复退出询问。" :
+                    "仅限本次管理和当前版本。退出清理仍需确认，可在管家或托盘恢复启动询问。" });
         }
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
         actions.Controls.Add(no);
@@ -168,7 +190,8 @@ internal static class LaunchFlow
         prompt.Shown += (_, _) => { no.Focus(); shown?.Invoke(); watch.Start(); };
         var answer = prompt.ShowDialog(owner);
         if (cancelled()) return DialogResult.Cancel;
-        if (answer == DialogResult.Yes && remember != null) rememberChoice?.Invoke(remember.Checked);
+        if (allowKeep && remember?.Checked == true && answer == DialogResult.Yes) return DialogResult.Cancel;
+        if (remember != null && answer == (allowKeep ? DialogResult.No : DialogResult.Yes)) rememberChoice?.Invoke(remember.Checked);
         return answer;
     }
 }

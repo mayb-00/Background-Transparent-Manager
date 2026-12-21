@@ -55,6 +55,14 @@ class ReplayTests(unittest.TestCase):
                                                      'natural_during_grace': 1, 'unconfirmed': 1})
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 4})
 
+    def test_saved_keep_is_neither_explicit_feedback_nor_cleanup(self):
+        self.log('e', 'main-start', 'exit main=0 tray=0 deltaMs=179', 'exit-preference keep')
+        result = replay(self.folder)
+        self.assertEqual(result['observed_events'], {'keep_by_preference': 1})
+        self.assertEqual(result['prompts'], 0)
+        self.assertEqual(result['pair_only_baseline'], {'unlabelled': 1})
+        self.assertEqual(result['timing_ms']['pair_to_verify']['samples'], 0)
+
     def test_window_samples_are_whitelisted_and_not_intent_evidence(self):
         self.log('a', 'main-start', 'exit main=0 tray=0 deltaMs=179',
                  'residual widget window-after-wait=changed',

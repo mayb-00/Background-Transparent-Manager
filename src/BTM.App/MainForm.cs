@@ -153,12 +153,16 @@ internal sealed class MainForm : Form
         shortcut.Visible = hasShortcutUI;
         shortcut.Click += async (_, _) => await EditShortcut();
 
-        ButtonStyle(resetLaunch, "恢复启动询问", PureWhite, AccentInk, 12, false);
+        ButtonStyle(resetLaunch, "恢复询问 ▾", PureWhite, AccentInk, 12, false);
         resetLaunch.Visible = false;
         if (hasShortcutUI && LabProfile.Current is { Host: not null, LaunchId: string id })
         {
             resetLaunch.Visible = true;
-            resetLaunch.Click += (_, _) => LaunchFlow.ResetPreference(this, id);
+            var resetMenu = new ContextMenuStrip();
+            resetMenu.Items.Add("恢复启动询问", null, (_, _) => LaunchFlow.ResetPreference(this, id));
+            resetMenu.Items.Add("恢复退出询问（取消自动保留）", null, (_, _) => LaunchFlow.ResetPreference(this, id, keepOnly: true));
+            resetLaunch.Click += (_, _) => resetMenu.Show(resetLaunch, 0, resetLaunch.Height);
+            resetLaunch.Disposed += (_, _) => resetMenu.Dispose();
         }
         sidebar.Controls.AddRange([logo, title, status, appCard, countCard, runningCard, launch, manage, refresh, shortcut, resetLaunch]);
 

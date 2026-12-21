@@ -9,10 +9,11 @@ namespace BTM.App;
 [SupportedOSPlatform("windows")]
 internal sealed class LaunchPreferenceStore
 {
-    private const string Key = @"Software\BTM\LaunchPreferences";
+    private readonly string Key;
     private readonly string id;
-    internal LaunchPreferenceStore(string appId)
+    internal LaunchPreferenceStore(string appId, bool keepOnly = false)
     {
+        Key = keepOnly ? @"Software\BTM\KeepPreferences" : @"Software\BTM\LaunchPreferences";
         if (!LaunchRequest.IsAppId(appId)) throw new ArgumentException("无效的启动标识。");
         id = appId;
     }

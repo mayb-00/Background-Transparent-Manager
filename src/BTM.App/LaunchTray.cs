@@ -29,7 +29,10 @@ internal sealed class LaunchTray : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(details);
         if (profile is { Host: not null, LaunchId: string id })
+        {
             menu.Items.Add("恢复启动询问", null, (_, _) => LaunchFlow.ResetPreference(anchor, id));
+            menu.Items.Add("恢复退出询问（取消自动保留）", null, (_, _) => LaunchFlow.ResetPreference(anchor, id, keepOnly: true));
+        }
         menu.Items.Add(stop);
         stop.Click += (_, _) =>
         {

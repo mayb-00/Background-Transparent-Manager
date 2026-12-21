@@ -5,6 +5,40 @@ namespace BTM.Core.Tests;
 
 public sealed class LaunchPreferenceTests
 {
+    [Fact, Trait("Case", "EXIT-06")]
+    public void KeepIsBoundToExactSetAndCannotMatchLaunchOrAnotherRound()
+    {
+        var scope = new string('A', 64);
+        var saved = LaunchPreference.KeepScope(scope, 1, ["b.exe", "a.exe"]);
+        Assert.NotNull(saved);
+        Assert.False(LaunchPreference.Matches(scope, saved));
+        Assert.Equal(saved, LaunchPreference.KeepScope(scope, 1, ["a.exe", "b.exe"]));
+        Assert.NotEqual(saved, LaunchPreference.KeepScope(scope, 1, ["a.exe"]));
+        Assert.NotEqual(saved, LaunchPreference.KeepScope(new string('B', 64), 1, ["a.exe", "b.exe"]));
+        Assert.Null(LaunchPreference.KeepScope(scope, 2, ["a.exe", "b.exe"]));
+        Assert.Null(LaunchPreference.KeepScope(null, 1, ["a.exe"]));
+        Assert.Null(LaunchPreference.KeepScope(scope, 1, []));
+        Assert.Null(LaunchPreference.KeepScope(scope, 1, ["a.exe", "A.exe"]));
+    }
+
+    [Fact, Trait("Case", "EXIT-06")]
+    public void OnlyCompleteOrdinaryBackgroundSetsCanSkipWithKeep()
+    {
+        var a = new Instance(3, "a.exe", Role.Background, "A", "a.exe");
+        var b = a with { Pid = 4, File = "b.exe", Path = "b.exe" };
+        var main = a with { Role = Role.Main };
+        Assert.True(LaunchPreference.MayRememberKeep(1, 0, 0, 0, [a,b], [b,a]));
+        Assert.False(LaunchPreference.MayRememberKeep(2, 0, 0, 0, [a], [a]));
+        Assert.False(LaunchPreference.MayRememberKeep(1, 1, 0, 0, [a], [a]));
+        Assert.False(LaunchPreference.MayRememberKeep(1, 0, 1, 0, [a], [a]));
+        Assert.False(LaunchPreference.MayRememberKeep(1, 0, 0, 1, [a], [a]));
+        Assert.False(LaunchPreference.MayRememberKeep(1, 0, 0, 0, [a,b], [a]));
+        Assert.False(LaunchPreference.MayRememberKeep(1, 0, 0, 0, [a], [b]));
+        Assert.False(LaunchPreference.MayRememberKeep(1, 0, 0, 0, [a,a], [a,a]));
+        Assert.False(LaunchPreference.MayRememberKeep(1, 0, 0, 0, [main], [main]));
+        Assert.False(LaunchPreference.MayRememberKeep(1, 0, 0, 0, [], []));
+    }
+
     private static readonly Guid Build = Guid.NewGuid();
     private static readonly DateTimeOffset Managed = DateTimeOffset.UnixEpoch.AddYears(50);
 
