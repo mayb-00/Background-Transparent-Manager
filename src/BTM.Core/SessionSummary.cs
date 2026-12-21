@@ -10,9 +10,15 @@ public enum SessionResult
     Interrupted, Conflict, TimedOut, Stopped, Reopened, Paused
 }
 
+public enum RememberedLaunch { NoneRecorded, Ordinary, Preserved }
+
 public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last, SessionResult Result,
     int Rounds, bool Resumed, int? Cleaned = null, int? Remaining = null)
 {
+    public RememberedLaunch Preference { get; private init; }
+    public int CloseRequests { get; private init; }
+    public int ForceRequests { get; private init; }
+
     public static SessionSummary? Parse(string text, string appId)
     {
         if (!LaunchRequest.IsAppId(appId) || text.Length is 0 or > 131072) return null;
@@ -21,7 +27,9 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
             request is not ("session-request" or "session-request after-verified-cleanup") ||
             !Read(reader.ReadLine(), out var last, out var marker) || marker != "session-app " + appId || last < start)
             return null;
-        int rounds = 0;
+        int rounds = 0, close = 0, force = 0;
+        bool preserved = false;
+        var preference = RememberedLaunch.NoneRecorded;
         bool resumed = false, invalid = false, started = false, paired = false, confirmed = false, conflict = false;
         int? cleaned = null, remaining = null;
         var state = SessionResult.Incomplete;
@@ -31,9 +39,23 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
             last = time;
             if (step.StartsWith("session-app ", StringComparison.Ordinal) || step.StartsWith("session-request", StringComparison.Ordinal)) return null;
             if (state is SessionResult.Verified or SessionResult.Remaining) { invalid = true; continue; }
+            if (Count(step, "preserved-start excluded=", out int kept))
+            {
+                invalid |= rounds != 0 || preserved || kept is < 1 or > 8 || preference != RememberedLaunch.NoneRecorded;
+                preserved = true;
+                continue;
+            }
+            if (step.StartsWith("launch-preference ", StringComparison.Ordinal))
+            {
+                invalid |= rounds != 0 || preference != RememberedLaunch.NoneRecorded || request != "session-request" ||
+                    step != (preserved ? "launch-preference preserved" : "launch-preference ordinary");
+                preference = preserved ? RememberedLaunch.Preserved : RememberedLaunch.Ordinary;
+                continue;
+            }
             if (step.StartsWith("round-start ", StringComparison.Ordinal))
             {
                 if (step != FormattableString.Invariant($"round-start {++rounds}") || state != SessionResult.Incomplete) invalid = true;
+                invalid |= confirmed || conflict;
                 started = paired = confirmed = conflict = false;
                 continue;
             }
@@ -58,16 +80,30 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
                 continue;
             }
             if (state != SessionResult.Incomplete) { invalid = true; continue; }
+            if (step is "residual widget close-requested" or "residual helper close-requested" or
+                "residual widget forced" or "residual helper forced")
+            {
+                invalid |= !confirmed || conflict;
+                if (step.EndsWith(" forced", StringComparison.Ordinal)) force++; else close++;
+                invalid |= force > 8 || close > 8;
+                continue;
+            }
+            if (confirmed && step is "exit-preference keep" or "exit-feedback keep" or "exit-unconfirmed") invalid = true;
             if (step.StartsWith("verified ", StringComparison.Ordinal))
             {
                 var parts = step.Split(' ');
                 if (!paired || conflict || parts.Length != 3 || !Count(parts[1], "cleaned=", out var c) ||
-                    !Count(parts[2], "remaining=", out var r) || (c > 0 && !confirmed)) { invalid = true; continue; }
+                    !Count(parts[2], "remaining=", out var r) || c < force || (c > 0 && !confirmed)) { invalid = true; continue; }
                 cleaned = c;
                 remaining = r;
                 state = r == 0 ? SessionResult.Verified : SessionResult.Remaining;
             }
-            else if (Count(step, "preserved-only remaining=", out var excluded) && excluded > 0 && paired)
+            else if (Count(step, "exit-prompt remaining=", out var left) && left > 0 && paired && !confirmed)
+            {
+                remaining = left;
+                state = SessionResult.Remaining;
+            }
+            else if (Count(step, "preserved-only remaining=", out var excluded) && excluded > 0 && paired && !confirmed)
             {
                 remaining = excluded;
                 state = SessionResult.Excluded;
@@ -85,7 +121,8 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
             };
         }
         if (invalid || !text.EndsWith('\n')) return new(start, last, SessionResult.Incomplete, rounds, resumed);
-        return new(start, last, conflict ? SessionResult.Conflict : state, rounds, resumed, cleaned, remaining);
+        return new(start, last, conflict ? SessionResult.Conflict : state, rounds, resumed, cleaned, remaining)
+        { Preference = preference, CloseRequests = close, ForceRequests = force };
     }
 
     private static bool Read(string? line, out DateTimeOffset time, out string step)

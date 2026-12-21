@@ -7,7 +7,7 @@ internal enum ManagementAction { Preview, Enable, Restore, Recover }
 
 // Presentation snapshot only. All commands repeat their own live checks.
 internal sealed record Dashboard(string Status, ManagementAction Action, SessionHint Session = SessionHint.None,
-    ShortcutState? Shortcut = null, bool? LaunchSaved = null, bool? KeepSaved = null,
+    ShortcutState? Shortcut = null, bool? LaunchSaved = null, bool? PreservedSaved = null, bool? KeepSaved = null,
     SessionSummary[]? History = null, bool CanLaunch = false)
 {
     internal static Dashboard Read(AppSnapshot scan)
@@ -38,7 +38,8 @@ internal sealed record Dashboard(string Status, ManagementAction Action, Session
         {
             Shortcut = shortcut,
             LaunchSaved = new LaunchPreferenceStore(id).HasRecord(),
-            KeepSaved = new LaunchPreferenceStore(id, keepOnly: true).HasRecord(),
+            PreservedSaved = new LaunchPreferenceStore(id, PreferenceKind.Preserved).HasRecord(),
+            KeepSaved = new LaunchPreferenceStore(id, PreferenceKind.Keep).HasRecord(),
             History = Recent(id)
         };
     }

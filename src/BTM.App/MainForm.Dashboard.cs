@@ -99,14 +99,37 @@ internal sealed partial class MainForm
             if (LabProfile.Current?.Host != null)
             {
                 static string Saved(bool? value) => value switch { true => "有记录", false => "未记忆", _ => "未知" };
-                var preferences = $"启动：{Saved(dashboard.LaunchSaved)}　保留：{Saved(dashboard.KeepSaved)}";
-                AddRow("偏好", preferences, "从左侧「恢复询问」单独撤回。", "清理需确认", Muted, NeutralSoft,
-                    preferences + "\n\n仅表示本账户是否有保存记录，不保证当前版本、管理事务及组件集合匹配。普通启动与自动保留分别记忆，均不授予自动清理权限。换版本后可能重新询问。");
+                var preferences = $"普通启动：{Saved(dashboard.LaunchSaved)}\n保留并启动：{Saved(dashboard.PreservedSaved)}\n退出时自动保留：{Saved(dashboard.KeepSaved)}";
+                var records = new[] { dashboard.LaunchSaved, dashboard.PreservedSaved, dashboard.KeepSaved };
+                string title = records.Contains(null) ? "部分偏好无法读取" : records.Contains(true) ?
+                    $"已保存 {records.Count(v => v == true)} 项选择" : "按次询问";
+                AddRow("偏好", title, "点此查看详情，从「恢复询问」分别撤回。", "清理需确认", Muted, NeutralSoft,
+                    preferences + "\n\n仅表示本账户是否有记录，不保证当前构建和管理事务匹配。保留并启动仅限同一批已核验实例，变化后不沿用。三项选择相互独立，均不授予自动清理权限。");
             }
         }
         if (example || !hasShortcutUI)
             AddRow("指引", example ? "这是演示，未扫描本机" : "本机运行说明", example ? "试用左侧管理按钮，退出后自动重置。" : "扫描规则不提供启动或修改配置的权限。", "使用说明", Muted, NeutralSoft,
                 "从「启动项」了解哪些入口可能启动应用，在「组件」中查看实际进程与服务。提示表示核验限制，不表示已经检测到风险。\n\n按 F5 更新当前快照。");
+    }
+
+    private static string RecoveryDetails(HostScope host)
+    {
+        var (started, items) = host.ReviewRecovery();
+        static string Describe(RecoveryItem item) => Policy.Labels[(int)item.Slot] + "：" + (item.State switch
+        {
+            RecoveryState.ManagedValue => "与管理后的配置一致",
+            RecoveryState.OriginalValue => "与备份原值一致，尚未解除记录",
+            RecoveryState.Released => "已解除，不再核对或覆盖",
+            RecoveryState.NotAttempted => "上次未尝试修改",
+            RecoveryState.Conflict => "与备份及管理值均不同，不覆盖",
+            _ => "无法核对，请检查读取权限和版本"
+        });
+        string next = items.Any(i => i.State is RecoveryState.Conflict or RecoveryState.Unreadable)
+            ? "存在冲突或无法读取的项目。请保留备份，先核对应用更新或外部设置变化。"
+            : "如确需恢复，先正常退出应用并等待观察结束，再从左侧解除管理或继续恢复。";
+        return $"管理开始：{started.LocalDateTime:yyyy-MM-dd HH:mm:ss}　独立恢复包摘要相符\n\n" +
+            string.Join("\n", items.Select(Describe)) + "\n\n" + next +
+            "\n这是只读快照，不代表已经恢复，也不保证稍后可以写入。实际操作需重新核验和确认。";
     }
 
     private void RenderRecent()
@@ -135,9 +158,17 @@ internal sealed partial class MainForm
             var start = item.Started.ToLocalTime();
             var last = item.Last.ToLocalTime();
             string hint = $"{start:HH:mm} 开始  ·  {item.Rounds} 轮" + (item.Resumed ? "  ·  解锁后继续" : "");
+            string launchNote = item.Preference switch
+            {
+                RememberedLaunch.Preserved => "\n启动偏好：同一批已有组件，保留并启动",
+                RememberedLaunch.Ordinary => "\n启动偏好：普通启动免询问",
+                _ => ""
+            };
+            string actions = item.CloseRequests + item.ForceRequests == 0 ? "" :
+                $"\n退出处理：请求正常关闭 {item.CloseRequests} 次，定向强制结束 {item.ForceRequests} 次。\n同一组件可能收到两种请求；发出请求不代表已退出。";
             bool good = item.Result == SessionResult.Verified;
             AddRow(start.ToString("MM-dd"), title, hint, badge, good ? AccentInk : Muted, good ? AccentSoft : NeutralSoft,
-                $"{title}\n\n开始：{start:yyyy-MM-dd HH:mm:ss}\n最后记录：{last:yyyy-MM-dd HH:mm:ss}\n{hint}\n\n这是本机近期记录的摘要，不是当前状态，也不会用于接管进程。旧版未标识应用的记录不展示。按 F5 重新检查。");
+                $"{title}\n\n开始：{start:yyyy-MM-dd HH:mm:ss}\n最后记录：{last:yyyy-MM-dd HH:mm:ss}\n{hint}{launchNote}{actions}\n\n这是本机近期记录的摘要，不是当前状态，也不会用于接管进程。旧版未标识应用的记录不展示。按 F5 重新检查。");
         }
     }
 }

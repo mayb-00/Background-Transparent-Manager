@@ -75,7 +75,6 @@ internal static class LaunchFlow
             string? scope = LaunchPreference.Scope(profile.LaunchId, profile.LaunchScope, profile.Version,
                 typeof(LaunchFlow).Module.ModuleVersionId, session.ManagedSince, profile.Host != null,
                 queued, reopening, preparation.ReleaseBeforeStart.Length, preparation.Keep.Length);
-            var store = scope == null ? null : new LaunchPreferenceStore(profile.LaunchId!);
             if ((probe != null || resume != null) && preparation.ReleaseBeforeStart.Length == 0)
             {
                 session.Probe = probe;
@@ -84,24 +83,32 @@ internal static class LaunchFlow
                 // Diagnostic sampling and the extended trial still require an explicit launch.
                 if (probe != null || profile.Session.ExtendedLockWait) scope = null;
             }
-            bool quick = scope != null && store?.Matches(scope) == true;
+            // Keep the ordinary scope null when existing components are excluded:
+            // a preserved launch can never unlock the auto-keep option at exit.
+            string? launchScope = preserving ? LaunchPreference.PreservedScope(profile.LaunchId, profile.LaunchScope,
+                profile.Version, typeof(LaunchFlow).Module.ModuleVersionId, session.ManagedSince, profile.Host != null,
+                queued, reopening, preparation.ReleaseBeforeStart.Length, profile.Session, preparation.Keep) : scope;
+            var store = launchScope == null ? null : new LaunchPreferenceStore(profile.LaunchId!,
+                preserving ? PreferenceKind.Preserved : PreferenceKind.Ordinary);
+            bool quick = store?.Matches(launchScope) == true;
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
             if (session.Probe != null) surface += "本次实验在锁屏后最多等待解锁 60 秒，只读复核原主程序和托盘，不恢复清理。";
             string interruption = session.Resume == null ? "锁屏、断开会话或休眠将停止本次观察，解锁后不自动接管。" :
                 $"仅在首轮使用中可暂停一次，{session.Resume.LimitSeconds} 秒内解锁并通过复核后继续观察。其他中断停止观察。清理仍需单独确认。";
             bool remember = false;
             if (!quick && Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。{interruption}\n\n本机记录应用标识、时间、退出码和处理结果，可在「最近活动」查看摘要。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
-                () => token.IsCancellationRequested, rememberChoice: scope == null ? null : value => remember = value) != DialogResult.Yes)
+                () => token.IsCancellationRequested, rememberChoice: launchScope == null ? null : value => remember = value,
+                preserving: preserving) != DialogResult.Yes)
                 return new("已取消启动，未处理任何组件。", CloseQuietly: true, ExitCode: 2);
             token.ThrowIfCancellationRequested();
-            if (remember && store != null && scope != null && !store.Remember(scope))
+            if (remember && store != null && launchScope != null && !store.Remember(launchScope))
                 MessageBox.Show(window, "无法核对启动偏好是否保存。本次仍按你的确认启动，可在管家恢复启动询问。", "按需运行");
-            var keepStore = scope == null ? null : new LaunchPreferenceStore(profile.LaunchId!, keepOnly: true);
+            var keepStore = scope == null ? null : new LaunchPreferenceStore(profile.LaunchId!, PreferenceKind.Keep);
             var outcome = await Task.Run(() => session.Run(progress, token, preparation, slot,
                 (ticket, targets, gone, eligible) => ConfirmExit(preserving, ticket, targets, gone,
                     eligible ? LaunchPreference.KeepScope(scope, ticket, targets.Select(t => t.Path)) : null,
                     keepStore), ConfirmRestart, queued,
-                quick ? () => store!.Matches(scope) : null), token);
+                quick ? () => store!.Matches(launchScope) : null), token);
             // A late click may have lost to a reopen, cancellation or all targets exiting.
             if (outcome.ExplicitKeep && saveKeep != null && !token.IsCancellationRequested && !slot.Reopened &&
                 keepStore?.Remember(saveKeep) != true)
@@ -171,21 +178,21 @@ internal static class LaunchFlow
         }
     }
 
-    internal static void ResetPreference(Form owner, string appId, bool keepOnly = false)
+    internal static void ResetPreference(Form owner, string appId, PreferenceKind kind)
     {
-        bool reset = new LaunchPreferenceStore(appId, keepOnly).Reset();
-        if (keepOnly)
+        bool reset = new LaunchPreferenceStore(appId, kind).Reset();
+        var message = kind switch
         {
-            MessageBox.Show(owner, reset ? "已取消自动保留。下次遇到可处理的组件时将再次询问。启动偏好不变。" : "无法确认保留偏好已清除，请检查本机账户权限。",
-                "恢复退出询问", MessageBoxButtons.OK, reset ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-            return;
-        }
-        MessageBox.Show(owner, reset ? "下次普通启动将再次询问。当前观察和退出确认不变。" : "无法确认启动偏好已清除，请检查本机账户权限。",
-            "恢复启动询问", MessageBoxButtons.OK, reset ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            PreferenceKind.Ordinary => "下次普通启动将再次询问。",
+            PreferenceKind.Preserved => "下次保留已有组件启动时将再次询问。",
+            _ => "已取消自动保留。下次遇到可处理的组件时将再次询问。"
+        };
+        MessageBox.Show(owner, reset ? message + "其他偏好不变。" : "无法确认偏好已清除，请检查本机账户权限。",
+            "恢复询问", MessageBoxButtons.OK, reset ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
     }
 
     private static DialogResult Ask(Form owner, string title, string text, string accept, string decline,
-        bool trayMode, Func<bool> cancelled, Action? shown = null, Action<bool>? rememberChoice = null)
+        bool trayMode, Func<bool> cancelled, Action? shown = null, Action<bool>? rememberChoice = null, bool preserving = false)
     {
         if (cancelled()) return DialogResult.Cancel;
         using var prompt = new Form
@@ -203,10 +210,11 @@ internal static class LaunchFlow
         if (rememberChoice != null)
         {
             remember = new CheckBox { AutoSize = true, MaximumSize = new Size(480, 0),
-                Text = "下次普通启动不再询问（含受管快捷方式和同一启动命令）" };
+                Text = preserving ? "下次仍是以上同一批组件时，直接保留并启动" : "下次普通启动不再询问（含受管快捷方式和同一启动命令）" };
             layout.Controls.Add(remember);
             layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(480, 0),
-                Text = "仅限本次管理和当前版本。退出清理仍需确认，可在管家或托盘恢复启动询问。" });
+                Text = preserving ? "仅限这些实例仍在运行且全部通过复核。组件变化后不沿用此选择，不授予清理权限。可在管家或托盘撤回。" :
+                    "仅限本次管理和当前版本。退出清理仍需确认，可在管家或托盘恢复启动询问。" });
         }
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
         actions.Controls.Add(no);

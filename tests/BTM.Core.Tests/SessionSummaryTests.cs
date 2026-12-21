@@ -61,6 +61,39 @@ public sealed class SessionSummaryTests
     }
 
     [Fact]
+    public void ShowsRememberedStartWithoutConfusingItWithAnExitDecision()
+    {
+        string log = Log(Pair, "preserved-only remaining=2");
+        string stamp = $"{DateTimeOffset.UnixEpoch.AddSeconds(2):o} ";
+        string Insert(string prefix) => log.Replace("round-start 1", prefix + "\n" + stamp + "round-start 1");
+        string preview = "preserved-start excluded=2\n" + stamp;
+        var kept = SessionSummary.Parse(Insert(preview + "launch-preference preserved"), App)!;
+        Assert.Equal(RememberedLaunch.Preserved, kept.Preference);
+        Assert.Equal(SessionResult.Excluded, kept.Result);
+        Assert.Equal(SessionResult.Incomplete, SessionSummary.Parse(Insert("launch-preference preserved"), App)!.Result);
+        Assert.Equal(SessionResult.Incomplete, SessionSummary.Parse(Insert(preview + "launch-preference ordinary"), App)!.Result);
+        var ordinary = SessionSummary.Parse(Insert("launch-preference ordinary").Replace("preserved-only remaining=2", "exit-feedback keep"), App)!;
+        Assert.Equal(RememberedLaunch.Ordinary, ordinary.Preference);
+        Assert.Equal(SessionResult.Kept, ordinary.Result);
+    }
+
+    [Fact]
+    public void ActionsAreCountsNotProofOfCompletion()
+    {
+        var log = Log(Pair, "exit-confirmed", "residual widget close-requested", "residual widget forced", "residual helper forced");
+        var partial = SessionSummary.Parse(log, App)!;
+        Assert.Equal(1, partial.CloseRequests);
+        Assert.Equal(2, partial.ForceRequests);
+        Assert.Equal(SessionResult.Incomplete, partial.Result);
+        var stamp = $"{DateTimeOffset.UnixEpoch.AddMinutes(1):o} ";
+        Assert.Equal(SessionResult.Interrupted, SessionSummary.Parse(log + stamp + "observation-stop-request session-lock\n", App)!.Result);
+        Assert.Equal(SessionResult.Verified, SessionSummary.Parse(log + stamp + "verified cleaned=2 remaining=0\n", App)!.Result);
+        foreach (var bad in new[] { "verified cleaned=0 remaining=0", "exit-feedback keep", "exit-unconfirmed" })
+            Assert.Equal(SessionResult.Incomplete, SessionSummary.Parse(log + stamp + bad + "\n", App)!.Result);
+        Assert.Equal(SessionResult.Remaining, SessionSummary.Parse(Log(Pair, "exit-prompt targets-gone", "exit-prompt remaining=1"), App)!.Result);
+    }
+
+    [Fact]
     public void DistinguishesTimeoutAndSuccessfulContinuation()
     {
         Assert.Equal(SessionResult.TimedOut, SessionSummary.Parse(Log("lock-resume timeout", "observation-stop-request session-lock"), App)!.Result);

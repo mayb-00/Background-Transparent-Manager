@@ -166,13 +166,8 @@ internal sealed partial class MainForm : Form
         {
             resetLaunch.Visible = true;
             var resetMenu = new ContextMenuStrip();
-            async Task Reset(bool keep)
-            {
-                LaunchFlow.ResetPreference(this, id, keepOnly: keep);
-                if (!IsDisposed && refresh.Enabled) await RefreshData();
-            }
-            resetMenu.Items.Add("恢复启动询问", null, async (_, _) => await Reset(false));
-            resetMenu.Items.Add("恢复退出询问（取消自动保留）", null, async (_, _) => await Reset(true));
+            PreferenceMenu.AddTo(resetMenu, this, id, LabProfile.Current.Session.AllowPreservedStart,
+                () => { if (refresh.Enabled) refresh.PerformClick(); });
             resetLaunch.Click += (_, _) => resetMenu.Show(resetLaunch, 0, resetLaunch.Height);
             resetLaunch.Disposed += (_, _) => resetMenu.Dispose();
         }
@@ -474,7 +469,7 @@ internal sealed partial class MainForm : Form
         Details(s.Name + " · 安装详情", $"{s.Install.Note}\n\n版本：{s.Install.Version ?? "无法确认"}\n安装位置：{s.Install.Root ?? "无法确认"}\n\n本次扫描仅读取规则指定的本地信息。启动配置不代表实际启动历史。进程数和运行中的服务数分别展示，不将服务宿主的其他服务算入应用。");
     }
 
-    private void Details(string caption, string details)
+    private void Details(string caption, string details, Func<string>? review = null)
     {
         using var dialog = new Form
         {
@@ -489,7 +484,7 @@ internal sealed partial class MainForm : Form
         };
         var close = new Button { Text = "关闭", Dock = DockStyle.Bottom, Height = Px(36), DialogResult = DialogResult.OK };
         ButtonStyle(close, "关闭", PrimaryDark, PureWhite, 13, true);
-        dialog.Controls.Add(new TextBox
+        var content = new TextBox
         {
             Multiline = true,
             Dock = DockStyle.Fill,
@@ -500,8 +495,23 @@ internal sealed partial class MainForm : Form
             BackColor = PureWhite,
             ForeColor = Ink,
             Font = footer.Font
-        });
+        };
+        dialog.Controls.Add(content);
         dialog.Controls.Add(close);
+        if (review != null)
+        {
+            dialog.Shown += async (_, _) =>
+            {
+                string report;
+                try { report = await Task.Run(review); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    report = "未能完成核对。请保留管理记录、当前管家和独立恢复包，检查应用版本、读取权限与配置提示后重试。不要手工覆盖启动项。";
+                }
+                if (dialog.IsDisposed || content.IsDisposed) return;
+                content.Text = report.ReplaceLineEndings(Environment.NewLine);
+            };
+        }
         dialog.AcceptButton = dialog.CancelButton = close;
         dialog.Shown += (_, _) => close.Focus();
         dialog.ShowDialog(this);
@@ -534,6 +544,10 @@ internal sealed partial class MainForm : Form
             empty.Text = tab switch { 1 => "没有可展示的入口", 2 => "未发现可确认归属的运行组件", _ => "本次未发现入口冲突或读取限制" };
             if (tab == 0) RenderOverview(s);
             if (tab == 4) RenderRecent();
+            if (tab == 1 && !example && dashboard.Action is ManagementAction.Restore or ManagementAction.Recover &&
+                LabProfile.Current?.Host is { } host)
+                AddRow("恢复", "核对启动配置与备份", "查看各项当前值是否匹配，不修改配置。", "只读检查", AccentInk, AccentSoft,
+                    "正在核对管理记录、恢复包和当前配置…", () => RecoveryDetails(host));
             if (tab is 1 or 3)
             {
                 foreach (var entry in s.Entries)
@@ -578,10 +592,10 @@ internal sealed partial class MainForm : Form
         LayoutRows();
     }
 
-    private void AddRow(string kind, string label, string hint, string badge, Color tone, Color pill, string detail)
+    private void AddRow(string kind, string label, string hint, string badge, Color tone, Color pill, string detail, Func<string>? review = null)
     {
         var row = new Row(kind, label, hint, badge, tone, pill, heading: refresh.Font, body: footer.Font);
-        row.Click += (_, _) => Details(label, detail);
+        row.Click += (_, _) => Details(label, detail, review);
         list.Controls.Add(row);
     }
 

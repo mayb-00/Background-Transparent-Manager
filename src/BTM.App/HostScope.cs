@@ -163,6 +163,27 @@ internal sealed class HostScope
         foreach (var change in plan.Changes) Require(settings.Read(change.Slot) == change.After, "管理状态回读不符。");
         VerifyFiles(profile.Rule);
     }
+    // No Preflight: it mutates the current request's Recovery flag. Never use a
+    // preview to authorize a launch, write, or rescue script execution.
+    internal (DateTimeOffset Started, RecoveryItem[] Items) ReviewRecovery()
+    {
+        void CheckKit() => Require(FileHash(Path.Combine(kit, "baseline.json")) == kitHash &&
+            FileHash(Path.Combine(kit, "Rescue.ps1")) == rescueHash, "独立恢复包校验失败。");
+        CheckKit();
+        var b = journal.Load(out var before) ?? throw new InvalidDataException();
+        Require(before != null && b.Started >= captured && settings.Identity() == plan.Installation, "恢复对象不符。");
+        VerifyFiles(profile.Rule);
+        var items = RecoveryReview.Inspect(plan, b, slot =>
+        {
+            try { return settings.Read(slot); }
+            catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+        });
+        CheckKit();
+        _ = journal.Load(out var after);
+        Require(before == after, "核对期间管理记录已变化。");
+        return (b.Started, items);
+    }
+
     internal void Change(bool restore)
     {
         Preflight(true);

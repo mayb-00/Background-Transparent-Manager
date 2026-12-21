@@ -5,15 +5,23 @@ using System.Security;
 
 namespace BTM.App;
 
-// One fixed value per registered application. Never touch Run, startup rules or the recovery journal.
+internal enum PreferenceKind { Ordinary, Preserved, Keep }
+
+// One fixed value per registered application and purpose. Never touch Run, startup rules or the recovery journal.
 [SupportedOSPlatform("windows")]
 internal sealed class LaunchPreferenceStore
 {
     private readonly string Key;
     private readonly string id;
-    internal LaunchPreferenceStore(string appId, bool keepOnly = false)
+    internal LaunchPreferenceStore(string appId, PreferenceKind kind = PreferenceKind.Ordinary)
     {
-        Key = keepOnly ? @"Software\BTM\KeepPreferences" : @"Software\BTM\LaunchPreferences";
+        Key = kind switch
+        {
+            PreferenceKind.Ordinary => @"Software\BTM\LaunchPreferences",
+            PreferenceKind.Preserved => @"Software\BTM\PreservedLaunchPreferences",
+            PreferenceKind.Keep => @"Software\BTM\KeepPreferences",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
         if (!LaunchRequest.IsAppId(appId)) throw new ArgumentException("无效的启动标识。");
         id = appId;
     }

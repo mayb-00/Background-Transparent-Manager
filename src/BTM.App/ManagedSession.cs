@@ -300,7 +300,9 @@ internal sealed class ManagedSession(LabProfile profile)
         Func<bool>? stillRemembered = null)
     {
         RequireDesktop(profile);
-        if (stillRemembered != null && (queued || preparation.Keep.Length != 0 || preparation.ReleaseBeforeStart.Length != 0))
+        if (stillRemembered != null && (queued || preparation.ReleaseBeforeStart.Length != 0 ||
+            (preparation.Keep.Length > 0 && (!profile.Session.AllowPreservedStart ||
+             preparation.Keep.Length != profile.Session.Residuals.Length || profile.Session.ObserveLockPair || profile.Session.ExtendedLockWait))))
             throw new InvalidOperationException("此启动场景需要单独确认。");
         traceEnabled = true;
         Trace(queued ? "session-request after-verified-cleanup" : "session-request");
@@ -309,8 +311,11 @@ internal sealed class ManagedSession(LabProfile profile)
         var kept = preparation.Keep;
         if (kept.Length > 0)
         {
-            if (queued || preparation.ReleaseBeforeStart.Length != 0 ||
-                !PreservedStart.MatchesPreview(kept, InspectBackground(initial))) throw CannotKeep();
+            if (queued || preparation.ReleaseBeforeStart.Length != 0) throw CannotKeep();
+            var current = InspectBackground(initial);
+            // An explicit preview may shrink. A remembered preview must be exact.
+            if (!PreservedStart.MatchesPreview(kept, current) || (stillRemembered != null && current.Length != kept.Length))
+                throw CannotKeep();
             Trace($"preserved-start excluded={kept.Length}");
         }
         else
@@ -325,7 +330,7 @@ internal sealed class ManagedSession(LabProfile profile)
         if (stillRemembered != null)
         {
             if (!stillRemembered()) throw new InvalidOperationException("启动偏好已变化，请重新启动并确认。");
-            Trace("launch-preference ordinary");
+            Trace(kept.Length == 0 ? "launch-preference ordinary" : "launch-preference preserved");
         }
         var owned = new List<PinnedResidual>();
         try
