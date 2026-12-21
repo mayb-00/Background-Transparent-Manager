@@ -10,6 +10,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Any(arg => arg is "--check-rule" or "--compare-rules")) return RulePicker.Review(args);
         if (args.Any(arg => arg.StartsWith("--launch", StringComparison.OrdinalIgnoreCase)))
             return Launch(args);
         var example = args.Contains("--example");
@@ -53,13 +54,15 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         try
         {
+            Rule? selected = null;
             if (!example && LabProfile.Current == null && !File.Exists(Path.Combine(AppContext.BaseDirectory, "rules", "app.json")))
             {
                 using var welcome = new WelcomeForm();
                 if (welcome.ShowDialog() != DialogResult.OK) return 0;
-                example = true;
+                selected = welcome.Selected;
+                example = selected == null;
             }
-            Application.Run(new MainForm(example));
+            Application.Run(new MainForm(example, selected));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {

@@ -24,7 +24,7 @@ internal sealed partial class MainForm
         launch.Enabled = observing ? !lifetime.IsCancellationRequested : dashboard.CanLaunch && !busy && !managing && !editingShortcut;
         manage.Enabled = !observing && !managing && !editingShortcut && (example || dashboard.Action == ManagementAction.Preview ||
             (!busy && scan.Activity is not (BTM.Core.Activity.Main or BTM.Core.Activity.Tray)));
-        shortcut.Enabled = !observing && !managing && !editingShortcut && !busy;
+        shortcut.Enabled = !observing && !managing && !editingShortcut && !busy && dashboard.ExpectedVersion == null;
         identity.Enabled = true;
         identity.Text = $"{scan.Name}   {scan.Install.Version}   ·   安装详情 ›";
         heading.Text = scan.Heading;
@@ -40,6 +40,19 @@ internal sealed partial class MainForm
     {
         bool alert = scan.Warnings.Length + scan.Uncertain > 0;
         bool managed = dashboard.Action == ManagementAction.Restore;
+        if (dashboard.ExpectedVersion is string expected)
+        {
+            AddRow("版本", "当前安装与授权版本不匹配", "先保留管家和备份，不要自行覆盖启动项。", "仅供查看", Amber, AmberSoft,
+                $"授权版本：{expected}\n当前版本：{scan.Install.Version ?? "无法核对"}\n\n本窗口不提供受管启动、修改配置或恢复操作。旧的启动限制可能仍然存在。请保留原管理记录和独立恢复包，核对新版应用的安装位置、签名和启动配置。不要直接套用旧版恢复命令。");
+        }
+        if (selected is { } external)
+        {
+            var info = RuleReview.Describe(external);
+            string coverage = scan.Install.State != Installation.Verified || scan.Install.Version == null ? "版本未确认" :
+                scan.Tested ? "规则已列出" : "规则未列出";
+            AddRow("规则", "本次选择的只读规则", "刷新只检查本机状态，更新规则请重新选择。", coverage, Muted, NeutralSoft,
+                $"声明的程序：{info.Programs} 个（托盘 {info.Trays}，后台 {info.Background}）\n服务：{info.Services} 个\n已测版本声明：{info.TestedVersions} 个\n\n规则中的版本声明不等于管家授权。切换应用不会修改上一个应用，关闭窗口即忘记所选规则。");
+        }
         string policy = dashboard.Action switch
         {
             ManagementAction.Recover => "上次操作未完成，请先继续恢复。",
@@ -82,7 +95,7 @@ internal sealed partial class MainForm
         AddRow("后台", bg, bgHint, $"服务 {scan.ServicesRunning}", Muted, NeutralSoft,
             bgHint + "\n\n本次启动前已有的组件不属于本轮清理范围。确认退出不等于允许清理；实际处理前还会核对身份和是否重新打开。");
 
-        if (hasShortcutUI)
+        if (hasShortcutUI && dashboard.ExpectedVersion == null)
         {
             var (caption, description) = dashboard.Shortcut switch
             {

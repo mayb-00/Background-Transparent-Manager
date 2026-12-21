@@ -4,6 +4,8 @@ namespace BTM.App;
 // scan for a command, a broken profile, or a failed real scan.
 internal sealed class WelcomeForm : Form
 {
+    internal BTM.Core.Rule? Selected { get; private set; }
+
     internal WelcomeForm()
     {
         Text = "后台透明管家 · 开始使用";
@@ -20,12 +22,20 @@ internal sealed class WelcomeForm : Form
         var intro = new Label { Left = 32, Top = 86, Width = 478, Height = 86,
             Text = "这是公开只读版，尚未配置本地应用规则。可以用虚构示例体验启动项、后台组件与恢复流程。演示不会扫描或修改本机配置。" };
         var rules = new Label { Left = 32, Top = 177, Width = 478, Height = 86, BackColor = Color.FromArgb(242, 247, 248), Padding = new Padding(12),
-            Text = "已有只读规则？将文件放在程序目录的 rules\\app.json，然后重新打开管家。外部规则不能开启管理权限。" };
+            Text = "已有只读规则？可直接打开本机 JSON 文件，无需复制到程序目录。只检查选中的应用，不授予管理权限。" };
         var start = new Button { Text = "打开演示", DialogResult = DialogResult.OK, Left = 364, Top = 284, Width = 146, Height = 40,
             FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(15, 118, 110), ForeColor = Color.White };
         var close = new Button { Text = "退出", DialogResult = DialogResult.Cancel, Left = 245, Top = 284, Width = 108, Height = 40,
             FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(71, 85, 105) };
-        Controls.AddRange([title, intro, rules, close, start]);
+        var open = new Button { Text = "打开只读规则…", Left = 32, Top = 284, Width = 192, Height = 40,
+            FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(15, 118, 110) };
+        open.Click += (_, _) =>
+        {
+            if (RulePicker.Choose(this) is not { } rule) return;
+            Selected = rule;
+            DialogResult = DialogResult.OK;
+        };
+        Controls.AddRange([title, intro, rules, close, open, start]);
         float factor = DeviceDpi / 96f;
         Scale(new SizeF(factor, factor));
         AcceptButton = start;

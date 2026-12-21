@@ -58,6 +58,11 @@ try {
     $sample = & $exe --report --example | Out-String
     if ($LASTEXITCODE -or ($sample | ConvertFrom-Json).Example -ne $true) { throw 'Packaged sample did not run.' }
     if (!$inputs) {
+        $example = Join-Path $dest 'samples\example.json'
+        $check = & $exe --check-rule $example | Out-String
+        if ($LASTEXITCODE -or ($check | ConvertFrom-Json).valid -ne $true) { throw 'Packaged rule validation failed.' }
+        $comparison = & $exe --compare-rules $example $example | Out-String
+        if ($LASTEXITCODE -or ($comparison | ConvertFrom-Json).changes.Count -ne 0) { throw 'Packaged rule comparison failed.' }
         $dll = [IO.File]::ReadAllBytes((Join-Path $dest 'BTM.dll'))
         if ([Text.Encoding]::UTF8.GetString($dll).Contains('BTM.LabProfile.json') -or (Test-Path -LiteralPath "$dest\rules")) {
             throw 'Unexpected private profile or rule directory.'

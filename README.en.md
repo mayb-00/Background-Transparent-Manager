@@ -5,7 +5,7 @@
 
 [中文](./README.md) · [English](./README.en.md) · [Roadmap](./docs/roadmap.md) · [M1](./docs/m1.md) · [M2](./docs/m2.md) · [M3](./docs/m3.md)
 
-**0.6 desktop preview** — The overview separates startup configuration, running components, observation, shortcut ownership and remembered choices. The public build opens a welcome screen when no rule is configured. Recent activity separates close requests from verified outcomes. Authorized builds can compare current settings with the recovery plan without writing anything. An opt-in prompt skip for the same verified pre-existing instances grants no cleanup permission. See the [usage guide (Chinese)](docs/usage.md).
+**0.7 desktop preview** — The overview separates startup configuration, running components, observation, shortcut ownership and remembered choices. The public build can open a local inventory rule from its welcome screen and switch apps without overwriting the default rule. `--check-rule FILE` and `--compare-rules OLD NEW` review declarations offline without scanning installations or authorizing actions. Recent activity separates close requests from verified outcomes. Authorized builds can compare current settings with the recovery plan without writing anything. An opt-in prompt skip for the same verified pre-existing instances grants no cleanup permission. See the [usage guide (Chinese)](docs/usage.md).
 
 ![Background Transparent Manager UI (--example demo)](./docs/images/demo.png)
 

@@ -18,6 +18,10 @@ public sealed record Rule(int Schema, string DisplayName, string Signer, string 
     public string Main => Programs.Single(p => p.Role == Role.Main).File;
     public static Rule Parse(string json)
     {
+        // Web defaults match keys case-insensitively. Reject ambiguous input before
+        // deserialization, including alternate casing of a second nested field.
+        using var document = JsonDocument.Parse(json);
+        CheckKeys(document.RootElement);
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
         {
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -30,6 +34,22 @@ public sealed record Rule(int Schema, string DisplayName, string Signer, string 
         return rule;
     }
 
+    private static void CheckKeys(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+            foreach (var child in element.EnumerateArray()) CheckKeys(child);
+        if (element.ValueKind != JsonValueKind.Object) return;
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var field in element.EnumerateObject())
+        {
+            if (!names.Add(field.Name)) throw new InvalidDataException("规则含重复字段。");
+            if (field.Name.Equals("role", StringComparison.OrdinalIgnoreCase) &&
+                (field.Value.ValueKind != JsonValueKind.String || !Enum.GetNames<Role>().Contains(field.Value.GetString(), StringComparer.OrdinalIgnoreCase)))
+                throw new InvalidDataException("程序角色必须是单一的已登记角色。");
+            CheckKeys(field.Value);
+        }
+    }
+
     private void Validate()
     {
         static bool Key(string s) => Regex.IsMatch(s, @"\A[\w-][\w. -]{0,100}\z") && !s.EndsWith('.') && !s.EndsWith(' ');
@@ -39,7 +59,7 @@ public sealed record Rule(int Schema, string DisplayName, string Signer, string 
         static bool Text(string s) => !string.IsNullOrWhiteSpace(s) && s.Length <= 125 && !s.Any(char.IsControl);
         if (Schema != 1 || !Text(DisplayName) || !Text(Signer) || !Key(UninstallKey) || !Relative(DefaultFolder)
             || TestedVersions.Any(v => !Version.TryParse(v, out _))
-            || Programs.Length is < 1 or > 32 || Programs.Any(p => p is null || !Target(p.File) || !Text(p.Label)
+            || Programs.Length is < 1 or > 32 || Programs.Any(p => p is null || !Enum.IsDefined(p.Role) || !Target(p.File) || !Text(p.Label)
                 || !p.File.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
             || Programs.Count(p => p.Role == Role.Main) != 1 || Main.Contains('{')
             || Programs.DistinctBy(p => p.File, StringComparer.OrdinalIgnoreCase).Count() != Programs.Length

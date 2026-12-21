@@ -8,12 +8,14 @@ internal enum ManagementAction { Preview, Enable, Restore, Recover }
 // Presentation snapshot only. All commands repeat their own live checks.
 internal sealed record Dashboard(string Status, ManagementAction Action, SessionHint Session = SessionHint.None,
     ShortcutState? Shortcut = null, bool? LaunchSaved = null, bool? PreservedSaved = null, bool? KeepSaved = null,
-    SessionSummary[]? History = null, bool CanLaunch = false)
+    SessionSummary[]? History = null, bool CanLaunch = false, string? ExpectedVersion = null)
 {
     internal static Dashboard Read(AppSnapshot scan)
     {
         var profile = LabProfile.Current;
         if (profile == null) return new("只读扫描", ManagementAction.Preview);
+        if (profile.Host != null && scan.Install.State == Installation.Verified && scan.Install.Version != profile.Version)
+            return new("只读 · 版本需核对", ManagementAction.Preview, ExpectedVersion: profile.Version);
         if (!profile.CanManage || !profile.Eligible(scan)) return new("只读 · 尚未核准", ManagementAction.Preview);
         Backup? saved;
         try { saved = new MachineJournal().Load(); }

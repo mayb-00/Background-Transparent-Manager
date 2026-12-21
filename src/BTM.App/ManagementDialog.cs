@@ -26,7 +26,7 @@ internal static class ManagementDialog
             };
             text += $"{entry.Label}：{action}\n";
         }
-        return text + "\n" + (reasons == null ? "" : reasons + "\n") + Scope + "\n\n仅核准的虚拟机、用户和版本可执行。当前预览没有修改任何配置。";
+        return text + "\n" + (reasons == null ? "" : reasons + "\n") + Scope + "\n\n只有核准的设备、用户和版本可执行。当前预览没有修改任何配置。";
     }
     internal static async Task<bool> OpenAsync(bool restore)
     {

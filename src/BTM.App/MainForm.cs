@@ -85,8 +85,16 @@ internal sealed partial class MainForm : Form
         e.Graphics.DrawRectangle(pen, 0, 0, c.Width - 1, c.Height - 1);
     }
 
-    public MainForm(bool example)
+    private Rule? selected;
+    private readonly bool canChoose;
+
+    public MainForm(bool example) : this(example, null) { }
+
+    internal MainForm(bool example, Rule? selection)
     {
+        canChoose = !example && LabProfile.Current == null;
+        if (!canChoose && selection != null) throw new InvalidOperationException("当前模式不支持外部规则。");
+        selected = selection;
         this.example = example;
         Text = "后台透明管家  ·  " + (example ? "演示模式" : LabProfile.Current?.Host != null ? "本机按需运行" : "本地检查");
         AutoScaleMode = AutoScaleMode.None;
@@ -157,8 +165,31 @@ internal sealed partial class MainForm : Form
         shortcut.FlatAppearance.BorderColor = Color.FromArgb(209, 213, 219);
         shortcut.FlatAppearance.MouseOverBackColor = SurfaceSubtle;
         hasShortcutUI = !example && LabProfile.Current is { CanManage: true, LaunchId: not null };
-        shortcut.Visible = hasShortcutUI;
-        shortcut.Click += async (_, _) => await EditShortcut();
+        shortcut.Visible = hasShortcutUI || canChoose;
+        if (canChoose)
+        {
+            shortcut.Text = "切换应用…";
+            shortcut.AccessibleName = "打开另一份只读规则";
+            shortcut.Click += async (_, _) =>
+            {
+                if (!refresh.Enabled || editingShortcut) return;
+                editingShortcut = true;
+                try
+                {
+                    if (RulePicker.Choose(this) is not { } rule) return;
+                    selected = rule;
+                    snapshot = null;
+                    status.Text = "切换中";
+                    identity.Text = subtitle.Text = "";
+                    empty.Text = "正在检查新应用…";
+                    tab = 0;
+                    RenderList();
+                    await RefreshData();
+                }
+                finally { editingShortcut = false; if (!IsDisposed) shortcut.Enabled = refresh.Enabled; }
+            };
+        }
+        else shortcut.Click += async (_, _) => await EditShortcut();
 
         ButtonStyle(resetLaunch, "恢复询问 ▾", PureWhite, AccentInk, 12, false);
         resetLaunch.Visible = false;
@@ -257,9 +288,9 @@ internal sealed partial class MainForm : Form
         int btnH = Px(38);
         int btnGap = Px(10);
         int bottomPad = Px(22);
-        int refreshWidth = hasShortcutUI ? (innerSide - btnGap) / 2 : innerSide;
+        int refreshWidth = hasShortcutUI || canChoose ? (innerSide - btnGap) / 2 : innerSide;
         refresh.SetBounds(pad, h - bottomPad - btnH, refreshWidth, btnH);
-        if (hasShortcutUI) shortcut.SetBounds(refresh.Right + btnGap, refresh.Top, innerSide - refreshWidth - btnGap, btnH);
+        if (hasShortcutUI || canChoose) shortcut.SetBounds(refresh.Right + btnGap, refresh.Top, innerSide - refreshWidth - btnGap, btnH);
         manage.SetBounds(pad, refresh.Top - btnGap - btnH, innerSide, btnH);
         launch.SetBounds(pad, manage.Top - btnGap - btnH, innerSide, btnH);
         resetLaunch.SetBounds(pad, launch.Top - Px(30), innerSide, Px(26));
@@ -421,7 +452,7 @@ internal sealed partial class MainForm : Form
         {
             var (scan, info) = await Task.Run(() =>
             {
-                var data = Program.Load(example);
+                var data = selected == null ? Program.Load(example) : new WindowsInventory(selected).Scan();
                 return (data, example ? null : Dashboard.Read(data));
             });
             if (IsDisposed || request != scanSequence) return;
@@ -431,6 +462,7 @@ internal sealed partial class MainForm : Form
             ApplyDashboard(scan);
             var profile = example ? null : LabProfile.Current;
             footer.Text = $"{scan.Time:HH:mm:ss} 已检查  ·  " + (scan.Example ? "仅演示界面，不是本机状态" :
+                dashboard.ExpectedVersion != null ? "版本不匹配，原有配置可能仍然生效，请查看概览" :
                 profile?.Host != null ? "关闭窗口不会撤销启动限制" :
                 scan.Install.State == Installation.Verified && !scan.Tested ? "此版本尚未完整验证，仅展示所见事实" : "仅检查已知组件，不更改任何设置") + "  ·  点击条目查看详情";
         }
@@ -446,7 +478,7 @@ internal sealed partial class MainForm : Form
             heading.Text = "无法完成检查";
             subtitle.Text = "未获得可靠结果，不代表应用未安装。";
             count.Text = running.Text = "—";
-            footer.Text = "请检查本地规则文件后按 F5 重试。";
+            footer.Text = selected == null ? "请检查本地规则文件后按 F5 重试。" : "按 F5 重试，或点击「切换应用」重新打开规则。";
             empty.Text = ex is IOException ? ex.Message : "无法读取或解析规则及系统状态：" + ex.GetType().Name;
         }
         finally
@@ -457,6 +489,7 @@ internal sealed partial class MainForm : Form
                 else if (snapshot != null && sessionNote != "") footer.Text = sessionNote;
                 refresh.Enabled = true;
                 refresh.Text = "重新检查";
+                if (canChoose) shortcut.Enabled = !editingShortcut;
                 foreach (var b in Tabs) b.Enabled = true;
                 RenderList();
             }
