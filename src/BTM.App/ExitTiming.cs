@@ -39,6 +39,31 @@ internal static class ExitTiming
         }
     }
 
+    // Only while an exit decision is outstanding. The UI has its own two-minute
+    // expiry. Slow scans never overlap, and a completed answer adds no delay.
+    internal static async Task<T> WatchPrompt<T>(Task<T> answer, Action recheck, Action dismiss)
+    {
+        for (int sample = 0; sample < 13 && !answer.IsCompleted; sample++)
+        {
+            var interval = TimeSpan.FromSeconds(sample switch { 0 => 2, 1 => 5, _ => 10 });
+            try { return await answer.WaitAsync(interval); }
+            catch (TimeoutException)
+            {
+                if (answer.IsCompleted) return await answer; // Includes a fault from the prompt itself.
+            }
+            try { recheck(); }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                // The UI may already have submitted an answer. Drain it before
+                // releasing pins and the launch slot; never use it after a veto.
+                dismiss();
+                await answer;
+                throw;
+            }
+        }
+        return await answer;
+    }
+
     // Use part of the existing grace period for one extra veto-only scan. A late
     // consent goes straight to the existing pre-action checks at the deadline.
     internal static TimeSpan? Checkpoint(TimeSpan elapsed)

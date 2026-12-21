@@ -43,6 +43,8 @@ P2.7：`exit-confirm-request` 只是进入决策，`exit-confirm-shown` 才表�
 
 P2.7-B/C：`exit-surface corner` 是 [ExitPrompt](../src/BTM.App/ExitPrompt.cs) 非模态提示，`dialog` 为主界面确认。仅在显示后记录，不能证明用户看见。角落提示若抢焦点，先检查 `ShowWithoutActivation` 和窗口创建样式；隔离桌面复现过直接设置 `TopMost` 导致意外激活。`cleanup-grace-recheck` 表示额外复查开始，不是成功；未出现时先核对是否已全退或剩余保护不足 2 秒。定位 `ExitTiming.ObserveGrace`、`ManagedSession.FinishExit`、`ExitTimingTests`。
 
+P2.8：`exit-prompt inventory-veto` 表示等待决策期间复查阻止了旧轮次，不等于用户拒绝。先看是否有 `cleanup-stopped-reopen` 或 `paused`，再查 `ExitTiming.WatchPrompt` 与 `ManagedSession.Check`。回放单列 `prompt_inventory_veto`，不作为独立意图标签。若用户在复查过程中点击清理，界面已经消失也不能跳过在途核验；以 `exit-confirmed` 及后续动作记录判断工作线程是否实际进入收尾。
+
 1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
 2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。
 3. `residual … close-requested` 只表示已发出请求；`exited-after-request` 和 `forced` 分开统计。`verified cleaned=… remaining=…` 才是最后一次快照。`paused` 或重开中止后需要重新读取现场，不补执行旧动作。

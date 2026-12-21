@@ -57,7 +57,8 @@ def rounds(lines):
             except ValueError:
                 pass  # A malformed diagnostic must not alter the exit signal.
             continue
-        if event in ('exit-feedback keep', 'exit-preference keep', 'exit-prompt targets-gone', 'cleanup-natural all-exited', 'exit-unconfirmed'):
+        if event in ('exit-feedback keep', 'exit-preference keep', 'exit-prompt targets-gone',
+                     'exit-prompt inventory-veto', 'cleanup-natural all-exited', 'exit-unconfirmed'):
             current[event] = True
             continue
         if key not in {'session-request', 'round-start', 'main-start', 'exit', 'exit-confirm-shown',
@@ -114,6 +115,7 @@ def replay(folder, code=None, labels=None):
             # Observed UI responses are not independent labels and cannot train or authorize a decision.
             for event, name in [('exit-confirmed', 'cleanup_confirmed'), ('exit-feedback keep', 'keep'),
                                 ('exit-preference keep', 'keep_by_preference'),
+                                ('exit-prompt inventory-veto', 'prompt_inventory_veto'),
                                 ('exit-unconfirmed', 'unconfirmed'), ('exit-prompt targets-gone', 'targets_gone'),
                                 ('cleanup-natural all-exited', 'natural_during_grace')]:
                 if event in events:

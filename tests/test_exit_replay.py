@@ -55,6 +55,15 @@ class ReplayTests(unittest.TestCase):
                                                      'natural_during_grace': 1, 'unconfirmed': 1})
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 4})
 
+    def test_inventory_veto_does_not_count_as_an_answer_or_intent_label(self):
+        self.log('e', 'main-start', 'exit main=0 tray=0 deltaMs=175', 'exit-confirm-shown',
+                 'exit-prompt inventory-veto', 'paused InvalidOperationException')
+        result = replay(self.folder)
+        self.assertEqual(result['observed_events'], {'prompt_inventory_veto': 1})
+        self.assertEqual(result['prompts'], 1)
+        self.assertEqual(result['pair_only_baseline'], {'unlabelled': 1})
+        self.assertEqual(result['timing_ms']['pair_to_verify']['samples'], 0)
+
     def test_saved_keep_is_neither_explicit_feedback_nor_cleanup(self):
         self.log('e', 'main-start', 'exit main=0 tray=0 deltaMs=179', 'exit-preference keep')
         result = replay(self.folder)

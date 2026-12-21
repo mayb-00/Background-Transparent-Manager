@@ -17,6 +17,43 @@ public class ExitTimingTests
         Assert.Equal(TimeSpan.FromMilliseconds(earliest), ExitTiming.NaturalDeadline(TimeSpan.FromMilliseconds(at)));
     }
 
+    [Fact, Trait("Case", "EXIT-06")]
+    public async Task ImmediatePreferenceAndFaultedPromptsDoNotStartScans()
+    {
+        static void Unexpected() => throw new InvalidOperationException("unexpected callback");
+        Assert.Equal(ExitResponse.KeepByPreference, await ExitTiming.WatchPrompt(
+            Task.FromResult(ExitResponse.KeepByPreference), Unexpected, Unexpected));
+        await Assert.ThrowsAsync<TimeoutException>(() => ExitTiming.WatchPrompt(
+            Task.FromException<ExitResponse>(new TimeoutException()), Unexpected, Unexpected));
+    }
+
+    [Fact, Trait("Case", "REOPEN-04"), Trait("Case", "EXIT-05")]
+    public async Task PromptConflictDrainsEvenLateConsentBeforeReleasingPins()
+    {
+        var answer = new TaskCompletionSource<ExitResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dismissed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var conflict = new InvalidOperationException("fixture inventory changed");
+        var result = ExitTiming.WatchPrompt(answer.Task, () => throw conflict, () => dismissed.SetResult());
+        await dismissed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.False(result.IsCompleted);
+        answer.SetResult(ExitResponse.Confirmed);
+        Assert.Same(conflict, await Assert.ThrowsAsync<InvalidOperationException>(() => result));
+    }
+
+    [Fact, Trait("Case", "EXIT-02")]
+    public async Task CleanPromptScanDoesNotReplaceUserChoice()
+    {
+        var answer = new TaskCompletionSource<ExitResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int checks = 0;
+        var result = ExitTiming.WatchPrompt(answer.Task, () =>
+        {
+            checks++;
+            answer.SetResult(ExitResponse.Keep);
+        }, () => throw new Exception("unexpected dismissal"));
+        Assert.Equal(ExitResponse.Keep, await result.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.Equal(1, checks);
+    }
+
     [Theory, Trait("Case", "REOPEN-02")]
     [InlineData(0, 3000)]
     [InlineData(2000, 4000)]

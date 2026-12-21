@@ -407,11 +407,13 @@ internal sealed class ManagedSession(LabProfile profile)
         }
         Trace("exit-confirm-request");
         var elapsed = Stopwatch.StartNew();
-        // While the worker awaits the dialog, the UI only polls already pinned handles.
-        // A lost handle cancels the dialog; it cannot count as an observed exit.
+        // The UI polls only pinned handles and the worker's veto. Inventory
+        // checks stay on this worker, never on the message loop.
         Exception? probeError = null;
-        bool DismissIfGone()
+        bool veto = false;
+        bool DismissPrompt()
         {
+            if (Volatile.Read(ref veto)) return true;
             try { return owned.All(c => c.Process.HasExited); }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
@@ -421,7 +423,18 @@ internal sealed class ManagedSession(LabProfile profile)
         }
         var targets = owned.Select(c => c.Target).ToArray();
         bool keepEligible = LaunchPreference.MayRememberKeep(cycle, main.ExitCode, tray.ExitCode, kept.Length, pending, targets);
-        var response = await confirmExit(ticket, targets, DismissIfGone, keepEligible);
+        var answer = confirmExit(ticket, targets, DismissPrompt, keepEligible);
+        var response = await ExitTiming.WatchPrompt(answer, () =>
+        {
+            // Forwarded managed requests are handled by FinishPrompt/VerifyCycle.
+            if (token.IsCancellationRequested || slot.Reopened) return;
+            if (!SessionPolicy.StillPending(pending, Check().Processes))
+                throw new InvalidOperationException("等待退出确认时出现新组件，已停止处理。");
+        }, () =>
+        {
+            Volatile.Write(ref veto, true);
+            Trace("exit-prompt inventory-veto");
+        });
         if (probeError != null) throw new InvalidOperationException("观察对象无法核对，停止收尾。", probeError);
         bool confirmed = response == ExitResponse.Confirmed;
         if (!confirmed && slot.FinishPrompt(ticket, token))
