@@ -5,6 +5,23 @@ namespace BTM.Core.Tests;
 
 public sealed class LaunchPreferenceTests
 {
+    [Fact]
+    public void CheckboxesFollowFilesNotPositionsAndCannotActAsAutomaticKeep()
+    {
+        string[] paths = ["one.exe", "two.exe"];
+        var scope = LaunchPreference.KeepScope(new string('A', 64), 1, paths);
+        var digest = LaunchPreference.Selection(scope, paths, 1);
+        Assert.NotNull(digest);
+        Assert.False(LaunchPreference.Matches(scope, digest));
+        Assert.Equal(digest, LaunchPreference.Selection(scope, ["two.exe", "one.exe"], 2));
+        Assert.NotEqual(digest, LaunchPreference.Selection(scope, paths, 2));
+        Assert.NotEqual(digest, LaunchPreference.Selection(new string('B', 64), paths, 1));
+        Assert.Null(LaunchPreference.Selection(scope, paths, 0));
+        Assert.Null(LaunchPreference.Selection(scope, paths, 4));
+        Assert.Null(LaunchPreference.Selection(scope, ["a", "A"], 1));
+        Assert.Null(LaunchPreference.Selection(null, paths, 1));
+    }
+
     [Fact, Trait("Case", "EXIT-06")]
     public void KeepIsBoundToExactSetAndCannotMatchLaunchOrAnotherRound()
     {

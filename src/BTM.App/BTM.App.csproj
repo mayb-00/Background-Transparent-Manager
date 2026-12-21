@@ -6,7 +6,7 @@
     <AssemblyName>BTM</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>btm.ico</ApplicationIcon>
-    <Version>0.8.0</Version>
+    <Version>0.8.1</Version>
     <DefineConstants Condition="'$(HostDemoProfile)' != ''">$(DefineConstants);HOST_DEMO</DefineConstants>
     <Product>后台透明管家</Product>
   </PropertyGroup>

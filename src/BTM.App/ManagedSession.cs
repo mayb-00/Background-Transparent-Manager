@@ -22,6 +22,7 @@ internal sealed class ManagedSession(LabProfile profile)
     internal Func<bool>? SharedConflict { get; init; }
     internal ExitIntent? Intent { get; set; }
     internal Instance[]? Selected { get; set; }
+    internal bool SelectionVerified { get; private set; }
     internal LockProbe? Probe { get; set; }
     internal LockResume? Resume { get; set; }
 
@@ -758,6 +759,7 @@ internal sealed class ManagedSession(LabProfile profile)
                 slot.CompleteCleanup(token);
             }
             Trace($"verified cleaned={count} remaining={final.Processes.Length}");
+            SelectionVerified = count > 0 && final.Processes.All(item => targets.Contains(item) && !approved.Contains(item));
             if (final.Processes.Length == 0)
                 return new($"本次会话结束，处理 {count} 个残留。复查未见已知组件。", CloseQuietly: true);
             if (approved.Length < targets.Length && final.Processes.All(p => owned.Any(c => c.Target == p && !approved.Contains(p) && !c.Process.HasExited)))

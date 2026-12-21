@@ -63,7 +63,7 @@ internal static class LaunchFlow
                 pair.Rule.Conflicts(profile.Rule, profile.Session, profile.Version))
         };
         bool initialRequest = trayMode && !queued && !reopening;
-        string? saveKeep = null;
+        string? saveKeep = null, saveSelection = null;
         try
         {
             progress.Report(queued ? "上次收尾已完成，正在重新核对启动条件…" : "正在复核启动条件…");
@@ -122,6 +122,9 @@ internal static class LaunchFlow
             if (outcome.ExplicitKeep && saveKeep != null && !token.IsCancellationRequested && !slot.Reopened &&
                 keepStore?.Remember(saveKeep) != true)
                 return new("本次已保留组件，但无法确认偏好是否保存。如需取消自动保留，请在管家恢复退出询问。");
+            if (session.SelectionVerified && saveSelection != null && !token.IsCancellationRequested && !slot.Reopened &&
+                !new LaunchPreferenceStore(profile.LaunchId!, PreferenceKind.Selection).Remember(saveSelection))
+                return new(outcome.Text + " 未能保存组件预选。");
             return outcome;
         }
         catch (ActiveApplicationException ex) when (initialRequest)
@@ -176,16 +179,20 @@ internal static class LaunchFlow
             var list = targets.Length > 1 ? $"共 {targets.Length} 项，请在下方选择" : "\n" + ListTargets(targets);
             return window.InvokeAsync<ExitResponse>(async _ =>
             {
-                saveKeep = null;
+                saveKeep = saveSelection = null;
                 if (keepScope != null && keepStore?.Matches(keepScope) == true)
                     return ExitResponse.KeepByPreference;
                 session.Selected = null;
+                var paths = targets.Select(t => t.Path).ToArray();
+                var preselect = keepScope != null && paths.Length is >= 2 and <= 8;
+                int? mask = preselect ? new LaunchPreferenceStore(profile.LaunchId!, PreferenceKind.Selection).CheckedMask(keepScope!, paths) : null;
                 var answer = await ExitPrompt.AskAsync(window,
                     $"你刚刚主动退出了{profile.Rule.DisplayName}吗？\n闪退、重启或已重新打开，请选“不确定”。\n\n{scope}：{list}{limited}\n\n清理前会重新核验，必要时强制结束选中的组件。", trayMode,
                     () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2) || gone(),
                     () => { session.Trace("exit-confirm-shown"); session.Trace(trayMode ? "exit-surface corner" : "exit-surface dialog"); },
                     rememberChoice: keepScope == null ? null : value => saveKeep = value ? keepScope : null,
-                    targets: targets, select: chosen => session.Selected = chosen);
+                    targets: targets, select: chosen => session.Selected = chosen, mask: mask,
+                    saveMask: preselect ? value => saveSelection = LaunchPreference.Selection(keepScope, paths, value) : null);
                 if (answer == DialogResult.No) return ExitResponse.Keep;
                 return answer == DialogResult.Yes && slot.ConfirmExit(token, ticket)
                     ? ExitResponse.Confirmed : ExitResponse.Unconfirmed;
@@ -200,6 +207,7 @@ internal static class LaunchFlow
         {
             PreferenceKind.Ordinary => "下次普通启动将再次询问。",
             PreferenceKind.Preserved => "下次保留已有组件启动时将再次询问。",
+            PreferenceKind.Selection => "已清除退出时的组件预选。下次请核对勾选范围。",
             _ => "已取消自动保留。下次遇到可处理的组件时将再次询问。"
         };
         MessageBox.Show(owner, reset ? message + "其他偏好不变。" : "无法确认偏好已清除，请检查本机账户权限。",

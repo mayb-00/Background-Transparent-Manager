@@ -51,5 +51,16 @@ public static class LaunchPreference
             new { purpose = "keep-only-v1", ordinary, files })));
     }
 
+    // A preselection can only narrow the default checkboxes. Never skip confirmation.
+    public static string? Selection(string? scope, string[] paths, int mask)
+    {
+        if (scope is not { Length: 64 } || !scope.All(Uri.IsHexDigit) || paths.Length is < 2 or > 8 ||
+            paths.Any(string.IsNullOrWhiteSpace) || paths.Distinct(StringComparer.OrdinalIgnoreCase).Count() != paths.Length ||
+            mask <= 0 || mask >= 1 << paths.Length) return null;
+        var files = paths.Where((_, i) => (mask & (1 << i)) != 0).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
+            new { purpose = "exit-checkboxes-v1", scope, files })));
+    }
+
     public static bool Matches(string? scope, string? stored) => scope is { Length: 64 } && scope == stored;
 }

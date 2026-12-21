@@ -11,6 +11,7 @@ internal sealed class ExitPrompt : Form
     private readonly Button clean = new() { Text = "已退出，清理组件", AutoSize = true, Enabled = false };
     private bool rememberKeep;
     private CheckedListBox? subset;
+    private CheckBox? rememberSelection;
     private readonly TaskCompletionSource<DialogResult> closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Stopwatch visibleFor = new();
     private DialogResult choice = DialogResult.Cancel;
@@ -27,7 +28,7 @@ internal sealed class ExitPrompt : Form
         }
     }
 
-    private ExitPrompt(Form owner, string text, bool tray, bool mayRemember, Instance[]? targets)
+    private ExitPrompt(Form owner, string text, bool tray, bool mayRemember, Instance[]? targets, int? mask, bool offerSelection)
     {
         corner = tray;
         Text = "确认本次退出";
@@ -49,17 +50,22 @@ internal sealed class ExitPrompt : Form
         Line(text);
         if (targets is { Length: > 1 })
         {
-            Line("本次清理范围（取消勾选即保留）：");
+            Line(mask == null ? "本次清理范围（取消勾选即保留）：" : "已按偏好预选，请再次核对（不勾选即保留）：");
             subset = new CheckedListBox { Width = width, CheckOnClick = true, HorizontalScrollbar = true };
-            foreach (var t in targets) subset.Items.Add($"{t.Label} · {t.File} ({t.Pid})", true);
+            foreach (var t in targets) subset.Items.Add($"{t.Label} · {t.File} ({t.Pid})", ((mask ?? -1) & (1 << subset.Items.Count)) != 0);
             subset.Height = subset.ItemHeight * Math.Min(targets.Length, 4) + 6;
             body.Controls.Add(subset);
+            if (offerSelection)
+            {
+                rememberSelection = new CheckBox { AutoSize = true, Text = "清理后记住勾选范围，下次仍需确认" };
+                body.Controls.Add(rememberSelection);
+            }
         }
         if (mayRemember)
         {
             var remember = new CheckBox { AutoSize = true, Text = "以后普通启动遇到相同组件时自动保留，不再询问" };
             body.Controls.Add(remember);
-            remember.CheckedChanged += (_, _) => { rememberKeep = remember.Checked; UpdateAction(); };
+            remember.CheckedChanged += (_, _) => { rememberKeep = remember.Checked; if (rememberSelection != null) rememberSelection.Enabled = !rememberKeep; UpdateAction(); };
             Line("勾选并点“已退出，保留组件”才会记住。可在管家或托盘恢复退出询问。");
         }
         var cancel = new Button { Text = "不确定", AutoSize = true };
@@ -90,15 +96,21 @@ internal sealed class ExitPrompt : Form
     }
 
     internal static async Task<DialogResult> AskAsync(Form owner, string text, bool tray, Func<bool> cancelled,
-        Action shown, Action<bool>? rememberChoice, Instance[]? targets = null, Action<Instance[]>? select = null)
+        Action shown, Action<bool>? rememberChoice, Instance[]? targets = null, Action<Instance[]>? select = null,
+        int? mask = null, Action<int>? saveMask = null)
     {
         if (cancelled()) return DialogResult.Cancel;
-        using var prompt = new ExitPrompt(owner, text, tray, rememberChoice != null, targets);
+        using var prompt = new ExitPrompt(owner, text, tray, rememberChoice != null, targets, mask, saveMask != null);
         Instance[]? chosen = null;
+        int? requestedMask = null;
         prompt.FormClosing += (_, _) =>
         {
             if (prompt.choice == DialogResult.Yes && prompt.subset != null)
-                chosen = prompt.subset.CheckedIndices.Cast<int>().Select(i => targets![i]).ToArray();
+            {
+                var indices = prompt.subset.CheckedIndices.Cast<int>().ToArray();
+                chosen = indices.Select(i => targets![i]).ToArray();
+                if (prompt.rememberSelection?.Checked == true) requestedMask = indices.Sum(i => 1 << i);
+            }
         };
         using var watch = new System.Windows.Forms.Timer { Interval = 100 };
         watch.Tick += (_, _) =>
@@ -117,6 +129,7 @@ internal sealed class ExitPrompt : Form
         {
             if (chosen is not { Length: > 0 } || select == null) return DialogResult.Cancel;
             select(chosen);
+            if (requestedMask is int requested) saveMask?.Invoke(requested);
         }
         if (answer == DialogResult.No) rememberChoice?.Invoke(prompt.rememberKeep);
         return answer;

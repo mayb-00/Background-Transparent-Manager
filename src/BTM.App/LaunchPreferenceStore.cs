@@ -5,7 +5,7 @@ using System.Security;
 
 namespace BTM.App;
 
-internal enum PreferenceKind { Ordinary, Preserved, Keep }
+internal enum PreferenceKind { Ordinary, Preserved, Keep, Selection }
 
 // One fixed value per registered application and purpose. Never touch Run, startup rules or the recovery journal.
 [SupportedOSPlatform("windows")]
@@ -20,6 +20,7 @@ internal sealed class LaunchPreferenceStore
             PreferenceKind.Ordinary => @"Software\BTM\LaunchPreferences",
             PreferenceKind.Preserved => @"Software\BTM\PreservedLaunchPreferences",
             PreferenceKind.Keep => @"Software\BTM\KeepPreferences",
+            PreferenceKind.Selection => @"Software\BTM\ExitCheckboxes",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
         if (!LaunchRequest.IsAppId(appId)) throw new ArgumentException("无效的启动标识。");
@@ -49,6 +50,21 @@ internal sealed class LaunchPreferenceStore
                 key.GetValueKind(id) == RegistryValueKind.String && LaunchPreference.Matches(scope, value);
         }
         catch (Exception e) when (Unavailable(e)) { return false; }
+    }
+
+    internal int? CheckedMask(string scope, string[] paths)
+    {
+        if (paths.Length is < 2 or > 8) return null;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Key);
+            if (key?.GetValue(id, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is not string value ||
+                key.GetValueKind(id) != RegistryValueKind.String) return null;
+            for (int mask = 1; mask < (1 << paths.Length); ++mask)
+                if (LaunchPreference.Matches(LaunchPreference.Selection(scope, paths, mask), value)) return mask;
+        }
+        catch (Exception e) when (Unavailable(e)) { }
+        return null;
     }
 
     internal bool Remember(string scope)
