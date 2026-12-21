@@ -14,7 +14,10 @@ internal static class LaunchFlow
         var token = lifetime.Token;
         ManagedSession.RequireDesktop(profile);
         using var slot = new LaunchSlot(profile.LaunchScope);
-        var admission = slot.Enter(requestReopen: true);
+        var admission = slot.Enter(requestReopen: true, allowForward: profile.Host != null &&
+            profile.LaunchId != null && profile.Session.AllowContinuousReopen);
+        if (admission == LaunchAdmission.Forwarded)
+            return new("已将重开请求交给原观察窗口，请在原窗口确认。", CloseQuietly: true);
         bool queued = admission == LaunchAdmission.Queued;
         bool reopening = admission == LaunchAdmission.ReopenRequested;
         if (queued || reopening)
@@ -61,7 +64,7 @@ internal static class LaunchFlow
                 () => token.IsCancellationRequested))
                 return new("已取消启动，未处理任何组件。", CloseQuietly: true, ExitCode: 2);
             return await Task.Run(() => session.Run(progress, token, preparation, slot,
-                () => ConfirmExit(preserving), queued), token);
+                (ticket, targets) => ConfirmExit(preserving, ticket, targets), ConfirmRestart, queued), token);
         }
         catch (OperationCanceledException) when (slot.Reopened)
         {
@@ -81,15 +84,28 @@ internal static class LaunchFlow
             if (lifetime.StopEvent is { } stop) session.Trace(stop);
         }
 
-        Task<bool> ConfirmExit(bool preserving)
+        static string ListTargets(Instance[] targets) => string.Join("\n", targets.Select(p => $"• {p.File}（PID {p.Pid}）"));
+
+        Task<bool> ConfirmRestart(Instance[] targets)
+        {
+            var expiry = System.Diagnostics.Stopwatch.StartNew();
+            return window.InvokeAsync(() => Ask(window, "重新启动并继续观察",
+                $"旧退出确认已撤销。是否重新启动{profile.Rule.DisplayName}？\n\n继续观察以下组件：\n{ListTargets(targets)}\n\n现在不会关闭它们。最终退出时将重新询问，取消则停止观察并保留组件。",
+                "重新启动并继续观察", "取消", trayMode,
+                () => token.IsCancellationRequested || expiry.Elapsed >= TimeSpan.FromMinutes(2),
+                () => session.Trace("continuous-reopen prompt-shown")));
+        }
+
+        Task<bool> ConfirmExit(bool preserving, int ticket, Instance[] targets)
         {
             var expiry = System.Diagnostics.Stopwatch.StartNew();
             string limited = preserving ? "\n启动前已存在的组件不在清理范围内。" : "";
+            string scope = ticket > 1 ? "本轮及此前连续观察的组件" : "本次启动的后台残留";
             return window.InvokeAsync(() => Ask(window, "确认本次退出",
-                $"刚才是你主动退出了{profile.Rule.DisplayName}吗？\n\n从托盘退出，或点击 × 直接退出，都属于主动退出。\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后，管家会复查是否重开或更新，再清理本次启动的后台残留。{limited}",
+                $"刚才是你主动退出了{profile.Rule.DisplayName}吗？\n\n从托盘退出，或点击 × 直接退出，都属于主动退出。\n若是闪退、自动重启、已经重新打开或不确定，请选“否”。\n确认后将复查重开和更新，再尝试关闭{scope}，必要时强制结束：\n{ListTargets(targets)}{limited}",
                 "是，清理残留", "否", trayMode,
                 () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2),
-                () => session.Trace("exit-confirm-shown")) && slot.ConfirmExit(token));
+                () => session.Trace("exit-confirm-shown")) && slot.ConfirmExit(token, ticket));
         }
     }
 

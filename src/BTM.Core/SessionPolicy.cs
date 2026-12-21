@@ -8,11 +8,13 @@ public sealed record Residual(string File, string Argument, string? PriorWindowA
         (PriorWindowArgument != null && Attribution.RunCommand(command, path, PriorWindowArgument));
 }
 public sealed record SessionRule(string Config, string Staged, string[] Updaters, Residual[] Residuals,
-    int? ConfirmAfterTrayCode = null, bool AllowPreservedStart = false)
+    int? ConfirmAfterTrayCode = null, bool AllowPreservedStart = false, bool AllowContinuousReopen = false)
 {
     public void Validate(Rule app)
     {
         static bool Leaf(string s) => !string.IsNullOrWhiteSpace(s) && s == Path.GetFileName(s) && s.IndexOfAny(['/', '\\', ':']) < 0;
+        if (AllowContinuousReopen && !AllowPreservedStart)
+            throw new InvalidDataException("连续重开需要支持保留启动。");
         if (ConfirmAfterTrayCode is <= 0 or > 255 || !Leaf(Config) || !Config.EndsWith(".json") || !Leaf(Staged) || !Staged.EndsWith(".exe") ||
             Updaters.Any(f => !Leaf(f) || !f.EndsWith(".exe")) || Residuals.Length is 0 or > 8 ||
             Residuals.Any(r => !app.Programs.Any(p => p.File == r.File && p.Role == Role.Background) ||

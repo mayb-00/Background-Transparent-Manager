@@ -2,7 +2,7 @@ using System.Runtime.Versioning;
 
 namespace BTM.App;
 
-internal enum LaunchAdmission { Acquired, Busy, ReopenRequested, Queued, CleanupIncomplete }
+internal enum LaunchAdmission { Acquired, Busy, ReopenRequested, Queued, CleanupIncomplete, Forwarded }
 
 // Local objects are scoped to the Windows desktop session. The caller adds the
 // user SID and stable installation key. No shared signal grants cleanup authority.
@@ -13,7 +13,9 @@ internal sealed class LaunchSlot : IDisposable
     [ThreadStatic] private static HashSet<string>? held;
     private readonly string name, queueName;
     private readonly Mutex owner, transition, queue;
-    private readonly EventWaitHandle pending, reopened, cleaning, verified;
+    private readonly EventWaitHandle pending, reopened, cleaning, verified, offer, forwarded;
+    private int round;
+    private bool offered;
     private readonly List<WaitHandle> handles = [];
     private bool owns, waiting, requireVerified, exitStarted, confirmed;
 
@@ -30,6 +32,8 @@ internal sealed class LaunchSlot : IDisposable
             reopened = Signal("Reopened");
             cleaning = Signal("Cleaning");
             verified = Signal("Verified");
+            offer = Signal("ContinueOffer");
+            forwarded = Signal("ContinueRequest");
         }
         catch { Dispose(); throw; }
 
@@ -41,7 +45,7 @@ internal sealed class LaunchSlot : IDisposable
 
     // Enter, retry and Dispose on the UI thread. One waiting launch reserves
     // the next admission; duplicates cannot overtake it as the owner exits.
-    internal LaunchAdmission Enter(bool requestReopen) => UnderTransition(() =>
+    internal LaunchAdmission Enter(bool requestReopen, bool allowForward = false) => UnderTransition(() =>
     {
         held ??= new(StringComparer.Ordinal);
         if (owns || (waiting && requestReopen)) return LaunchAdmission.Busy;
@@ -62,6 +66,8 @@ internal sealed class LaunchSlot : IDisposable
                 reopened.Reset();
                 cleaning.Reset();
                 verified.Reset();
+                offer.Reset();
+                forwarded.Reset();
                 return LaunchAdmission.Acquired;
             }
             if (!requestReopen || Reopened) return LaunchAdmission.Busy;
@@ -72,26 +78,56 @@ internal sealed class LaunchSlot : IDisposable
             }
             if (!pending.WaitOne(0)) return LaunchAdmission.Busy;
             reopened.Set();
+            if (allowForward && offer.WaitOne(0))
+            {
+                forwarded.Set();
+                return LaunchAdmission.Forwarded;
+            }
             waiting = true;
             return LaunchAdmission.ReopenRequested;
         }
         finally { if (!waiting) ReleaseQueue(); }
     });
 
-    internal void BeginExit() => UnderTransition(() =>
+    internal int BeginExit() => UnderTransition(() =>
     {
         if (!owns || exitStarted) throw new InvalidOperationException("无法重复开始退出处理。");
         exitStarted = true;
         pending.Set();
+        return ++round;
+    });
+
+    // Offer only after pinning the complete eligible set. The sender can request
+    // a fresh launch prompt, never a launch or cleanup without a user response.
+    internal bool OfferContinuation(int ticket) => UnderTransition(() =>
+    {
+        if (!owns || ticket != round || !exitStarted || confirmed || Reopened || !pending.WaitOne(0)) return false;
+        offered = true;
+        return offer.Set();
+    });
+
+    internal bool FinishPrompt(int ticket, CancellationToken token) => UnderTransition(() =>
+    {
+        if (!owns || ticket != round || !exitStarted || confirmed || !pending.WaitOne(0)) return false;
+        pending.Reset();
+        offer.Reset();
+        bool resume = offered && Reopened && forwarded.WaitOne(0) && !token.IsCancellationRequested;
+        offered = false;
+        if (!resume) return false;
+        forwarded.Reset();
+        reopened.Reset();
+        exitStarted = false;
         return true;
     });
 
     // Serialize the user's affirmative response with competing launch requests.
     // If a reopen won the race, even a late Yes cannot revive the old consent.
-    internal bool ConfirmExit(CancellationToken token) => UnderTransition(() =>
+    internal bool ConfirmExit(CancellationToken token, int ticket = 1) => UnderTransition(() =>
     {
-        if (!owns || !exitStarted || confirmed || Reopened || token.IsCancellationRequested) return false;
+        if (!owns || ticket != round || !exitStarted || confirmed || Reopened || !pending.WaitOne(0) || token.IsCancellationRequested) return false;
         pending.Reset();
+        offer.Reset();
+        offered = false;
         cleaning.Set();
         confirmed = true;
         return true;

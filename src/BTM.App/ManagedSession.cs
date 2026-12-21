@@ -8,7 +8,7 @@ namespace BTM.App;
 
 internal sealed record LaunchPreparation(Instance[] ReleaseBeforeStart, PreservedInstance[] Keep);
 
-// One user-issued launch. Existing interactive sessions are never adopted.
+// One uninterrupted observer. Existing interactive sessions are never adopted.
 internal sealed class ManagedSession(LabProfile profile)
 {
     private readonly int desktop = DesktopSession();
@@ -223,8 +223,37 @@ internal sealed class ManagedSession(LabProfile profile)
         return [.. items];
     }
 
+    private sealed record PinnedResidual(Instance Target, Residual Rule, string Path, Process Process,
+        int Parent, long Created, long Started, long Ended)
+    {
+        internal PreservedInstance Identity => new(Target, Created);
+    }
+
+    private bool StillOwned(PinnedResidual item)
+    {
+        if (item.Process.HasExited) return false;
+        var command = CommandLine(item.Process.Id, out var parent);
+        return parent == item.Parent && MatchesPinned(item, command);
+    }
+
+    private bool MatchesPinned(PinnedResidual item, string command)
+    {
+        var p = item.Process;
+        return !p.HasExited && string.Equals(p.MainModule?.FileName, item.Path, StringComparison.OrdinalIgnoreCase) &&
+            p.StartTime.ToUniversalTime().Ticks == item.Created &&
+            SessionPolicy.Owned(item.Path, item.Rule, command, SameUser(p), p.SessionId, desktop,
+                item.Created, item.Started, item.Ended) && !p.HasExited;
+    }
+
+    private void VerifyCycle(List<PinnedResidual> owned, AppSnapshot scan)
+    {
+        var pinned = owned.Select(c => c.Identity).ToArray();
+        if (!ContinuousReopen.Matches(pinned, InspectBackground(scan)) || !owned.All(StillOwned))
+            throw new InvalidOperationException("连续观察的组件已变化，未接管或清理。请重新检查。");
+    }
+
     public async Task<LaunchOutcome> Run(IProgress<string> progress, CancellationToken token, LaunchPreparation preparation,
-        LaunchSlot slot, Func<Task<bool>> confirmExit, bool queued)
+        LaunchSlot slot, Func<int, Instance[], Task<bool>> confirmExit, Func<Instance[], Task<bool>> confirmRestart, bool queued)
     {
         RequireDesktop(profile);
         traceEnabled = true;
@@ -246,7 +275,39 @@ internal sealed class ManagedSession(LabProfile profile)
             }
             if (initial.Processes.Length != 0) throw new InvalidOperationException("存在其他运行组件，不能接管已有会话。");
         }
+        var owned = new List<PinnedResidual>();
+        try
+        {
+            for (int cycle = 1; ; cycle++)
+            {
+                var result = await RunRound(progress, token, kept, slot, confirmExit, owned, cycle);
+                if (result != null) return result;
+                // No queued startup and no imported state: the original owner still holds all handles.
+                token.ThrowIfCancellationRequested();
+                Trace("continuous-reopen revoked-previous-prompt");
+                progress.Report("已撤销旧确认，正在核对连续观察的组件…");
+                VerifyCycle(owned, Check());
+                token.ThrowIfCancellationRequested();
+                if (!await confirmRestart(owned.Select(c => c.Target).ToArray()))
+                {
+                    Trace("continuous-reopen cancelled");
+                    return new("已取消重新启动，未清理。", CloseQuietly: true, ExitCode: 2);
+                }
+                token.ThrowIfCancellationRequested();
+                RequireDesktop(profile);
+                VerifyCycle(owned, Check());
+                Trace($"continuous-reopen round={cycle + 1} pinned={owned.Count}");
+            }
+        }
+        finally { foreach (var candidate in owned) candidate.Process.Dispose(); }
+    }
+
+    // null means the same observer received a pre-consent request, not permission to launch.
+    private async Task<LaunchOutcome?> RunRound(IProgress<string> progress, CancellationToken token, PreservedInstance[] kept,
+        LaunchSlot slot, Func<int, Instance[], Task<bool>> confirmExit, List<PinnedResidual> owned, int cycle)
+    {
         token.ThrowIfCancellationRequested();
+        ended = default;
         using var main = Process.Start(new ProcessStartInfo(Path.Combine(root, profile.Rule.Main))
         { WorkingDirectory = root, UseShellExecute = false }) ?? throw new InvalidOperationException("启动失败");
         started = main.StartTime.ToUniversalTime();
@@ -269,16 +330,18 @@ internal sealed class ManagedSession(LabProfile profile)
         var delta = main.ExitTime.ToUniversalTime() - tray.ExitTime.ToUniversalTime();
         Trace($"exit main={main.ExitCode} tray={tray.ExitCode} deltaMs={(long)delta.TotalMilliseconds}");
         ended = (main.ExitTime > tray.ExitTime ? main.ExitTime : tray.ExitTime).ToUniversalTime();
-        slot.BeginExit();
+        int ticket = slot.BeginExit();
         var grace = Stopwatch.StartNew();
         progress.Report("主程序与托盘已结束 · 正在复查重开和更新");
-        var pending = Check().Processes;
+        var snapshot = Check();
+        var pending = snapshot.Processes;
         EnsureNotReopened();
         var review = SessionPolicy.ReviewExit(pending, kept, profile.Session.ConfirmAfterTrayCode, main.ExitCode, tray.ExitCode, delta);
         Trace($"exit-review {review}");
         switch (review)
         {
             case ExitReview.NoResiduals:
+                RequirePinsExited();
                 Trace("verified cleaned=0 remaining=0");
                 return new("本次会话结束，复查未见已知残留。", CloseQuietly: true);
             case ExitReview.PreservedOnly:
@@ -294,8 +357,8 @@ internal sealed class ManagedSession(LabProfile profile)
 
         // Pin candidates before asking. Consent never covers a process which
         // appears later, even if it uses the same PID or executable.
-        var owned = new List<(Instance Target, Residual Rule, string Path, Process Process)>();
-        try
+        if (cycle > 1) VerifyCycle(owned, snapshot);
+        else
         {
             foreach (var rule in profile.Session.Residuals)
             {
@@ -310,20 +373,40 @@ internal sealed class ManagedSession(LabProfile profile)
                 try
                 {
                     _ = p.SafeHandle;
-                    if (Owns(p, rule, path))
+                    var command = CommandLine(p.Id, out var parent);
+                    var candidate = new PinnedResidual(target, rule, path, p, parent, p.StartTime.ToUniversalTime().Ticks,
+                        started.Ticks, ended.Ticks);
+                    if ((parent == main.Id || parent == tray.Id) && MatchesPinned(candidate, command))
                     {
-                        owned.Add((target, rule, path, p));
+                        owned.Add(candidate);
                         keep = true;
                     }
                 }
                 finally { if (!keep) p.Dispose(); }
             }
-            EnsureNotReopened();
-            if (owned.Count == 0) return new("没有可归属到本次会话的已知残留，未清理。");
-            Trace("exit-confirm-request");
-            var elapsed = Stopwatch.StartNew();
-            bool confirmed = await confirmExit();
-            EnsureNotReopened();
+        }
+        EnsureNotReopened();
+        if (owned.Count == 0) return new("没有可归属到本次会话的已知残留，未清理。");
+        if (profile.Host != null && profile.LaunchId != null && profile.Session.AllowContinuousReopen &&
+            ContinuousReopen.CanOffer(profile.Session, kept.Length, pending, owned.Select(c => c.Identity).ToArray()))
+        {
+            if (cycle == 1) VerifyCycle(owned, snapshot);
+            if (slot.OfferContinuation(ticket)) Trace($"continuous-reopen offered round={ticket} pinned={owned.Count}");
+        }
+        Trace("exit-confirm-request");
+        var elapsed = Stopwatch.StartNew();
+        bool confirmed = await confirmExit(ticket, owned.Select(c => c.Target).ToArray());
+        if (!confirmed && slot.FinishPrompt(ticket, token))
+        {
+            if (elapsed.Elapsed < TimeSpan.FromMinutes(2)) return null;
+            Trace("continuous-reopen expired");
+            return new("退出确认已超时，未清理或启动。请重新打开应用。");
+        }
+        EnsureNotReopened();
+        return await FinishExit();
+
+        async Task<LaunchOutcome> FinishExit()
+        {
             if (!confirmed || elapsed.Elapsed > TimeSpan.FromMinutes(2))
             {
                 Trace("exit-unconfirmed");
@@ -336,10 +419,12 @@ internal sealed class ManagedSession(LabProfile profile)
                 EnsureNotReopened();
                 await Task.Delay(100, token);
             }
+            if (cycle > 1) VerifyCycle(owned, Check());
             var count = 0;
-            foreach (var (target, rule, path, p) in owned)
+            foreach (var candidate in owned)
             {
-                string role = rule.File == profile.Rule.Task.Target ? "helper" : "widget";
+                var p = candidate.Process;
+                string role = candidate.Rule.File == profile.Rule.Task.Target ? "helper" : "widget";
                 if (!Ready()) continue;
                 bool requested = slot.Cleanup(token, () => !p.HasExited && p.CloseMainWindow());
                 if (requested) Trace($"residual {role} close-requested");
@@ -362,8 +447,8 @@ internal sealed class ManagedSession(LabProfile profile)
                 {
                     EnsureNotReopened();
                     if (p.HasExited) { Trace($"residual {role} already-exited"); return false; }
-                    if (!Owns(p, rule, path)) { Trace($"residual {role} identity-mismatch"); return false; }
-                    if (Present(target)) return true;
+                    if (!StillOwned(candidate)) { Trace($"residual {role} identity-mismatch"); return false; }
+                    if (Present(candidate.Target)) return true;
                     Trace($"residual {role} no-longer-present");
                     return false;
                 }
@@ -371,7 +456,11 @@ internal sealed class ManagedSession(LabProfile profile)
             await Task.Delay(2000, token);
             EnsureNotReopened();
             var final = Check();
-            if (final.Processes.Length == 0) slot.CompleteCleanup(token);
+            if (final.Processes.Length == 0)
+            {
+                RequirePinsExited();
+                slot.CompleteCleanup(token);
+            }
             Trace($"verified cleaned={count} remaining={final.Processes.Length}");
             if (final.Processes.Length == 0)
                 return new($"本次会话结束，处理 {count} 个残留。复查未见已知组件。", CloseQuietly: true);
@@ -379,7 +468,12 @@ internal sealed class ManagedSession(LabProfile profile)
                 return new($"处理 {count} 个本次残留，另有 {final.Processes.Length} 个组件不在清理范围内，已保留。");
             return new($"仍有 {final.Processes.Length} 个已知进程，不继续尝试，请检查详情。");
         }
-        finally { foreach (var candidate in owned) candidate.Process.Dispose(); }
+
+        void RequirePinsExited()
+        {
+            if (owned.Any(c => !c.Process.HasExited))
+                throw new InvalidOperationException("仍有受观察的实例在运行，无法确认清零。");
+        }
 
         void EnsureNotReopened()
         {
@@ -393,14 +487,6 @@ internal sealed class ManagedSession(LabProfile profile)
             if (!SessionPolicy.StillPending(pending, current))
                 throw new InvalidOperationException("出现新组件，停止清理。");
             return current.Contains(target);
-        }
-        bool Owns(Process p, Residual rule, string path)
-        {
-            if (p.HasExited || !string.Equals(p.MainModule?.FileName, path, StringComparison.OrdinalIgnoreCase)) return false;
-            var command = CommandLine(p.Id, out var parent);
-            return (parent == main.Id || parent == tray.Id) &&
-                SessionPolicy.Owned(path, rule, command, SameUser(p), p.SessionId, desktop,
-                    p.StartTime.ToUniversalTime().Ticks, started.Ticks, ended.Ticks);
         }
     }
 
