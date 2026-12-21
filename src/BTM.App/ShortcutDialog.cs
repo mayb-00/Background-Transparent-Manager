@@ -2,13 +2,13 @@ namespace BTM.App;
 
 internal static class ShortcutDialog
 {
-    internal static async Task<string?> Show(Form owner, LabProfile profile, CancellationToken token, bool removeOnly = false)
+    internal static async Task<string?> Show(Form owner, LabProfile profile, CancellationToken token, bool removeOnly = false, bool startMenu = false)
     {
         ShortcutStore store;
         ShortcutState state;
         try
         {
-            store = DesktopShortcuts.For(profile);
+            store = DesktopShortcuts.For(profile, startMenu);
             state = await Task.Run(store.Inspect, token);
         }
         catch (InvalidOperationException) when (removeOnly) { return null; }
@@ -23,7 +23,7 @@ internal static class ShortcutDialog
         }
         if (state == ShortcutState.Missing)
         {
-            if (!Confirm("在你的本地桌面新增受管快捷方式？\n\n只在应用已开启管理且环境核验通过时创建。原快捷方式保留，不开启管家登录自启。"))
+            if (!Confirm((startMenu ? "在个人开始菜单新增受管入口？可自行尝试固定到任务栏，请核对固定后是否仍使用此入口。" : "在你的本地桌面新增受管快捷方式？") + "\n\n只在应用已开启管理且环境核验通过时创建。原快捷方式保留，不开启管家登录自启。"))
                 return null;
             await Task.Run(() =>
             {

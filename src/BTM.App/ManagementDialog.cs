@@ -28,9 +28,9 @@ internal static class ManagementDialog
         }
         return text + "\n" + (reasons == null ? "" : reasons + "\n") + Scope + "\n\n只有核准的设备、用户和版本可执行。当前预览没有修改任何配置。";
     }
-    internal static async Task<bool> OpenAsync(bool restore)
+    internal static async Task<bool> OpenAsync(bool restore, bool repair = false)
     {
-        using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, restore ? "--restore" : "--manage") { UseShellExecute = true, Verb = "runas", WorkingDirectory = Environment.SystemDirectory })
+        using var process = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, repair ? "--repair" : restore ? "--restore" : "--manage") { UseShellExecute = true, Verb = "runas", WorkingDirectory = Environment.SystemDirectory })
             ?? throw new InvalidOperationException("无法启动授权窗口");
         await process.WaitForExitAsync();
         if (process.ExitCode == 5) throw new UnauthorizedAccessException("授权账号或测试环境不匹配，没有执行修改。");
@@ -40,7 +40,7 @@ internal static class ManagementDialog
 
     // Elevated instance accepts no caller-specified values or paths. Build
     // its own fresh plan from the embedded lab profile and require local confirmation.
-    internal static int Confirm(bool requestedRestore)
+    internal static int Confirm(bool requestedRestore, bool repair = false)
     {
         if (LabProfile.Current is not { CanManage: true } profile) return 5;
         using var identity = WindowsIdentity.GetCurrent();
@@ -57,6 +57,17 @@ internal static class ManagementDialog
             var settings = new StartupSettings(profile);
             var transaction = new Transaction(settings, journal);
             var b = journal.Load();
+            if (repair)
+            {
+                if (profile.Host is not { } bound || b is not { Phase: Phase.Managed }) return 5;
+                var reverted = bound.Reverted(b.Started);
+                if (reverted.Length == 0) { MessageBox.Show("未发现与原备份完全相同的回写项，无需修复。"); return 2; }
+                string changes = string.Join("\n", reverted.Select(c => "• " + Policy.Describe(c)));
+                if (MessageBox.Show($"{bound.App}\n以下项目与管理前备份相同，不能确定是谁改回的。\n{changes}\n\n是否重新应用以上限制？原备份不变。机器级设置可能影响其他用户。若中断，部分限制可能已生效，请重新核对。",
+                    "修复启动限制", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 2;
+                bound.Reapply(b.Started, reverted);
+                return 0;
+            }
             bool restore = b is { Phase: not Phase.Restored };
             if (restore != requestedRestore) throw new InvalidOperationException("管理状态已变化，请先重新检查。");
             profile.Host?.Preflight(true);

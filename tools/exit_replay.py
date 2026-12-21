@@ -91,6 +91,11 @@ def rounds(lines):
             else:
                 current['resume'] = 'unknown'
             continue
+        if key == 'pause-source':
+            if event != 'pause-source suspend' or current.get('resume') != 'armed' or 'suspend' in current:
+                current['resume'] = 'unknown'
+            current['suspend'] = True
+            continue
         if key == 'lock-probe':
             sample = event.partition(' ')[2]
             try:
@@ -136,7 +141,7 @@ def rounds(lines):
         if re.fullmatch(r'preserved-only remaining=[1-9][0-9]*', event):
             current['preserved-only'] = True
             continue
-        if event in ('exit-feedback keep', 'exit-preference keep', 'exit-prompt targets-gone',
+        if event in ('exit-declared one-shot', 'exit-feedback keep', 'exit-preference keep', 'exit-prompt targets-gone',
                      'exit-prompt inventory-veto', 'cleanup-natural all-exited', 'exit-unconfirmed'):
             current[event] = True
             continue
@@ -183,7 +188,8 @@ def replay(folder, code=None, labels=None):
     signals, scores, outcomes = Counter(), Counter(), Counter()
     windows, stops, verification = Counter(), Counter(), Counter()
     probes, resumes, labelled_signals, timeouts = Counter(), Counter(), Counter(), Counter()
-    durations = {name: [] for name in (*STAGES, 'lock_to_unlock', 'unlock_to_resume')}
+    powers = Counter()
+    durations = {name: [] for name in (*STAGES, 'lock_to_unlock', 'unlock_to_resume', 'suspend_to_return', 'return_to_resume')}
     seen = set()
     files = prompts = unreadable = 0
     for file in folder.glob('*.log'):
@@ -208,13 +214,16 @@ def replay(folder, code=None, labels=None):
                 stops[events['stop']] += 1
             if 'resume' in events:
                 state = 'unknown' if 'invalid' in events or 'probe' in events else events['resume']
-                resumes[state] += 1
-                if state == 'timeout':
+                if 'suspend' in events:
+                    powers[state] += 1
+                else:
+                    resumes[state] += 1
+                if state == 'timeout' and 'suspend' not in events:
                     timeouts[events.get('timeout_stage', 'not_recorded')] += 1
                 if state == 'continued' and events.get('lock_times') and 'timeout_stage' not in events:
                     wait, recheck = events['lock_times']
-                    durations['lock_to_unlock'].append(wait)
-                    durations['unlock_to_resume'].append(recheck)
+                    durations['suspend_to_return' if 'suspend' in events else 'lock_to_unlock'].append(wait)
+                    durations['return_to_resume' if 'suspend' in events else 'unlock_to_resume'].append(recheck)
             if 'probe' in events:
                 valid = 'resume' not in events and events.get('stop') == 'session-lock' and not any(k in events for k in (
                     'invalid', 'exit', 'exit-confirm-shown', 'exit-confirmed', 'verification'))
@@ -222,7 +231,7 @@ def replay(folder, code=None, labels=None):
             elif events.get('stop') == 'session-lock' and 'resume' not in events:
                 probes['not_recorded'] += 1
             # Observed UI responses are not independent labels and cannot train or authorize a decision.
-            for event, name in [('exit-confirmed', 'cleanup_confirmed'), ('exit-feedback keep', 'keep'),
+            for event, name in [('exit-declared one-shot', 'declared_once'), ('exit-confirmed', 'cleanup_confirmed'), ('exit-feedback keep', 'keep'),
                                 ('exit-preference keep', 'keep_by_preference'),
                                 ('preserved-only', 'preserved_only'),
                                 ('exit-prompt inventory-veto', 'prompt_inventory_veto'),
@@ -250,7 +259,7 @@ def replay(folder, code=None, labels=None):
     return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
             'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'observed_events': dict(outcomes),
             'observation_stop_requests': dict(stops), 'verification': dict(verification),
-            'lock_probes': dict(probes), 'lock_resume': dict(resumes), 'lock_timeout_stages': dict(timeouts),
+            'lock_probes': dict(probes), 'power_resume': dict(powers), 'lock_resume': dict(resumes), 'lock_timeout_stages': dict(timeouts),
             'signal_by_intent_label': dict(labelled_signals),
             'window_observations': dict(windows), 'pair_only_baseline': dict(scores),
             'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}

@@ -9,11 +9,13 @@ public sealed record Residual(string File, string Argument, string? PriorWindowA
 }
 public sealed record SessionRule(string Config, string Staged, string[] Updaters, Residual[] Residuals,
     int? ConfirmAfterTrayCode = null, bool AllowPreservedStart = false, bool AllowContinuousReopen = false,
-    bool ObserveLockPair = false, bool AllowLockResume = false, bool ExtendedLockWait = false)
+    bool ObserveLockPair = false, bool AllowLockResume = false, bool ExtendedLockWait = false, bool AllowShortSuspend = false)
 {
     public void Validate(Rule app)
     {
         static bool Leaf(string s) => !string.IsNullOrWhiteSpace(s) && s == Path.GetFileName(s) && s.IndexOfAny(['/', '\\', ':']) < 0;
+        if (AllowShortSuspend && (!AllowLockResume || ExtendedLockWait))
+            throw new InvalidDataException("短暂挂起接续仅支持标准的一分钟接续策略。");
         if (ExtendedLockWait && !AllowLockResume)
             throw new InvalidDataException("延长锁屏等待需要先启用解锁接续。");
         if (AllowLockResume && (!AllowPreservedStart || ObserveLockPair))

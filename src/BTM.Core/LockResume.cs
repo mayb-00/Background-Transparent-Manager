@@ -16,11 +16,14 @@ public sealed class LockResume(bool extendedWait = false)
     private Task? exit;
     public bool StoppedOnLock { get; private set; }
 
-    public bool TryPause()
+    public bool PowerPause { get; private set; }
+    public bool TryPause() => TryPause(false);
+    public bool TryPause(bool power)
     {
         lock (sync)
         {
             if (phase != Phase.Armed || exit!.IsCompleted) return false;
+            PowerPause = power;
             phase = Phase.Paused;
             elapsed.Start();
             paused.SetResult();
@@ -63,6 +66,7 @@ public sealed class LockResume(bool extendedWait = false)
                     return false;
                 }
             }
+            if (PowerPause) trace("pause-source suspend");
             trace("lock-resume paused");
             string failure = "interrupted";
             TimeSpan checkedAt = default;

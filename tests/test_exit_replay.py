@@ -94,6 +94,17 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(r['lock_resume']['query-timeout'], 1)
         self.assertNotIn('private', json.dumps(r))
 
+    def test_power_resume_does_not_count_as_unlock_or_consent(self):
+        self.log('a', 'main-start', 'tray-observed', 'lock-resume armed', 'pause-source suspend',
+                 'lock-resume paused', 'lock-resume continued', 'lock-timing waitMs=12000 recheckMs=300 limitSec=60')
+        self.log('b', 'main-start', 'exit main=0 tray=0 deltaMs=200', 'exit-declared one-shot')
+        result = replay(self.folder)
+        self.assertEqual(result['power_resume'], {'continued': 1})
+        self.assertEqual(result['lock_resume'], {})
+        self.assertEqual(result['timing_ms']['suspend_to_return'], {'samples': 1, 'median': 12000})
+        self.assertEqual(result['observed_events'], {'declared_once': 1})
+        self.assertEqual(result['verification'], {'not_recorded': 2})
+
     def test_only_complete_successful_resume_has_split_timings(self):
         prefix = ('main-start', 'tray-observed', 'lock-resume armed', 'lock-resume paused')
         continued = 'lock-resume continued'

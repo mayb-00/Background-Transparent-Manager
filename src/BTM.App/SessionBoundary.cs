@@ -17,6 +17,11 @@ internal sealed class SessionBoundary : NativeWindow, IDisposable
     internal CancellationToken Token => source.Token;
     internal string? StopEvent { get; private set; }
 
+    internal BTM.Core.ExitIntent? Intent { get; init; }
+    internal bool AllowShortSuspend { get; init; }
+    private bool suspended, automatic;
+    private DateTimeOffset sleepTime;
+    internal bool UsedPowerPause { get; private set; }
     private readonly BTM.Core.LockProbe? probe;
 
     private readonly BTM.Core.LockResume? resume;
@@ -41,7 +46,22 @@ internal sealed class SessionBoundary : NativeWindow, IDisposable
     {
         if (registered && ObservationLifetime.Interruption(m.Msg, m.WParam) is { } reason)
         {
+            Intent?.Revoke();
             if (source.IsCancellationRequested) probe?.Interrupt();
+            else if (reason == "power-suspend" && AllowShortSuspend && !suspended && resume?.TryPause(power: true) == true)
+            {
+                suspended = UsedPowerPause = true;
+                sleepTime = DateTimeOffset.UtcNow;
+            }
+            else if (reason == "power-resume" && suspended && DateTimeOffset.UtcNow >= sleepTime &&
+                DateTimeOffset.UtcNow - sleepTime < TimeSpan.FromSeconds(60) && m.WParam == 18 && !automatic)
+                automatic = true; // automatic wake alone never resumes observation
+            else if (reason == "power-resume" && suspended && automatic && m.WParam == 7 &&
+                DateTimeOffset.UtcNow >= sleepTime && DateTimeOffset.UtcNow - sleepTime < TimeSpan.FromSeconds(60))
+            {
+                suspended = false;
+                resume!.Unlock();
+            }
             else if (reason != "session-lock" || resume?.TryPause() != true)
             {
                 StopEvent = "observation-stop-request " + reason;
@@ -52,7 +72,12 @@ internal sealed class SessionBoundary : NativeWindow, IDisposable
         else if (registered && m.Msg == 0x02B1 && m.WParam == 8) // WTS_SESSION_UNLOCK
         {
             probe?.Unlock();
-            resume?.Unlock();
+            if (suspended)
+            {
+                StopEvent = "observation-stop-request power-suspend";
+                source.Cancel();
+            }
+            else resume?.Unlock();
         }
         base.WndProc(ref m);
     }

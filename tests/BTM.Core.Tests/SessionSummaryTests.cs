@@ -94,6 +94,19 @@ public sealed class SessionSummaryTests
     }
 
     [Fact]
+    public void ShowsScopedDeclarationAndDoesNotExposeUnknownEntryData()
+    {
+        var log = Log(Pair, "exit-declared one-shot", "exit-confirmed", "exit-subset count=1", "residual widget forced", "verified cleaned=1 remaining=1");
+        string stamp = $"{DateTimeOffset.UnixEpoch.AddSeconds(2):o} ";
+        var result = SessionSummary.Parse(log.Replace("round-start 1", "launch-origin desktop\n" + stamp + "round-start 1"), App)!;
+        Assert.True(result.Declared);
+        Assert.Equal(1, result.Subset);
+        Assert.Equal("个人桌面", result.Origin);
+        Assert.Equal(SessionResult.Remaining, result.Result);
+        Assert.DoesNotContain("secret", SessionSummary.Parse(log.Replace("round-start 1", "launch-origin secret\n" + stamp + "round-start 1"), App)!.ToString());
+    }
+
+    [Fact]
     public void DistinguishesTimeoutAndSuccessfulContinuation()
     {
         Assert.Equal(SessionResult.TimedOut, SessionSummary.Parse(Log("lock-resume timeout", "observation-stop-request session-lock"), App)!.Result);

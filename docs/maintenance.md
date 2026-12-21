@@ -49,6 +49,8 @@ P2.8：`exit-prompt inventory-veto` 表示等待决策期间复查阻止了旧�
 
 重复请求约 10 秒后退出：先区分有观察者（`LaunchSlot.Enter` 返回 `Busy`）与无观察者但仍有主程序或托盘（`HostScope.ValidateScope` / `Policy.Block`）。两者都可能返回 1 且不创建会话日志。`LaunchTray` 为非静默结果保留约 10 秒供查看详情；不代表预检耗时或系统一定展示了通知。不能按退出码或 `Busy` 一律静默，管理操作、排队冲突和预检故障也需要反馈。
 
+0.8 [五阶段范围](first-five.md)：预约查 `ExitIntent` → `ExitDeclaration` → `ManagedSession` 原基线、首次退出与 `LaunchSlot`。`exit-declared one-shot` 是预约命中，`exit-subset count=N` 是选择范围，仍以末次 `verified` 为准。`pause-source suspend` 与锁屏分开聚合。应用中心查 `StudyCenter` → `StudyInventory` / `StudyDiscovery` → `StudySeries`。无完整样本不要推算用量或复活；来源标签和知识卡均不是操作权限。限时维护查 `LoginGuard` → `GuardWindow` → `HostScope.Reverted/Reapply`，批量登录项另查 `BatchLogin` → `LoginBatch`，两套记录不可混用。回归 `ExitIntentTests`、`GuardWindowTests`、`BatchLoginTests`、`StudyTests` 和离线回放。
+
 0.6 已有组件启动仍询问：查 `LaunchPreference.PreservedScope`、`LaunchFlow`、`ManagedSession.Run`。除普通启动范围外，还需完整同批、精确创建时刻、路径、实例编号和独立勾选。预检与实际启动之间减少组件时，明确确认可按原规则缩减，偏好命中则停止。`launch-preference preserved` 不等于 `exit-preference keep`。`PreferenceMenu` 只撤回对应偏好，见 `PreservedPreferenceTests`。
 
 0.6 启动项页只读恢复核对：`HostScope.ReviewRecovery` 核对包、事务、宿主和文件，`RecoveryReview.Inspect` 只比较未释放且已尝试的配置及指纹。读取失败、外部变化、已经恢复原值、已释放分别显示，不调用 `Change` 或执行脚本。核对失败保留备份，不作为恢复成功的凭据。见 `RecoveryReviewTests`。最近活动中 `forced` 是已请求强制结束，不是进程已退出；不得与 `close-requested` 相加作为处理项数。

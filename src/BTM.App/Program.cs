@@ -10,14 +10,14 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Any(arg => arg is "--check-rule" or "--compare-rules")) return RulePicker.Review(args);
+        if (args.Any(arg => arg is "--check-rule" or "--compare-rules" or "--check-card" or "--compare-cards")) return RulePicker.Review(args);
         if (args.Any(arg => arg.StartsWith("--launch", StringComparison.OrdinalIgnoreCase)))
             return Launch(args);
         var example = args.Contains("--example");
-        if (args is ["--manage"] or ["--restore"])
+        if (args is ["--manage"] or ["--restore"] or ["--repair"])
         {
             ApplicationConfiguration.Initialize();
-            return ManagementDialog.Confirm(args[0] == "--restore");
+            return ManagementDialog.Confirm(args[0] == "--restore", args[0] == "--repair");
         }
         if (args.Contains("--report") || args is ["--check-host"])
         {
@@ -54,11 +54,14 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         try
         {
+            if (args is ["--center"] or ["--center", "--example"]) { Application.Run(new StudyCenter(example)); return 0; }
             Rule? selected = null;
             if (!example && LabProfile.Current == null && !File.Exists(Path.Combine(AppContext.BaseDirectory, "rules", "app.json")))
             {
                 using var welcome = new WelcomeForm();
-                if (welcome.ShowDialog() != DialogResult.OK) return 0;
+                var choice = welcome.ShowDialog();
+                if (choice == DialogResult.Retry) { Application.Run(new StudyCenter()); return 0; }
+                if (choice != DialogResult.OK) return 0;
                 selected = welcome.Selected;
                 example = selected == null;
             }

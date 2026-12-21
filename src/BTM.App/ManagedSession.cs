@@ -19,6 +19,9 @@ internal sealed class ManagedSession(LabProfile profile)
     private string root = "";
     private readonly Guid session = Guid.NewGuid();
     private bool traceEnabled;
+    internal Func<bool>? SharedConflict { get; init; }
+    internal ExitIntent? Intent { get; set; }
+    internal Instance[]? Selected { get; set; }
     internal LockProbe? Probe { get; set; }
     internal LockResume? Resume { get; set; }
 
@@ -121,6 +124,19 @@ internal sealed class ManagedSession(LabProfile profile)
             throw new InvalidOperationException("原有守护组件尚未退出。");
         Trace("prior-helper-ended");
         await Task.Delay(1500, token);
+    }
+
+    // Best-effort observation after a veto. It cannot change the failed outcome.
+    internal void DiagnoseStop()
+    {
+        if (!traceEnabled || ended == default) return;
+        try
+        {
+            var snapshot = new WindowsInventory(profile.Rule).Scan();
+            if (snapshot.UpdateEvidence) Trace("stop-evidence update");
+            else if (snapshot.Processes.Any(p => p.Role is Role.Main or Role.Tray)) Trace("stop-evidence active-again");
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { }
     }
 
     private AppSnapshot Check()
@@ -307,6 +323,7 @@ internal sealed class ManagedSession(LabProfile profile)
         traceEnabled = true;
         Trace(queued ? "session-request after-verified-cleanup" : "session-request");
         if (LaunchRequest.IsAppId(profile.LaunchId)) Trace("session-app " + profile.LaunchId);
+        Trace("launch-origin " + EntryEvidence.Origin());
         var initial = Check();
         var kept = preparation.Keep;
         if (kept.Length > 0)
@@ -381,6 +398,7 @@ internal sealed class ManagedSession(LabProfile profile)
     private sealed class LockBaseline(PreservedInstance[] items) : IDisposable
     {
         internal readonly List<Process> Handles = [];
+        internal PreservedInstance[] Preview => [.. items];
         internal bool Matches(PreservedInstance[] current) => ContinuousReopen.Matches(items, current) &&
             Handles.Count == items.Length && Handles.All(p => !p.HasExited);
         public void Dispose() { foreach (var p in Handles) p.Dispose(); }
@@ -453,6 +471,8 @@ internal sealed class ManagedSession(LabProfile profile)
             var mainExit = main.WaitForExitAsync(wait.Token);
             var trayExit = tray.WaitForExitAsync(wait.Token);
             var firstExit = Task.WhenAny(mainExit, trayExit);
+            if (cycle == 1 && kept.Length == 0 && baseline != null && resume is { LimitSeconds: 60 })
+                Intent?.Offer(baseline.Preview, firstExit);
             slot.SetObserving(true);
             try
             {
@@ -467,7 +487,7 @@ internal sealed class ManagedSession(LabProfile profile)
                     }, step =>
                     {
                         Trace(step);
-                        if (step == "lock-resume continued") progress.Report("解锁复核通过 · 已继续观察原会话");
+                        if (step == "lock-resume continued") progress.Report("中断后复核通过 · 已继续观察原会话");
                     }, token);
                 }
                 finally { slot.SetObserving(false); }
@@ -506,6 +526,7 @@ internal sealed class ManagedSession(LabProfile profile)
                 Trace($"preserved-only remaining={pending.Length}");
                 return new($"已保留启动前的 {pending.Length} 个组件。", CloseQuietly: true);
             case ExitReview.IncompleteSignal:
+                Trace("exit-reason " + ExitIntent.Classify(main.ExitCode, tray.ExitCode, delta, profile.Session.ConfirmAfterTrayCode, false, false));
                 return new($"无法确认正常退出（主程序 {main.ExitCode}，托盘 {tray.ExitCode}），跳过清理。");
             case ExitReview.CheckOwnership:
                 break;
@@ -545,6 +566,7 @@ internal sealed class ManagedSession(LabProfile profile)
         }
         EnsureNotReopened();
         if (owned.Count == 0) return new("没有可归属到本次会话的已知残留，未清理。");
+        if (SharedConflict?.Invoke() == true) throw new InvalidOperationException("另一应用也声明了所用组件，已跳过清理。请核对知识卡。");
         if (profile.Host != null && profile.LaunchId != null && profile.Session.AllowContinuousReopen &&
             ContinuousReopen.CanOffer(profile.Session, kept.Length, pending, owned.Select(c => c.Identity).ToArray()))
         {
@@ -569,7 +591,21 @@ internal sealed class ManagedSession(LabProfile profile)
         }
         var targets = owned.Select(c => c.Target).ToArray();
         bool keepEligible = LaunchPreference.MayRememberKeep(cycle, main.ExitCode, tray.ExitCode, kept.Length, pending, targets);
-        var answer = confirmExit(ticket, targets, DismissPrompt, keepEligible);
+        Selected = null;
+        var reason = ExitIntent.Classify(main.ExitCode, tray.ExitCode, delta, profile.Session.ConfirmAfterTrayCode, slot.Reopened, false);
+        var identities = owned.Select(c => c.Identity).ToArray();
+        var chosen = keepEligible && !continued && baseline != null && baseline.Matches(identities) &&
+            targets.Length == profile.Session.Residuals.Length && delta > TimeSpan.Zero && delta <= TimeSpan.FromSeconds(1)
+            ? Intent?.Consume(identities, tray.ExitTime.ToUniversalTime(), reason) : null;
+        Intent?.Revoke();
+        Task<ExitResponse> answer;
+        if (chosen is { Length: > 0 } && slot.ConfirmExit(token, ticket))
+        {
+            Selected = chosen;
+            Trace("exit-declared one-shot");
+            answer = Task.FromResult(ExitResponse.Confirmed);
+        }
+        else answer = confirmExit(ticket, targets, DismissPrompt, keepEligible);
         var response = await ExitTiming.WatchPrompt(answer, () =>
         {
             // Forwarded managed requests are handled by FinishPrompt/VerifyCycle.
@@ -623,7 +659,11 @@ internal sealed class ManagedSession(LabProfile profile)
                 Trace("exit-unconfirmed");
                 return new("未确认本次退出或确认已过期，未清理。", CloseQuietly: true);
             }
+            var approved = Selected ?? targets;
+            if (approved.Length == 0 || approved.Distinct().Count() != approved.Length || !approved.All(targets.Contains))
+                throw new InvalidOperationException("组件选择已变化。");
             Trace("exit-confirmed");
+            if (approved.Length != targets.Length) Trace($"exit-subset count={approved.Length}");
             progress.Report("已确认退出 · 正在收尾，再次启动将排队等待");
             EnsureNotReopened();
             bool gone = await ExitTiming.ObserveGrace(ct => Task.WhenAll(owned.Select(c => c.Process.WaitForExitAsync(ct))),
@@ -649,6 +689,7 @@ internal sealed class ManagedSession(LabProfile profile)
             var count = 0;
             foreach (var candidate in owned)
             {
+                if (!approved.Contains(candidate.Target)) continue;
                 var p = candidate.Process;
                 string role = candidate.Rule.File == profile.Rule.Task.Target ? "helper" : "widget";
                 if (!Ready()) continue;
@@ -696,6 +737,7 @@ internal sealed class ManagedSession(LabProfile profile)
                 bool Ready()
                 {
                     EnsureNotReopened();
+                    if (SharedConflict?.Invoke() == true) throw new InvalidOperationException("组件依赖已变化，已停止处理。");
                     if (p.HasExited) { Trace($"residual {role} already-exited"); return false; }
                     if (!StillOwned(candidate)) { Trace($"residual {role} identity-mismatch"); return false; }
                     if (Present(candidate.Target)) return true;
@@ -718,6 +760,8 @@ internal sealed class ManagedSession(LabProfile profile)
             Trace($"verified cleaned={count} remaining={final.Processes.Length}");
             if (final.Processes.Length == 0)
                 return new($"本次会话结束，处理 {count} 个残留。复查未见已知组件。", CloseQuietly: true);
+            if (approved.Length < targets.Length && final.Processes.All(p => owned.Any(c => c.Target == p && !approved.Contains(p) && !c.Process.HasExited)))
+                return new($"已处理 {count} 项，按选择保留 {final.Processes.Length} 项。", CloseQuietly: true);
             if (final.Processes.All(p => PreservedStart.Excludes(kept, p)))
                 return new($"处理 {count} 个本次残留，另有 {final.Processes.Length} 个组件不在清理范围内，已保留。");
             return new($"仍有 {final.Processes.Length} 个已知进程，不继续尝试，请检查详情。");

@@ -18,6 +18,11 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
     public RememberedLaunch Preference { get; private init; }
     public int CloseRequests { get; private init; }
     public int ForceRequests { get; private init; }
+    public bool Declared { get; private init; }
+    public bool Suspended { get; private init; }
+    public string? Origin { get; private init; }
+    public int? Subset { get; private init; }
+    public Departure? Evidence { get; private init; }
 
     public static SessionSummary? Parse(string text, string appId)
     {
@@ -28,7 +33,10 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
             !Read(reader.ReadLine(), out var last, out var marker) || marker != "session-app " + appId || last < start)
             return null;
         int rounds = 0, close = 0, force = 0;
-        bool preserved = false;
+        bool preserved = false, declared = false, suspended = false;
+        string? origin = null;
+        Departure? evidence = null;
+        int? subset = null;
         var preference = RememberedLaunch.NoneRecorded;
         bool resumed = false, invalid = false, started = false, paired = false, confirmed = false, conflict = false;
         int? cleaned = null, remaining = null;
@@ -39,6 +47,27 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
             last = time;
             if (step.StartsWith("session-app ", StringComparison.Ordinal) || step.StartsWith("session-request", StringComparison.Ordinal)) return null;
             if (state is SessionResult.Verified or SessionResult.Remaining) { invalid = true; continue; }
+            if (step.StartsWith("launch-origin ", StringComparison.Ordinal))
+            {
+                invalid |= rounds != 0 || origin != null;
+                origin = step switch { "launch-origin desktop" => "个人桌面", "launch-origin start" => "开始菜单",
+                    "launch-origin taskbar" => "任务栏链接", "launch-origin link" => "其他快捷方式", _ => "未确定" };
+                continue;
+            }
+            if (step is "exit-reason Abnormal" or "exit-reason Unknown" or "stop-evidence update" or "stop-evidence active-again")
+            {
+                invalid |= !paired || evidence != null;
+                evidence = step switch { "exit-reason Abnormal" => Departure.Abnormal, "stop-evidence update" => Departure.Updating,
+                    "stop-evidence active-again" => Departure.Restart, _ => Departure.Unknown };
+                continue;
+            }
+            if (step == "exit-declared one-shot") { invalid |= !paired || declared || confirmed || rounds != 1; declared = true; continue; }
+            if (Count(step, "exit-subset count=", out int count))
+            {
+                invalid |= !confirmed || subset != null || count is < 1 or > 8;
+                subset = count;
+                continue;
+            }
             if (Count(step, "preserved-start excluded=", out int kept))
             {
                 invalid |= rounds != 0 || preserved || kept is < 1 or > 8 || preference != RememberedLaunch.NoneRecorded;
@@ -70,6 +99,7 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
             }
             if (step == "exit-confirmed") { invalid |= !paired || confirmed; confirmed = true; continue; }
             if (step is "exit-prompt inventory-veto" or "cleanup-stopped-reopen") { conflict = true; continue; }
+            if (step == "pause-source suspend") { suspended = true; continue; }
             if (step == "lock-resume continued") { resumed = true; continue; }
             if (step.StartsWith("observation-stop-request ", StringComparison.Ordinal))
             {
@@ -92,7 +122,7 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
             if (step.StartsWith("verified ", StringComparison.Ordinal))
             {
                 var parts = step.Split(' ');
-                if (!paired || conflict || parts.Length != 3 || !Count(parts[1], "cleaned=", out var c) ||
+                if (!paired || conflict || evidence != null || parts.Length != 3 || !Count(parts[1], "cleaned=", out var c) ||
                     !Count(parts[2], "remaining=", out var r) || c < force || (c > 0 && !confirmed)) { invalid = true; continue; }
                 cleaned = c;
                 remaining = r;
@@ -122,7 +152,7 @@ public sealed record SessionSummary(DateTimeOffset Started, DateTimeOffset Last,
         }
         if (invalid || !text.EndsWith('\n')) return new(start, last, SessionResult.Incomplete, rounds, resumed);
         return new(start, last, conflict ? SessionResult.Conflict : state, rounds, resumed, cleaned, remaining)
-        { Preference = preference, CloseRequests = close, ForceRequests = force };
+        { Preference = preference, CloseRequests = close, ForceRequests = force, Declared = declared, Suspended = suspended, Evidence = evidence, Origin = origin, Subset = subset };
     }
 
     private static bool Read(string? line, out DateTimeOffset time, out string step)

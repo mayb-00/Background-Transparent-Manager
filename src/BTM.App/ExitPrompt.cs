@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using BTM.Core;
 
 namespace BTM.App;
 
@@ -9,6 +10,7 @@ internal sealed class ExitPrompt : Form
     private readonly bool corner;
     private readonly Button clean = new() { Text = "已退出，清理组件", AutoSize = true, Enabled = false };
     private bool rememberKeep;
+    private CheckedListBox? subset;
     private readonly TaskCompletionSource<DialogResult> closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Stopwatch visibleFor = new();
     private DialogResult choice = DialogResult.Cancel;
@@ -25,7 +27,7 @@ internal sealed class ExitPrompt : Form
         }
     }
 
-    private ExitPrompt(Form owner, string text, bool tray, bool mayRemember)
+    private ExitPrompt(Form owner, string text, bool tray, bool mayRemember, Instance[]? targets)
     {
         corner = tray;
         Text = "确认本次退出";
@@ -45,6 +47,14 @@ internal sealed class ExitPrompt : Form
             AutoSize = true, MaximumSize = new Size(width, 0), Text = value, UseMnemonic = false, Margin = new Padding(3, 3, 3, 6)
         });
         Line(text);
+        if (targets is { Length: > 1 })
+        {
+            Line("本次清理范围（取消勾选即保留）：");
+            subset = new CheckedListBox { Width = width, CheckOnClick = true, HorizontalScrollbar = true };
+            foreach (var t in targets) subset.Items.Add($"{t.Label} · {t.File} ({t.Pid})", true);
+            subset.Height = subset.ItemHeight * Math.Min(targets.Length, 4) + 6;
+            body.Controls.Add(subset);
+        }
         if (mayRemember)
         {
             var remember = new CheckBox { AutoSize = true, Text = "以后普通启动遇到相同组件时自动保留，不再询问" };
@@ -67,7 +77,7 @@ internal sealed class ExitPrompt : Form
 
     // Ignore clicks landing on the action as the card appears. No automatic
     // decision follows from expiry, focus loss or the original window closing.
-    private bool CanClean => visibleFor.ElapsedMilliseconds >= 700 && !rememberKeep;
+    private bool CanClean => visibleFor.ElapsedMilliseconds >= 700 && !rememberKeep && (subset == null || subset.CheckedItems.Count > 0);
     private void UpdateAction() => clean.Enabled = CanClean;
 
     protected override void OnLoad(EventArgs e)
@@ -80,10 +90,16 @@ internal sealed class ExitPrompt : Form
     }
 
     internal static async Task<DialogResult> AskAsync(Form owner, string text, bool tray, Func<bool> cancelled,
-        Action shown, Action<bool>? rememberChoice)
+        Action shown, Action<bool>? rememberChoice, Instance[]? targets = null, Action<Instance[]>? select = null)
     {
         if (cancelled()) return DialogResult.Cancel;
-        using var prompt = new ExitPrompt(owner, text, tray, rememberChoice != null);
+        using var prompt = new ExitPrompt(owner, text, tray, rememberChoice != null, targets);
+        Instance[]? chosen = null;
+        prompt.FormClosing += (_, _) =>
+        {
+            if (prompt.choice == DialogResult.Yes && prompt.subset != null)
+                chosen = prompt.subset.CheckedIndices.Cast<int>().Select(i => targets![i]).ToArray();
+        };
         using var watch = new System.Windows.Forms.Timer { Interval = 100 };
         watch.Tick += (_, _) =>
         {
@@ -97,6 +113,11 @@ internal sealed class ExitPrompt : Form
         var answer = await prompt.closed.Task;
         watch.Stop();
         if (cancelled()) return DialogResult.Cancel;
+        if (answer == DialogResult.Yes && prompt.subset != null)
+        {
+            if (chosen is not { Length: > 0 } || select == null) return DialogResult.Cancel;
+            select(chosen);
+        }
         if (answer == DialogResult.No) rememberChoice?.Invoke(prompt.rememberKeep);
         return answer;
     }

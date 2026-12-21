@@ -11,6 +11,8 @@ public sealed record Instance(int Pid, string File, Role Role, string Label, str
 public sealed record AppSnapshot(DateTimeOffset Time, string Name, Identity Install, bool Tested,
     Entry[] Entries, Instance[] Processes, string[] Warnings, bool Example = false)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UpdateEvidence { get; init; }
     public int Enabled => Entries.Count(e => e.Status == Startup.Enabled);
     public int Uncertain => Entries.Count(e => e.Status is Startup.Unknown or Startup.Mismatch);
     public int ServicesRunning => Entries.Count(e => e.Running == true);

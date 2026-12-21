@@ -107,7 +107,7 @@ internal sealed partial class MainForm
             };
             bool issue = dashboard.Shortcut is not (ShortcutState.Owned or ShortcutState.Missing);
             AddRow("入口", caption, description, issue ? "需留意" : "个人桌面", issue ? Amber : Muted, issue ? AmberSoft : NeutralSoft,
-                description + "\n\n只管理本机个人桌面上额外创建的链接。原快捷方式、任务栏和开始菜单不变。移除受管链接不等同于解除管理。" +
+                description + "\n\n可在个人桌面或开始菜单额外创建链接。原快捷方式和任务栏固定项不变。移除受管链接不等同于解除管理。" +
                 "\n\n当前管家：" + Environment.ProcessPath);
             if (LabProfile.Current?.Host != null)
             {
@@ -116,7 +116,7 @@ internal sealed partial class MainForm
                 var records = new[] { dashboard.LaunchSaved, dashboard.PreservedSaved, dashboard.KeepSaved };
                 string title = records.Contains(null) ? "部分偏好无法读取" : records.Contains(true) ?
                     $"已保存 {records.Count(v => v == true)} 项选择" : "按次询问";
-                AddRow("偏好", title, "点此查看详情，从「恢复询问」分别撤回。", "清理需确认", Muted, NeutralSoft,
+                AddRow("偏好", title, "点此查看详情，从左侧偏好菜单分别撤回。", "清理需确认", Muted, NeutralSoft,
                     preferences + "\n\n仅表示本账户是否有记录，不保证当前构建和管理事务匹配。保留并启动仅限同一批已核验实例，变化后不沿用。三项选择相互独立，均不授予自动清理权限。");
             }
         }
@@ -160,7 +160,7 @@ internal sealed partial class MainForm
                 SessionResult.Kept => ("按本次选择保留组件", "已保留"),
                 SessionResult.AutoKept => ("按已保存偏好保留组件", "自动保留"),
                 SessionResult.Unconfirmed => ("未确认退出，未执行清理", "未确认"),
-                SessionResult.TimedOut => ("解锁等待或复核超时", "观察停止"),
+                SessionResult.TimedOut => ("等待恢复或复核超时", "观察停止"),
                 SessionResult.Stopped => ("已请求停止观察", "停止请求"),
                 SessionResult.Interrupted => ("桌面或系统状态变化", "观察中断"),
                 SessionResult.Reopened => ("重新打开，中止原收尾", "已撤销"),
@@ -170,13 +170,27 @@ internal sealed partial class MainForm
             };
             var start = item.Started.ToLocalTime();
             var last = item.Last.ToLocalTime();
-            string hint = $"{start:HH:mm} 开始  ·  {item.Rounds} 轮" + (item.Resumed ? "  ·  解锁后继续" : "");
+            string hint = $"{start:HH:mm} 开始  ·  {item.Rounds} 轮" + (item.Resumed ? item.Suspended ? "  ·  唤醒后继续" : "  ·  解锁后继续" : "");
             string launchNote = item.Preference switch
             {
                 RememberedLaunch.Preserved => "\n启动偏好：同一批已有组件，保留并启动",
                 RememberedLaunch.Ordinary => "\n启动偏好：普通启动免询问",
                 _ => ""
             };
+            if (item.Evidence != null)
+            {
+                title = item.Evidence switch
+                {
+                    Departure.Updating => "暂停后观察到更新迹象",
+                    Departure.Restart => "暂停后主程序或托盘再次出现",
+                    Departure.Abnormal => "异常退出码，未按主动退出处理",
+                    _ => "退出信号不完整，未按主动退出处理"
+                };
+                badge = "待核对";
+            }
+            if (item.Origin != null) launchNote += "\n管家启动入口线索：" + item.Origin;
+            if (item.Declared) launchNote += "\n本次退出预约命中";
+            if (item.Subset != null) launchNote += $"\n仅选择 {item.Subset} 项处理";
             string actions = item.CloseRequests + item.ForceRequests == 0 ? "" :
                 $"\n退出处理：请求正常关闭 {item.CloseRequests} 次，定向强制结束 {item.ForceRequests} 次。\n同一组件可能收到两种请求；发出请求不代表已退出。";
             bool good = item.Result == SessionResult.Verified;

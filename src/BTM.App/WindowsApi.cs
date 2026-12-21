@@ -34,7 +34,10 @@ internal static class WindowsApi
     [StructLayout(LayoutKind.Sequential)]
     private struct CertHeader { public uint Size; public IntPtr CertContext; }
 
-    public static bool SignedBy(string file, string signer)
+    public static bool SignedBy(string file, string signer) => VerifiedSigner(file) is { Length: > 0 } actual &&
+        actual.Equals(signer, StringComparison.OrdinalIgnoreCase);
+
+    internal static string? VerifiedSigner(string file)
     {
         var action = new Guid("00AAC56B-CD44-11D0-8CC2-00C04FC295EE");
         var info = new TrustFile { Size = (uint)Marshal.SizeOf<TrustFile>(), Path = Marshal.StringToCoTaskMemUni(file) };
@@ -50,20 +53,20 @@ internal static class WindowsApi
         try
         {
             Marshal.StructureToPtr(info, trust.File, false);
-            if (WinVerifyTrust(new IntPtr(-1), ref action, ref trust) != 0) return false;
+            if (WinVerifyTrust(new IntPtr(-1), ref action, ref trust) != 0) return null;
             // Read the certificate that WinTrust actually verified, including for dual-signed files.
             var data = WTHelperProvDataFromStateData(trust.State);
-            if (data == IntPtr.Zero) return false;
+            if (data == IntPtr.Zero) return null;
             var chain = WTHelperGetProvSignerFromChain(data, 0, false, 0);
-            if (chain == IntPtr.Zero) return false;
+            if (chain == IntPtr.Zero) return null;
             var leaf = WTHelperGetProvCertFromChain(chain, 0);
-            if (leaf == IntPtr.Zero) return false;
+            if (leaf == IntPtr.Zero) return null;
             var context = Marshal.PtrToStructure<CertHeader>(leaf).CertContext;
-            if (context == IntPtr.Zero) return false;
+            if (context == IntPtr.Zero) return null;
             using var cert = new X509Certificate2(context);
-            return cert.GetNameInfo(X509NameType.SimpleName, false).Equals(signer, StringComparison.OrdinalIgnoreCase);
+            return cert.GetNameInfo(X509NameType.SimpleName, false);
         }
-        catch (CryptographicException) { return false; }
+        catch (CryptographicException) { return null; }
         finally
         {
             trust.Action = 2;

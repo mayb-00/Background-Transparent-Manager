@@ -22,7 +22,8 @@ internal sealed partial class MainForm : Form
         NeutralSoft = Color.FromArgb(243, 244, 246);
 
     private readonly bool example, hasShortcutUI;
-    private readonly Button manage = new(), launch = new(), shortcut = new(), resetLaunch = new();
+    private readonly Button manage = new(), launch = new(), shortcut = new(), resetLaunch = new(), center = new();
+    private StudyCenter? workspace;
     private ObservationLifetime lifetime = new();
     private bool observing, closeAfterObservation;
     private int scanSequence;
@@ -189,7 +190,14 @@ internal sealed partial class MainForm : Form
                 finally { editingShortcut = false; if (!IsDisposed) shortcut.Enabled = refresh.Enabled; }
             };
         }
-        else shortcut.Click += async (_, _) => await EditShortcut();
+        else if (hasShortcutUI)
+        {
+            var links = new ContextMenuStrip();
+            links.Items.Add("个人桌面…", null, async (_, _) => await EditShortcut());
+            links.Items.Add("开始菜单 / 固定指引…", null, async (_, _) => await EditShortcut(startMenu: true));
+            shortcut.Click += (_, _) => links.Show(shortcut, 0, shortcut.Height);
+            shortcut.Disposed += (_, _) => links.Dispose();
+        }
 
         ButtonStyle(resetLaunch, "恢复询问 ▾", PureWhite, AccentInk, 12, false);
         resetLaunch.Visible = false;
@@ -197,12 +205,29 @@ internal sealed partial class MainForm : Form
         {
             resetLaunch.Visible = true;
             var resetMenu = new ContextMenuStrip();
+            if (LabProfile.Current.Session.AllowLockResume && !LabProfile.Current.Session.ExtendedLockWait)
+            {
+                var declare = resetMenu.Items.Add("本次退出预约 / 撤销…", null, (_, _) => ExitDeclaration.Show(this, lifetime));
+                resetMenu.Opening += (_, _) => declare.Enabled = observing && !lifetime.IsCancellationRequested;
+                resetLaunch.Text = "退出与偏好 ▾";
+            }
+            var repair = resetMenu.Items.Add("修复已变回原值的启动限制…", null, async (_, _) => await Manage(repair: true));
+            resetMenu.Opening += (_, _) => repair.Enabled = dashboard.Action == ManagementAction.Restore && manage.Enabled && refresh.Enabled;
             PreferenceMenu.AddTo(resetMenu, this, id, LabProfile.Current.Session.AllowPreservedStart,
                 () => { if (refresh.Enabled) refresh.PerformClick(); });
             resetLaunch.Click += (_, _) => resetMenu.Show(resetLaunch, 0, resetLaunch.Height);
             resetLaunch.Disposed += (_, _) => resetMenu.Dispose();
         }
-        sidebar.Controls.AddRange([logo, title, status, appCard, countCard, runningCard, launch, manage, refresh, shortcut, resetLaunch]);
+        ButtonStyle(center, "应用中心", AccentSoft, AccentInk, 12, true);
+        center.AccessibleName = example ? "应用中心演示" : "应用中心";
+        center.Click += (_, _) =>
+        {
+            if (workspace is not { IsDisposed: false }) workspace = new StudyCenter(example);
+            if (!workspace.Visible) workspace.Show(this);
+            workspace.WindowState = FormWindowState.Normal;
+            workspace.Activate();
+        };
+        sidebar.Controls.AddRange([logo, title, status, appCard, countCard, runningCard, launch, manage, refresh, shortcut, resetLaunch, center]);
 
         for (int i = 0; i < Tabs.Length; i++)
         {
@@ -260,7 +285,8 @@ internal sealed partial class MainForm : Form
 
         // Left sidebar top brand
         logo.SetBounds(pad, Px(22), Px(28), Px(28));
-        title.SetBounds(pad + Px(38), Px(17), innerSide - Px(38), Px(26));
+        title.SetBounds(pad + Px(38), Px(17), innerSide - Px(120), Px(26));
+        center.SetBounds(pad + innerSide - Px(82), Px(12), Px(82), Px(30));
         status.SetBounds(pad + Px(38), Px(43), innerSide - Px(38), Px(20));
 
         // Target application summary card
@@ -332,6 +358,7 @@ internal sealed partial class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == (Keys.Control | Keys.M)) { center.PerformClick(); return true; }
         if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
         {
             int direction = keyData.HasFlag(Keys.Shift) ? -1 : 1;
@@ -378,7 +405,7 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    private async Task Manage()
+    private async Task Manage(bool repair = false)
     {
         if (snapshot == null || managing || observing || editingShortcut) return;
         if (example)
@@ -403,10 +430,16 @@ internal sealed partial class MainForm : Form
         try
         {
             bool restore = dashboard.Action is ManagementAction.Restore or ManagementAction.Recover;
+            if (repair)
+            {
+                if (restore && await ManagementDialog.OpenAsync(false, repair: true)) sessionNote = "已按备份重新核对启动限制。";
+                return;
+            }
             if (await ManagementDialog.OpenAsync(restore))
             {
                 sessionNote = restore ? "已回读确认原配置。" : "启动限制已回读确认。原有进程尚未处理；关闭管家不会解除管理。";
                 if (restore && !IsDisposed && !lifetime.IsCancellationRequested) await EditShortcut(removeOnly: true);
+                if (restore && !IsDisposed && !lifetime.IsCancellationRequested) await EditShortcut(removeOnly: true, startMenu: true);
             }
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { MessageBox.Show(this, "已取消授权，未执行操作。"); }
@@ -414,7 +447,7 @@ internal sealed partial class MainForm : Form
         finally { managing = false; if (!IsDisposed) await RefreshData(); }
     }
 
-    private async Task EditShortcut(bool removeOnly = false)
+    private async Task EditShortcut(bool removeOnly = false, bool startMenu = false)
     {
         if (example || editingShortcut || observing || (managing && !removeOnly) ||
             LabProfile.Current is not { CanManage: true, LaunchId: not null } profile) return;
@@ -422,7 +455,7 @@ internal sealed partial class MainForm : Form
         shortcut.Enabled = false;
         try
         {
-            if (await ShortcutDialog.Show(this, profile, lifetime.Token, removeOnly) is string result)
+            if (await ShortcutDialog.Show(this, profile, lifetime.Token, removeOnly, startMenu) is string result)
                 footer.Text = sessionNote = removeOnly ? "已回读确认原配置。" + result : result;
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }

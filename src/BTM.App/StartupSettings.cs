@@ -12,6 +12,7 @@ internal sealed class StartupSettings(LabProfile profile, Func<AppSnapshot, bool
     // The normal desktop build retains its VM-only policy. A dedicated trial build
     // may inject a narrower, machine-bound check without enabling the desktop UI.
     internal StartupSettings(LabProfile profile) : this(profile, profile.Eligible) { }
+    internal Action? BeforeLoginWrite { get; init; }
     private Rule Rule => profile.Rule;
     private ServiceRule Service => Rule.Services.Single(s => s.Hosted);
     private const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -108,7 +109,11 @@ internal sealed class StartupSettings(LabProfile profile, Func<AppSnapshot, bool
         {
             Expect(state, expected!);
             if (key == null) throw new InvalidOperationException("Run 键已被移除");
-            if (next.Value == "absent" && raw != null && state.Value != "disabled") key.DeleteValue(Rule.Run.Value, true);
+            if (next.Value == "absent" && raw != null && state.Value != "disabled")
+            {
+                BeforeLoginWrite?.Invoke();
+                key.DeleteValue(Rule.Run.Value, true);
+            }
             else if (raw == null && next.Value.Length > 2 && next.Value[1] == ':' && next.Value[0] is '1' or '2')
             {
                 var line = next.Value[2..]; Validate(line);

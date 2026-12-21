@@ -5,12 +5,12 @@ namespace BTM.App;
 
 internal static class RulePicker
 {
-    internal static Rule Read(string path)
+    private static FileStream Local(string path, string extension)
     {
         var full = Path.GetFullPath(path);
         var root = Path.GetPathRoot(full);
         if (root is not { Length: 3 } || !char.IsAsciiLetter(root[0]) || full.AsSpan(2).Contains(':') ||
-            !full.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || new DriveInfo(root).DriveType != DriveType.Fixed)
+            !full.EndsWith(extension, StringComparison.OrdinalIgnoreCase) || new DriveInfo(root).DriveType != DriveType.Fixed)
             throw new InvalidDataException("请选择本机固定磁盘上的 JSON 规则文件。");
         var file = new FileInfo(full);
         var parts = full[root.Length..].Split(Path.DirectorySeparatorChar);
@@ -21,8 +21,21 @@ internal static class RulePicker
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException("不读取链接或重定向目录。");
         }
-        using var stream = file.OpenRead();
+        return file.OpenRead();
+    }
+
+    internal static Rule Read(string path)
+    {
+        using var stream = Local(path, ".json");
         return RuleReview.Read(stream);
+    }
+
+    internal static StudyRule ReadCard(string path)
+    {
+        using var stream = Local(path, ".btmcard");
+        var bytes = new byte[65537];
+        int n = stream.ReadAtLeast(bytes, bytes.Length, false);
+        return StudyRule.Decode(bytes.AsSpan(0, n));
     }
 
     internal static Rule? Choose(Form owner)
@@ -54,7 +67,18 @@ internal static class RulePicker
         using var output = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false));
         try
         {
-            if (args is ["--check-rule", var file])
+            if (args is ["--check-card", var input])
+            {
+                var card = ReadCard(input);
+                output.WriteLine(JsonSerializer.Serialize(new { valid = true, programs = card.Components.Length, services = card.Services.Length }));
+            }
+            else if (args is ["--compare-cards", var before, var after])
+            {
+                var a = ReadCard(before);
+                var b = ReadCard(after);
+                output.WriteLine(JsonSerializer.Serialize(new { valid = true, changes = a.Diff(b), overlap = a.Shares(b) }));
+            }
+            else if (args is ["--check-rule", var file])
                 output.WriteLine(JsonSerializer.Serialize(new { valid = true, inventory = RuleReview.Describe(Read(file)) }));
             else if (args is ["--compare-rules", var oldFile, var newFile])
             {

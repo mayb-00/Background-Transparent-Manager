@@ -24,7 +24,9 @@ internal static class LaunchFlow
             profile.LaunchId != null && profile.Session.ObserveLockPair ? new LockProbe(lifetime.Token) : null;
         var resume = admission == LaunchAdmission.Acquired && profile.Host != null &&
             profile.LaunchId != null && profile.Session.AllowLockResume ? new LockResume(profile.Session.ExtendedLockWait) : null;
-        using var boundary = new SessionBoundary(lifetime.Token, probe, resume);
+        var intent = lifetime.Intent = new();
+        using var boundary = new SessionBoundary(lifetime.Token, probe, resume)
+        { Intent = intent, AllowShortSuspend = profile.Session.AllowShortSuspend };
         var token = boundary.Token;
         bool queued = admission == LaunchAdmission.Queued;
         bool reopening = admission == LaunchAdmission.ReopenRequested;
@@ -55,7 +57,11 @@ internal static class LaunchFlow
 
         LaunchOutcome Duplicate() => new("应用已在运行，未重复启动。", CloseQuietly: trayMode, ExitCode: 1);
 
-        var session = new ManagedSession(profile);
+        var session = new ManagedSession(profile)
+        {
+            SharedConflict = profile.Host == null ? null : () => StudyLibrary.Load().Any(pair =>
+                pair.Rule.Conflicts(profile.Rule, profile.Session, profile.Version))
+        };
         bool initialRequest = trayMode && !queued && !reopening;
         string? saveKeep = null;
         try
@@ -90,11 +96,14 @@ internal static class LaunchFlow
                 queued, reopening, preparation.ReleaseBeforeStart.Length, profile.Session, preparation.Keep) : scope;
             var store = launchScope == null ? null : new LaunchPreferenceStore(profile.LaunchId!,
                 preserving ? PreferenceKind.Preserved : PreferenceKind.Ordinary);
+            if (scope != null && resume != null) session.Intent = intent;
             bool quick = store?.Matches(launchScope) == true;
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
             if (session.Probe != null) surface += "本次实验在锁屏后最多等待解锁 60 秒，只读复核原主程序和托盘，不恢复清理。";
             string interruption = session.Resume == null ? "锁屏、断开会话或休眠将停止本次观察，解锁后不自动接管。" :
-                $"仅在首轮使用中可暂停一次，{session.Resume.LimitSeconds} 秒内解锁并通过复核后继续观察。其他中断停止观察。清理仍需单独确认。";
+                $"仅在首轮使用中可暂停一次，{session.Resume.LimitSeconds} 秒内解锁并通过复核后继续观察。其他中断停止观察。清理需单独确认，也可在观察期间明确预约本次退出。";
+            if (profile.Session.AllowShortSuspend && session.Resume != null)
+                interruption = "首轮锁屏或短暂挂起共可暂停一次，60 秒内返回桌面并复核通过才继续。中断将取消预约，清理需再次确认。";
             bool remember = false;
             if (!quick && Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。{interruption}\n\n本机记录应用标识、时间、退出码和处理结果，可在「最近活动」查看摘要。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
                 () => token.IsCancellationRequested, rememberChoice: launchScope == null ? null : value => remember = value,
@@ -132,6 +141,7 @@ internal static class LaunchFlow
         catch (OperationCanceledException) { return new("会话观察已停止。", CloseQuietly: true, ExitCode: 2); }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            await Task.Run(session.DiagnoseStop);
             session.Trace("paused " + ex.GetType().Name);
             return new("本次会话已暂停：" + ex.Message, ExitCode: 1);
         }
@@ -139,8 +149,10 @@ internal static class LaunchFlow
         finally
         {
             // The worker has returned, including when a cancelled prompt returned false.
+            intent.Revoke();
             if ((boundary.StopEvent ?? lifetime.StopEvent) is { } stop) session.Trace(stop);
-            else if (resume?.StoppedOnLock == true) session.Trace("observation-stop-request session-lock");
+            else if (resume?.StoppedOnLock == true) session.Trace(boundary.UsedPowerPause ?
+                "observation-stop-request power-suspend" : "observation-stop-request session-lock");
         }
 
         static string ListTargets(Instance[] targets) => string.Join("\n", targets.Select(p => $"• {p.File}（PID {p.Pid}）"));
@@ -161,16 +173,19 @@ internal static class LaunchFlow
             var expiry = System.Diagnostics.Stopwatch.StartNew();
             string limited = preserving ? "\n启动前已有的组件不会处理。" : "";
             string scope = ticket > 1 ? "连续观察的组件" : "本次启动的组件";
+            var list = targets.Length > 1 ? $"共 {targets.Length} 项，请在下方选择" : "\n" + ListTargets(targets);
             return window.InvokeAsync<ExitResponse>(async _ =>
             {
                 saveKeep = null;
                 if (keepScope != null && keepStore?.Matches(keepScope) == true)
                     return ExitResponse.KeepByPreference;
+                session.Selected = null;
                 var answer = await ExitPrompt.AskAsync(window,
-                    $"你刚刚主动退出了{profile.Rule.DisplayName}吗？\n闪退、重启或已重新打开，请选“不确定”。\n\n{scope}：\n{ListTargets(targets)}{limited}\n\n清理前会重新核验，必要时强制结束以上组件。", trayMode,
+                    $"你刚刚主动退出了{profile.Rule.DisplayName}吗？\n闪退、重启或已重新打开，请选“不确定”。\n\n{scope}：{list}{limited}\n\n清理前会重新核验，必要时强制结束选中的组件。", trayMode,
                     () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2) || gone(),
                     () => { session.Trace("exit-confirm-shown"); session.Trace(trayMode ? "exit-surface corner" : "exit-surface dialog"); },
-                    rememberChoice: keepScope == null ? null : value => saveKeep = value ? keepScope : null);
+                    rememberChoice: keepScope == null ? null : value => saveKeep = value ? keepScope : null,
+                    targets: targets, select: chosen => session.Selected = chosen);
                 if (answer == DialogResult.No) return ExitResponse.Keep;
                 return answer == DialogResult.Yes && slot.ConfirmExit(token, ticket)
                     ? ExitResponse.Confirmed : ExitResponse.Unconfirmed;

@@ -18,10 +18,12 @@
 !/docs/onboarding.md
 !/docs/maintenance.md
 !/docs/usage.md
+!/docs/first-five.md
 !/docs/session-cases.md
 !/docs/images/
 /docs/images/*
 !/docs/images/demo.png
+!/docs/images/center.png
 !/tools/
 /tools/*
 !/tools/snapshot_totals.py

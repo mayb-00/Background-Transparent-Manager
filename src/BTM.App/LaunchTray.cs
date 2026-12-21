@@ -45,6 +45,8 @@ internal sealed class LaunchTray : ApplicationContext
         menu.Items.Add(details);
         if (profile is { Host: not null, LaunchId: string id })
         {
+            if (profile.Session.AllowLockResume && !profile.Session.ExtendedLockWait)
+                menu.Items.Add("本次退出预约 / 撤销…", null, (_, _) => ExitDeclaration.Show(anchor, lifetime));
             PreferenceMenu.AddTo(menu, anchor, id, profile.Session.AllowPreservedStart);
         }
         menu.Items.Add(stop);

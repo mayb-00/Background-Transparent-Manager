@@ -25,7 +25,7 @@ internal sealed class WelcomeForm : Form
             Text = "已有只读规则？可直接打开本机 JSON 文件，无需复制到程序目录。只检查选中的应用，不授予管理权限。" };
         var start = new Button { Text = "打开演示", DialogResult = DialogResult.OK, Left = 364, Top = 284, Width = 146, Height = 40,
             FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(15, 118, 110), ForeColor = Color.White };
-        var close = new Button { Text = "退出", DialogResult = DialogResult.Cancel, Left = 245, Top = 284, Width = 108, Height = 40,
+        var close = new Button { Text = "应用中心", DialogResult = DialogResult.Retry, Left = 234, Top = 284, Width = 120, Height = 40,
             FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(71, 85, 105) };
         var open = new Button { Text = "打开只读规则…", Left = 32, Top = 284, Width = 192, Height = 40,
             FlatStyle = FlatStyle.Flat, ForeColor = Color.FromArgb(15, 118, 110) };
@@ -39,6 +39,7 @@ internal sealed class WelcomeForm : Form
         float factor = DeviceDpi / 96f;
         Scale(new SizeF(factor, factor));
         AcceptButton = start;
-        CancelButton = close;
+        KeyPreview = true;
+        KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
     }
 }

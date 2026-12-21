@@ -25,12 +25,17 @@ internal sealed class WindowsInventory(Rule rule)
         foreach (var service in rule.Services)
             entries.Add(Read("系统服务", service.Name, service.Label, () => ScanService(service)));
         var instances = FindProcesses();
+        bool updateEvidence = false;
         if (LabProfile.Current is { } lab && lab.Rule == rule && install is { Root: not null, Version: not null } &&
-            UpdateReason(lab.Session, install.Root, install.Version, instances) is string reason) warnings.Add(reason);
+            UpdateReason(lab.Session, install.Root, install.Version, instances) is string reason)
+        {
+            warnings.Add(reason);
+            updateEvidence = reason != SessionPolicy.Unknown;
+        }
         if (install.State == Installation.NotFound && (entries.Any(e => e.Status != Startup.Missing) || warnings.Count > 0))
             install = new(Installation.Uncertain, null, null, "存在未核验的组件或读取限制，无法确认是否已安装");
         var tested = install.State == Installation.Verified && rule.TestedVersions.Contains(install.Version);
-        return new(DateTimeOffset.Now, rule.DisplayName, install, tested, [.. entries], instances, [.. warnings]);
+        return new(DateTimeOffset.Now, rule.DisplayName, install, tested, [.. entries], instances, [.. warnings]) { UpdateEvidence = updateEvidence };
     }
 
     private static Entry Read(string kind, string name, string label, Func<(Startup status, string details, bool? running)> read)

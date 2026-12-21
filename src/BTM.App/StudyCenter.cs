@@ -1,0 +1,419 @@
+using BTM.Core;
+using System.Diagnostics;
+
+namespace BTM.App;
+
+internal sealed class StudyCenter : Form
+{
+    private sealed class Target(string name, StudyRule? card = null, InstalledApp? installed = null)
+    {
+        internal string Name => name;
+        internal StudyRule? Card => card;
+        internal InstalledApp? Installed => installed;
+        internal bool Native => Card == null && Installed == null;
+        internal readonly StudySeries Series = new();
+        internal ActivationWindow? Arrival;
+        internal ListViewItem Row = new(name);
+    }
+    private readonly List<Target> targets = [];
+    private readonly ListView apps = new() { Dock = DockStyle.Fill, View = View.Details, CheckBoxes = true, FullRowSelect = true,
+        MultiSelect = false, HideSelection = false, BorderStyle = BorderStyle.None };
+    private readonly TextBox detail = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
+        BackColor = Color.White, BorderStyle = BorderStyle.None };
+    private readonly Label message = new() { Dock = DockStyle.Bottom, Height = 44, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+    private readonly MenuStrip bar = new() { Dock = DockStyle.Top };
+    private readonly StudyChart chart = new() { Visible = false };
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 5000 };
+    private readonly Stopwatch elapsed = new();
+    private bool busy;
+    private LoginGuard? guard;
+    private readonly Button cancelGuard = new() { Dock = DockStyle.Bottom, Text = "限时维护中 · 立即停止维护", Height = 44, Visible = false };
+    private readonly LabProfile? profile;
+    private readonly bool demo;
+    private Target? Current => apps.SelectedItems.Count == 1 ? apps.SelectedItems[0].Tag as Target : null;
+    private Target[] Checked => targets.Where(t => t.Row.Checked && t.Installed == null).ToArray();
+    private static readonly string[] labels = ["原桌面图标", "任务栏", "开始菜单", "外部链接", "文件关联", "主动退出", "异常退出", "自动重启", "更新重启"];
+
+    internal StudyCenter() : this(false) { }
+    internal StudyCenter(bool example)
+    {
+        demo = example;
+        profile = demo ? null : LabProfile.Current;
+        Text = demo ? "BTM · 应用中心 · 模拟数据" : "BTM · 应用中心";
+        Font = new Font("Microsoft YaHei UI", 10);
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Color.FromArgb(241, 245, 249);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        AutoScaleDimensions = new SizeF(96, 96);
+        ClientSize = new Size(1030, 615);
+        MinimumSize = new Size(790, 470);
+        var panels = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(10) };
+        panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48));
+        panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
+        panels.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        panels.Controls.Add(apps, 0, 0);
+        var side = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(12) };
+        chart.Height = LogicalToDeviceUnits(120);
+        side.Controls.AddRange([detail, chart]);
+        panels.Controls.Add(side, 1, 0);
+        Controls.AddRange([panels, cancelGuard, message, bar]);
+        cancelGuard.Click += (_, _) => { guard?.Cancel(); if (!busy) Stop(); };
+        apps.Columns.Add("应用 / 勾选观察", 202);
+        apps.Columns.Add("来源", 100);
+        apps.Columns.Add("进程", 72);
+        apps.Columns.Add("私有内存", 112);
+        apps.SizeChanged += (_, _) =>
+        {
+            int w = Math.Max(360, apps.ClientSize.Width - 8);
+            int[] widths = [39, 21, 15, 25];
+            for (int i = 0; i < widths.Length; ++i) apps.Columns[i].Width = w * widths[i] / 100;
+        };
+        apps.SelectedIndexChanged += (_, _) => Render();
+        ToolStripMenuItem MenuGroup(string text)
+        {
+            var group = new ToolStripMenuItem(text);
+            bar.Items.Add(group);
+            return group;
+        }
+        void Command(ToolStripMenuItem group, string title, Action run) => group.DropDownItems.Add(title, null, (_, _) => Guard(run));
+        if (demo)
+        {
+            var cards = StudyExample.Cards();
+            for (int i = 0; i < cards.Length; i++)
+            {
+                var t = new Target(cards[i].Name, cards[i]);
+                Add(t, true);
+                foreach (var p in StudyExample.Samples(i))
+                {
+                    t.Series.Add(p);
+                    if (t.Series.Baseline == null && p.Processes.Length > 0) t.Series.Mark();
+                }
+                t.Row.SubItems[1].Text = "模拟";
+                t.Row.SubItems[2].Text = t.Series.Last!.Processes.Length.ToString();
+                t.Row.SubItems[3].Text = SizeText(t.Series.Last.Bytes);
+            }
+            apps.CheckBoxes = false;
+            bar.Items.Add("模拟数据 · 点击左侧应用查看用量、共享依赖与时间线");
+            message.Text = "演示不读取本机安装记录、知识卡或运行状态。所有统计均为虚构示例。";
+            Shown += (_, _) => { apps.Items[0].Selected = true; Render(); };
+            FormClosed += (_, _) => timer.Dispose();
+            return;
+        }
+        var catalog = MenuGroup("应用");
+        Command(catalog, "查看离线演示…", () => { using var exampleForm = new StudyCenter(true); exampleForm.ShowDialog(this); });
+        catalog.DropDownItems.Add("发现已安装应用", null, async (_, _) => await Work(async () =>
+        {
+            var found = await Task.Run(StudyInventory.Discover);
+            if (IsDisposed) return;
+            apps.BeginUpdate();
+            try
+            {
+                foreach (var t in targets.Where(t => t.Installed != null).ToArray()) Remove(t);
+                foreach (var app in found) if (!Matched(app)) Add(new(app.Name, installed: app), false);
+            }
+            finally { apps.EndUpdate(); }
+            message.Text = $"读取 {found.Length} 条卸载记录，按程序位置关联已有卡。未匹配的记录只用于生成候选，不会执行卸载命令。";
+        }));
+        Command(catalog, "从选中安装记录生成候选…", () =>
+        {
+            if (Current?.Installed is not { Candidate: string path } app) throw new InvalidOperationException("请选择带本地程序图标的安装记录，或自行选择程序。");
+            Review(StudyInventory.Generate(path, app.Name));
+        });
+        Command(catalog, "选择已签名主程序生成候选…", () =>
+        {
+            using var pick = new OpenFileDialog { Filter = "Program Files 中的主程序|*.exe", AddToRecent = false, DereferenceLinks = false };
+            if (pick.ShowDialog(this) == DialogResult.OK) Review(StudyInventory.Generate(pick.FileName, Path.GetFileNameWithoutExtension(pick.FileName)));
+        });
+        Command(catalog, "从当前运行实例补充子组件…", () => Review(StudyDiscovery.Expand(Card())));
+        Command(catalog, "导入 / 更新只读知识卡…", Import);
+        Command(catalog, "导出选中知识卡…", Export);
+        Command(catalog, "回退到上一份知识卡…", () => Review(StudyLibrary.Previous(Card()) ?? throw new InvalidOperationException("没有可用的旧版本。")));
+        Command(catalog, "忘记选中知识卡…", () =>
+        {
+            var card = Card();
+            if (!Yes("删除此应用的本地知识卡、上一版、观察偏好和反馈计数？不改变应用或启动配置。")) return;
+            StudyLibrary.Forget(card);
+            Remove(Current!);
+        });
+        var watch = MenuGroup("观察");
+        watch.DropDownItems.Add("检查勾选应用", null, async (_, _) => await Sample());
+        watch.DropDownItems.Add("每 5 秒抽样，最多 30 分钟", null, async (_, _) =>
+        {
+            if (busy || timer.Enabled || Checked.Length == 0) return;
+            elapsed.Restart(); timer.Start(); await Sample();
+        });
+        Command(watch, "停止抽样", Stop);
+        Command(watch, "记住各卡的勾选状态", () =>
+        {
+            foreach (var t in targets.Where(t => t.Card != null)) StudyLibrary.SetWatch(t.Card!, t.Row.Checked);
+            message.Text = "下次打开中心时恢复勾选，不会自动抽样。";
+        });
+        Command(watch, "将选中应用当前用量设为基线", () => { Current?.Series.Mark(); Render(); });
+        Command(watch, "检查文件 / 协议关联…", () => CheckAssociation(null));
+        var follow = MenuGroup("观察外部启动");
+        for (int i = 0; i < 5; i++)
+        {
+            int source = i;
+            follow.DropDownItems.Add(labels[i] + "…", null, async (_, _) =>
+            {
+                if (busy || Current is not { Installed: null } target) return;
+                try
+                {
+                    if (source >= 3 && !CheckAssociation(source == 4)) return;
+                    if (!Yes($"先检查 {target.Name} 是否已退出，再等待 90 秒。请在提示就绪后自行通过「{labels[source]}」打开。\n\n仅记录出现时间与指定入口的关联线索，不读取地址或文件内容，不接管进程。接着只读抽样最多 30 分钟，可随时停止。")) return;
+                    target.Row.Checked = true;
+                    await Sample();
+                    if (IsDisposed || !targets.Contains(target) || target.Series.Last is not { State: RuntimeState.Absent } before ||
+                        DateTimeOffset.Now - before.At > TimeSpan.FromSeconds(10)) throw new InvalidOperationException("未能建立空闲基线，不能判定新的外部启动。");
+                    target.Arrival = new(before.At, labels[source]);
+                    if (!timer.Enabled) { elapsed.Restart(); timer.Start(); }
+                    message.Text = "观察就绪：90 秒内从「" + labels[source] + "」打开应用。";
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { Failure(ex); }
+            });
+        }
+        Command(catalog, "根据本地反馈复核知识卡…", ReviewFeedback);
+        var feedback = MenuGroup("标注本次行为");
+        for (int i = 0; i < labels.Length; i++)
+        {
+            int label = i;
+            Command(feedback, labels[i], () =>
+            {
+                if (Current is not { Installed: null } t || t.Series.Last == null) throw new InvalidOperationException("请先选中有样本的应用。");
+                var suffix = t.Card == null ? "" : $"（本卡累计 {StudyLibrary.Feedback(t.Card, label)} 次）";
+                t.Series.Note(DateTimeOffset.Now, "用户标注：" + labels[label] + suffix);
+                Render();
+            });
+        }
+        if (profile?.Host != null)
+        {
+            var manage = MenuGroup("本机管理");
+            Command(manage, "批量限制 / 恢复登录项…", () => LoginBatch.Show(this, profile));
+            Command(manage, "限时维护当前用户登录项…", () =>
+            {
+                if (guard != null) return;
+                if (!Yes($"仅限 {profile.Rule.DisplayName} 在本次管理事务内的当前用户登录项。\n\n未来最多 30 分钟内，若应用已退出，原登录项连续两次与备份精确匹配，将自动重新移除一次，不另弹窗。不能判断回写者，期间请勿自行恢复该项。\n\n不会修改任务、服务或其他应用。关闭窗口、停止抽样、中断或冲突即撤销。是否授权？")) return;
+                guard = new LoginGuard(profile);
+                targets.Single(t => t.Native).Row.Checked = true;
+                cancelGuard.Visible = true;
+                elapsed.Restart(); timer.Start();
+                message.Text = "仅本次允许维护一个登录项，最多 30 分钟。";
+            });
+        }
+        timer.Tick += async (_, _) =>
+        {
+            if (elapsed.Elapsed >= TimeSpan.FromMinutes(30)) { Stop(); return; }
+            if (!busy) await Sample();
+        };
+        FormClosing += (_, _) => guard?.Cancel();
+        FormClosed += (_, _) => { timer.Dispose(); if (!busy) EndGuard(); };
+        if (profile?.Host != null) Add(new(profile.Rule.DisplayName), true);
+        Guard(() => { foreach (var item in StudyLibrary.Load()) Add(new(item.Rule.Name, item.Rule), item.Watch); });
+        if (apps.Items.Count > 0) apps.Items[0].Selected = true;
+        message.Text = "只读观察 · 本窗口不驻留，关闭即停止。勾选卡片后从「观察」开始，安装记录不会自动扫描。";
+        Render();
+    }
+    private bool CheckAssociation(bool? file)
+    {
+        if (Current is not { Installed: null } t) throw new InvalidOperationException("请先选择应用卡片。");
+        using var form = new Form { StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(510, 155), Font = Font,
+            Text = "核对默认打开方式 · 只读" };
+        var field = new TextBox { Left = 16, Top = 58, Width = 300, MaxLength = 32 };
+        var ok = new Button { Text = "核对", Left = 335, Top = 56, Width = 150, Height = 38, DialogResult = DialogResult.OK };
+        form.Controls.AddRange([field, ok, new Label { Left = 16, Top = 12, Width = 480, Height = 43,
+            Text = "只输入扩展名或协议名（例如 .mp4、https），不输入实际文件、网址或内容。" }]);
+        if (form.ShowDialog(this) != DialogResult.OK) return false;
+        if (file.HasValue && field.Text.Trim().StartsWith('.') != file.Value) throw new InvalidOperationException("输入类别与所选入口不符。");
+        string folder = t.Card?.Folder ?? profile!.Rule.DefaultFolder;
+        string main = t.Card?.Main ?? profile!.Rule.Main;
+        bool match = EntryEvidence.Handler(field.Text.Trim(), StudyInventory.Roots.Select(root => Path.Combine(root, folder, main)));
+        t.Series.Note(DateTimeOffset.Now, (field.Text.Trim().StartsWith('.') ? "文件关联" : "协议关联") + (match ? "指向登记路径，非实际唤起证明" : "未核对到登记路径"));
+        Render();
+        return match;
+    }
+    private void ReviewFeedback()
+    {
+        var card = Card();
+        var counts = StudyLibrary.Counts(card);
+        string evidence = string.Join("\n", labels.Select((label, i) => label + "：" + counts[i]));
+        var tips = new List<string>();
+        if (counts.Take(5).Sum() > 0) tips.Add("有外部入口标注，请核对快捷方式及默认打开方式。");
+        if (counts[6] + counts[7] + counts[8] > 0) tips.Add("存在异常或重启标注，不可据退出码推断主动退出。请核对主进程与更新组件。");
+        if (Current?.Series.Last?.Version is string version && card.Version != version) tips.Add("当前版本与知识卡不同，建议用原始程序重新生成候选、比较后再更新。");
+        MessageBox.Show(this, evidence + "\n\n" + (tips.Count == 0 ? "没有足够的修正证据。" : string.Join("\n", tips)) +
+            "\n标注按本机卡片路径累计，可能跨版本，不是自动识别结论。可导出卡片修改角色后重新导入。", "复核建议 · 不自动改规则");
+    }
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        if (m.Msg != 0x218 || (int)m.WParam is not (6 or 7 or 18) || timer == null || !timer.Enabled || IsDisposed) return;
+        if (elapsed.Elapsed >= TimeSpan.FromMinutes(30)) { Stop(); return; }
+        foreach (var t in Checked)
+        {
+            t.Series.Add(new(DateTimeOffset.Now, [], false, null, null));
+            t.Series.Note(DateTimeOffset.Now, "电源恢复，下一轮重新只读核对");
+        }
+    }
+    private void EndGuard()
+    {
+        guard?.Dispose();
+        guard = null;
+        if (!IsDisposed) cancelGuard.Visible = false;
+    }
+    private void Stop()
+    {
+        EndGuard();
+        if (IsDisposed) return;
+        foreach (var target in targets) target.Arrival = null;
+        timer.Stop(); elapsed.Stop(); message.Text = "已停止定时抽样与限时维护，不会关闭应用。";
+    }
+    private bool Matched(InstalledApp app) => targets.Any(t => t.Card != null && StudyInventory.Roots.Any(root =>
+        string.Equals(app.Candidate, Path.Combine(root, t.Card.Folder, t.Card.Main), StringComparison.OrdinalIgnoreCase)));
+    private void Add(Target t, bool check)
+    {
+        t.Row.Tag = t;
+        t.Row.SubItems.AddRange([t.Native ? "授权应用" : t.Card != null ? "只读卡" : "安装记录", "—", "—"]);
+        t.Row.Checked = check;
+        targets.Add(t);
+        apps.Items.Add(t.Row);
+    }
+    private void Remove(Target t) { targets.Remove(t); t.Row.Remove(); }
+    private StudyRule Card() => Current?.Card ?? throw new InvalidOperationException("请先选中一张只读卡。");
+    private bool Yes(string text) => MessageBox.Show(this, text, "应用中心", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    private void Guard(Action run)
+    {
+        if (busy) return;
+        try { run(); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Failure(ex); }
+    }
+    private void Failure(Exception ex)
+    {
+        if (!IsDisposed) MessageBox.Show(this, ex is InvalidOperationException ? ex.Message : "无法完成核对，请检查规则、路径、签名或本地权限。", "操作未完成");
+    }
+    private async Task Work(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true; bar.Enabled = false;
+        try { await action(); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Stop(); Failure(e); }
+        finally
+        {
+            busy = false;
+            if (IsDisposed) EndGuard();
+            else { bar.Enabled = true; if (guard?.Cancelled == true) Stop(); }
+        }
+    }
+    private void Review(StudyRule card)
+    {
+        var old = targets.Find(t => t.Card?.Key == card.Key);
+        string diff = old == null ? "新增" : "变更：" + string.Join("、", old.Card!.Diff(card));
+        var additions = card.Components.Where(c => old?.Card?.Components.Contains(c) != true).Select(c => "• " + c.File).ToArray();
+        if (additions.Length > 0) diff += "\n" + string.Join("\n", additions.Take(8)) + (additions.Length > 8 ? "\n…" : "");
+        if (!Yes($"{card.Name} · {card.Version}\n{card.Folder}\\{card.Main}\n签名者要求：{card.Publisher}\n{card.Components.Length} 个程序 / {card.Services.Length} 项服务声明\n{diff}\n\n请核对来源及候选主程序。将知识卡保存在当前账户，可回退一版。卡片只用于观察，不会授权任何处置。")) return;
+        bool check = old?.Row.Checked ?? false;
+        StudyLibrary.Save(card, check);
+        if (old != null) Remove(old);
+        var added = new Target(card.Name, card);
+        Add(added, check);
+        foreach (var t in targets.Where(t => t.Installed != null && Matched(t.Installed)).ToArray()) Remove(t);
+        added.Row.Selected = true;
+        added.Row.EnsureVisible();
+        Render();
+    }
+    private void Import()
+    {
+        using var pick = new OpenFileDialog { Filter = "BTM 只读知识卡|*.btmcard", Multiselect = true, AddToRecent = false, DereferenceLinks = false };
+        if (pick.ShowDialog(this) != DialogResult.OK) return;
+        if (pick.FileNames.Length > 32) throw new InvalidOperationException("每次最多导入 32 张知识卡。");
+        foreach (var file in pick.FileNames) Review(RulePicker.ReadCard(file));
+    }
+    private void Export()
+    {
+        var data = Card().Encode();
+        using var pick = new SaveFileDialog { Filter = "BTM 只读知识卡|*.btmcard", AddToRecent = false, DefaultExt = "btmcard" };
+        if (pick.ShowDialog(this) != DialogResult.OK) return;
+        ShortcutStore.CheckDirectory(Path.GetDirectoryName(pick.FileName)!, false);
+        if (!pick.FileName.EndsWith(".btmcard", StringComparison.OrdinalIgnoreCase) || pick.FileName.AsSpan(2).Contains(':')) throw new InvalidDataException();
+        using var stream = new FileStream(pick.FileName, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        stream.Write(data);
+    }
+    private Task Sample() => Work(async () =>
+    {
+        var active = Checked;
+        if (guard != null && (!active.Any(t => t.Native) || guard.Cancelled)) { Stop(); return; }
+        if (active.Length is 0 or > 16) { Stop(); message.Text = "请勾选 1 至 16 个授权应用或只读卡。"; return; }
+        foreach (var t in active)
+        {
+            if (IsDisposed) return;
+            StudyPoint point;
+            try { point = await Task.Run(() => t.Card != null ? StudyInventory.Read(t.Card) : StudyInventory.Read(profile!)); }
+            catch (Exception e) when (e is not OutOfMemoryException) { point = new(DateTimeOffset.Now, [], false, null, null); }
+            if (IsDisposed) return;
+            t.Series.Add(point);
+            if (t.Arrival?.Observe(point) is string evidence)
+            {
+                t.Series.Note(point.At, evidence);
+                t.Arrival = null;
+            }
+            if (t.Native && guard is { } current)
+            {
+                try
+                {
+                    if (await Task.Run(() => current.Tick(point)))
+                    {
+                        t.Series.Note(DateTimeOffset.Now, "已按本次授权重新限制当前用户登录项，已回读");
+                        EndGuard();
+                    }
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    t.Series.Note(DateTimeOffset.Now, "限时维护已停止，请重新核对启动配置");
+                    Stop();
+                    if (!IsDisposed) Render();
+                    return;
+                }
+                if (IsDisposed) return;
+            }
+            t.Row.SubItems[2].Text = point.Complete ? point.Processes.Length.ToString() : "待核验";
+            t.Row.SubItems[3].Text = SizeText(point.Bytes);
+        }
+        Render();
+        message.Text = $"{DateTime.Now:HH:mm:ss}  已检查 {active.Length} 项 · " + (timer.Enabled ? "抽样中，可随时停止" : "单次检查完成");
+    });
+    private static string SizeText(long? bytes) => bytes is long value ? $"{value / 1048576d:F1} MiB" : "—";
+    private void Render()
+    {
+        chart.Set(Current?.Series);
+        if (Current is not { } t)
+        {
+            detail.Text = "应用中心\r\n\r\n从「应用」发现安装记录，或选择 Program Files 下已签名的程序生成只读知识卡。\r\n\r\n应用列表只代表本地记录。勾选需要观察的卡片，再开始抽样。\r\n\r\n不会读取输入、标题、播放内容或记录完整命令行。"; return;
+        }
+        if (t.Installed is { } app)
+        {
+            detail.Text = $"{app.Name} · {app.Version}\r\n\r\n卸载记录不等于有效安装。" + (app.Candidate == null ? "请选择已签名主程序生成候选。" : "可从应用菜单生成候选，图标不一定是主程序，请核对。"); return;
+        }
+        var s = t.Series;
+        var lines = new List<string> { demo ? "模拟 · " + t.Name : t.Name, t.Native ? "应用内置清单 · 服务宿主不计入进程资源" : "只读知识卡 · 入口只统计本账户匹配的 Run 值", "" };
+        if (t.Card is { } card)
+        {
+            lines.AddRange(card.Components.Select(c => $"应用 → {c.Label} · {c.File}"));
+            lines.AddRange(card.Services.Select(v => "声明依赖 → " + v));
+            foreach (var other in targets.Where(q => q != t && q.Card != null && q.Card.Shares(card))) lines.Add("⚠ 可能与 " + other.Name + " 共享组件，勿单独处置");
+        }
+        if (s.Last is { } p)
+        {
+            if (p.Version != (t.Card?.Version ?? profile?.Version)) lines.Add("版本变化或未确认，需重新核对规则。");
+            lines.Add($"\n{p.At.LocalDateTime:HH:mm:ss}  ·  启用入口 {p.Enabled?.ToString() ?? "未知"}  ·  私有内存 {SizeText(p.Bytes)}");
+            lines.Add($"CPU {(s.Cpu is double cpu ? $"{cpu:F2}%" : "—")}  ·  仅后台累计 {s.Background:g}");
+            lines.Add($"观测启动 {s.Starts} 次  ·  再现 {s.Returns} 次  ·  相对基线 {SizeText(s.Difference)}");
+            lines.Add($"后台角色：{SizeText(p.BackgroundBytes)}  ·  CPU {(s.BackgroundCpu is double bg ? $"{bg:F2}%" : "—")}  ·  相对基线 {SizeText(p.BackgroundBytes - s.BaselineBackground)}");
+            lines.Add("\n进程关系（同一快照的父子线索）");
+            lines.AddRange(p.Graph());
+            lines.Add("\n时间线 · 仅本窗口，最近 200 条");
+            lines.AddRange(s.Events.Reverse());
+        }
+        if (s.Last == null) lines.AddRange(s.Events.Reverse());
+        lines.Add("\n主程序：主要功能，隐藏窗口不表示已退出。\n托盘：可能负责通知或重开。后台：可能提供挂件、同步或守护；结束可能中断功能。服务声明不证明独占。\n抽样会漏掉短进程；启动来源仅为线索，用户标注不授予操作权。");
+        detail.Text = string.Join("\n", lines).ReplaceLineEndings(Environment.NewLine);
+    }
+}

@@ -8,6 +8,7 @@ internal sealed class ObservationLifetime : IDisposable
 {
     private readonly CancellationTokenSource source = new();
     internal CancellationToken Token => source.Token;
+    internal BTM.Core.ExitIntent Intent { get; set; } = new();
     internal bool IsCancellationRequested => source.IsCancellationRequested;
     internal string? StopEvent { get; private set; }
 

@@ -184,6 +184,36 @@ internal sealed class HostScope
         return (b.Started, items);
     }
 
+    internal Change[] Reverted(DateTimeOffset started)
+    {
+        Preflight(true);
+        var scan = new WindowsInventory(profile.Rule).Scan();
+        Require(Authorized(scan) && Policy.Block(scan) == null && scan.Processes.Length == 0 && scan.ServicesRunning == 0 &&
+            scan.Entries.Length == 4 && scan.Entries[3].Status == Startup.Manual && scan.Entries[3].Running == false &&
+            scan.Entries[2].Running == false, "请先退出应用并核对服务状态。");
+        VerifyFiles(profile.Rule);
+        var receipt = journal.Load() ?? throw new InvalidDataException();
+        Require(Recovery && receipt.Started == started && IncludesLogin, "管理事务已变化。");
+        return RestrictionReview.Reverted(plan, receipt, slot => settings.ReadVerified(scan, slot));
+    }
+
+    internal void Reapply(DateTimeOffset started, Change[] preview, Action? guard = null)
+    {
+        if (guard != null) Require(preview is [{ Slot: Slot.Login }], "限时维护只允许当前用户登录项。");
+        var writer = guard == null ? settings : new StartupSettings(profile, Authorized) { BeforeLoginWrite = guard };
+        // Each individual change is already covered by the original durable transaction.
+        // Interrupted repairs leave the original journal intact and can be reviewed again.
+        for (int i = 0; i < preview.Length; ++i)
+        {
+            var current = Reverted(started);
+            Require(current.SequenceEqual(preview.Skip(i)), "核对期间配置已变化，已停止。请重新核对各项。");
+            var c = current[0];
+            writer.Replace(c.Slot, c.Before, c.After);
+            Require(settings.Read(c.Slot) == c.After, "修复后回读失败。请保留原记录并重新检查。");
+        }
+        RequireManaged();
+    }
+
     internal void Change(bool restore)
     {
         Preflight(true);
