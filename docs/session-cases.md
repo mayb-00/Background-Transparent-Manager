@@ -21,7 +21,7 @@
 | REOPEN-03 | 等待中取消、重复点击，或旧观察者意外退出 | 取消等待不取消旧收尾；不能把意外释放当作复查成功 | `WithdrawingWaiterReleasesQueueWithoutCancellingConfirmedCleanup`、`CancelledOrUnverifiedCleanupDoesNotHandOffToWaitingRequest`；P2.8 合成观察者进程未 Dispose 即退出，排队方拒绝接续；桌面交互待验 |
 | REOPEN-04 | 从原快捷方式、原 EXE 或其他入口重开 | 发现新主程序、托盘或新增组件即停止旧清理。不声称快照能捕获短暂重开 | H3.2.2 原链接重开保护实机；P2.7-C 保护期和 P2.8 等待应答期间的短暂冲突模拟通过，`ExitTimingTests` 覆盖在途确认；P2.8 原快捷方式重开撤框实测，后台两项未变，无自动接管 |
 | STOP-01 | 手动停止观察、关闭发起观察的管家窗口，再尝试使用 | 保留应用及静态限制，不再发新清理动作；不撤回已发出的请求 | P2.2 托盘停止 → 应用继续使用 → 正常退出 → 保留两项重新受管启动，实机一次通过。P2.8 主窗口关闭后应用继续运行，随后用户退出应用仅原两项保留，实机通过。停止观察后应用仍运行时再次启动已实测，未接管或重复启动；混合角色回归见 `ActiveRolesBlockAnUnobservedRelaunchEvenWithPreservableBackground` |
-| STOP-02 | 锁屏、休眠恢复、注销、关机、BTM 异常终止 | 锁屏和休眠不是退出意图。新观察者不从旧日志继承授权，恢复前核对事务 | `ObservationLifetimeTests` 验证停止来源，`ContinuousReopenTests` 验证释放后不继承许可；P2.9 隔离模拟锁屏、断开、挂起和恢复，旧许可不执行，真实锁屏停止观察通过，其余系统中断待验。开机后静态配置检查不能替代会话中断测试 |
+| STOP-02 | 锁屏、休眠恢复、注销、关机、BTM 异常终止 | 锁屏和休眠不是退出意图。新观察者不从旧日志继承授权，恢复前核对事务 | `ObservationLifetimeTests` 验证停止来源，`ContinuousReopenTests` 验证释放后不继承许可；P2.9 隔离模拟锁屏、断开、挂起和恢复，旧许可不执行，真实锁屏停止观察、解锁后正常退出仅余原两项后台通过，其余系统中断待验。开机后静态配置检查不能替代会话中断测试 |
 
 ## EXIT-01 / EXIT-02 · 两种 × 偏好的实机对照
 
