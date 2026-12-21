@@ -53,6 +53,8 @@ public sealed class LaunchTests
     [Trait("Case", "EXIT-05")]
     [InlineData(0, 200)]
     [InlineData(1, 759)]
+    [InlineData(0, 184)]
+    [InlineData(1, 643)]
     [SupportedOSPlatform("windows")]
     public void MatchingExitPatternCannotAuthorizeCleanupWithoutConsent(int main, int deltaMs)
     {
