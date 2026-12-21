@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 
 namespace BTM.App;
 
+internal enum SessionHint { None, Observing, Pending, Cleaning, Unknown }
 internal enum LaunchAdmission { Acquired, Busy, ReopenRequested, Queued, CleanupIncomplete, Forwarded, Observing }
 
 // Local objects are scoped to the Windows desktop session. The caller adds the
@@ -40,6 +41,25 @@ internal sealed class LaunchSlot : IDisposable
 
         EventWaitHandle Signal(string suffix) => Track(new EventWaitHandle(false, EventResetMode.ManualReset, name + "." + suffix));
         T Track<T>(T handle) where T : WaitHandle { handles.Add(handle); return handle; }
+    }
+
+    // Read existing events without acquiring the launch or queue mutex and without
+    // creating signals. This can never request reopening or authorize an action.
+    internal static SessionHint Peek(string scope)
+    {
+        try
+        {
+            if (Set("Cleaning")) return SessionHint.Cleaning;
+            if (Set("Pending")) return SessionHint.Pending;
+            return Set("Observing") ? SessionHint.Observing : SessionHint.None;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return SessionHint.Unknown; }
+
+        bool Set(string suffix)
+        {
+            if (!EventWaitHandle.TryOpenExisting(@"Local\BTM.P2." + scope + "." + suffix, out var signal)) return false;
+            using (signal) return signal.WaitOne(0);
+        }
     }
 
     internal bool Reopened => reopened.WaitOne(0);

@@ -49,6 +49,8 @@ P2.8：`exit-prompt inventory-veto` 表示等待决策期间复查阻止了旧�
 
 重复请求约 10 秒后退出：先区分有观察者（`LaunchSlot.Enter` 返回 `Busy`）与无观察者但仍有主程序或托盘（`HostScope.ValidateScope` / `Policy.Block`）。两者都可能返回 1 且不创建会话日志。`LaunchTray` 为非静默结果保留约 10 秒供查看详情；不代表预检耗时或系统一定展示了通知。不能按退出码或 `Busy` 一律静默，管理操作、排队冲突和预检故障也需要反馈。
 
+0.5 概览或最近活动异常：先区分本次扫描、跨窗口观察信号、已保存偏好和历史摘要。查 `MainForm.Dashboard.cs` → `Dashboard.Read` → `LaunchSlot.Peek`（仅打开已有事件）、`SessionSummary.Parse`（固定词汇摘要）。未标应用的旧日志不展示，未见信号不代表可接管。`SessionSummaryTests` 与 `DashboardPeekNeverAcquiresOrReopensASession` 覆盖历史混淆和查询副作用。快捷方式指向另一版本时，先确认实际使用入口，不自动删除链接。
+
 P2.9：重复请求拒绝后立即返回 1，不等于启动成功。先看 `LaunchSlot.SetObserving/Enter`，再查 `HostScope.ValidateScope` → `SessionPolicy.DuplicateCandidate` → `ManagedSession.VisibleDuplicate` → `LaunchFlow`。只调整结果显示。观察者标记不是身份凭证，不依赖该事件确定清理对象。
 
 锁屏、休眠后未收尾：先检查 [SessionBoundary](../src/BTM.App/SessionBoundary.cs) 的 `observation-stop-request session-lock/session-disconnect/power-suspend/power-resume/listener-lost`。只记录本次收到的首个停止原因，未进入会话时可能无日志。不要恢复旧授权。回归 `ObservationLifetimeTests`、`LaunchTests`、`SessionTests` 和 `test_exit_replay.py`。

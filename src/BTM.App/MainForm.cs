@@ -3,7 +3,7 @@ using System.Drawing.Drawing2D;
 
 namespace BTM.App;
 
-internal sealed class MainForm : Form
+internal sealed partial class MainForm : Form
 {
     private static readonly Color
         PureWhite = Color.FromArgb(255, 255, 255),
@@ -23,7 +23,7 @@ internal sealed class MainForm : Form
 
     private readonly bool example, hasShortcutUI;
     private readonly Button manage = new(), launch = new(), shortcut = new(), resetLaunch = new();
-    private readonly ObservationLifetime lifetime = new();
+    private ObservationLifetime lifetime = new();
     private bool observing, closeAfterObservation;
     private int scanSequence;
     private string sessionNote = "";
@@ -48,7 +48,7 @@ internal sealed class MainForm : Form
     private bool ready;
 
     private int Px(int n) => (int)Math.Round(n * DeviceDpi / 96.0);
-    private Button[] Tabs => [startupTab, processTab, notesTab];
+    private Button[] Tabs => [overviewTab, startupTab, processTab, notesTab, recentTab];
 
     private Font NewFont(int size, bool bold = false)
     {
@@ -88,7 +88,7 @@ internal sealed class MainForm : Form
     public MainForm(bool example)
     {
         this.example = example;
-        Text = "后台透明管家  ·  " + (!example && LabProfile.Current?.Host != null ? "本机按需运行实验版" : "M3 按需运行实验版") + (example ? "（模拟）" : "");
+        Text = "后台透明管家  ·  " + (example ? "演示模式" : LabProfile.Current?.Host != null ? "本机按需运行" : "本地检查");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = PureWhite;
         ForeColor = Ink;
@@ -118,7 +118,7 @@ internal sealed class MainForm : Form
 
         LabelStyle(running, 22, Ink, true);
         LabelStyle(runningLabel, 12, Muted);
-        runningLabel.Text = "进程 / 服务运行中";
+        runningLabel.Text = "进程 / 服务";
 
         appCard.Paint += PaintCardBorder;
         countCard.Paint += PaintCardBorder;
@@ -130,8 +130,15 @@ internal sealed class MainForm : Form
 
         ButtonStyle(launch, "启动应用", Accent, PureWhite, 13, true);
         launch.FlatAppearance.MouseOverBackColor = AccentInk;
+        launch.AccessibleDescription = "启动受管应用，使用期间可停止本窗口的观察，不会退出应用。";
         launch.Visible = false;
-        launch.Click += async (_, _) => await StartSession();
+        launch.Click += async (_, _) =>
+        {
+            if (!observing) { await StartSession(); return; }
+            launch.Enabled = false;
+            footer.Text = "正在停止观察，不会退出应用…";
+            lifetime.Cancel(StopSource.MainWindow);
+        };
 
         ButtonStyle(manage, "查看方案", PrimaryDark, PureWhite, 13, true);
         manage.FlatAppearance.MouseOverBackColor = Color.FromArgb(30, 41, 59);
@@ -159,8 +166,13 @@ internal sealed class MainForm : Form
         {
             resetLaunch.Visible = true;
             var resetMenu = new ContextMenuStrip();
-            resetMenu.Items.Add("恢复启动询问", null, (_, _) => LaunchFlow.ResetPreference(this, id));
-            resetMenu.Items.Add("恢复退出询问（取消自动保留）", null, (_, _) => LaunchFlow.ResetPreference(this, id, keepOnly: true));
+            async Task Reset(bool keep)
+            {
+                LaunchFlow.ResetPreference(this, id, keepOnly: keep);
+                if (!IsDisposed && refresh.Enabled) await RefreshData();
+            }
+            resetMenu.Items.Add("恢复启动询问", null, async (_, _) => await Reset(false));
+            resetMenu.Items.Add("恢复退出询问（取消自动保留）", null, async (_, _) => await Reset(true));
             resetLaunch.Click += (_, _) => resetMenu.Show(resetLaunch, 0, resetLaunch.Height);
             resetLaunch.Disposed += (_, _) => resetMenu.Dispose();
         }
@@ -173,8 +185,9 @@ internal sealed class MainForm : Form
             ButtonStyle(b, "", PureWhite, Muted, 13, true);
             b.FlatAppearance.MouseOverBackColor = SurfaceSubtle;
             b.Click += (_, _) => { tab = index; RenderList(); };
+            b.AccessibleRole = AccessibleRole.PageTab;
         }
-        tabBar.Controls.AddRange([startupTab, processTab, notesTab, tabLine, tabIndicator]);
+        tabBar.Controls.AddRange([.. Tabs, tabLine, tabIndicator]);
 
         LabelStyle(footer, 12, Muted);
         LabelStyle(empty, 13, Muted);
@@ -191,10 +204,18 @@ internal sealed class MainForm : Form
         };
         Controls.AddRange([sidebar, divider, tabBar, list, footer]);
         Shown += async (_, _) => await RefreshData();
+        Activated += async (_, _) =>
+        {
+            // Refresh on return instead of polling in the background.
+            if (!example && !observing && !managing && !editingShortcut && refresh.Enabled &&
+                snapshot is { } current && DateTimeOffset.Now - current.Time > TimeSpan.FromSeconds(10))
+                await RefreshData();
+        };
 
         ready = true;
-        MinimumSize = SizeFromClientSize(new Size(Px(820), Px(520)));
-        ClientSize = new Size(Px(980), Px(640));
+        MinimumSize = SizeFromClientSize(new Size(Px(800), Px(520)));
+        var area = Screen.FromControl(this).WorkingArea;
+        ClientSize = new Size(Math.Min(Px(1020), area.Width - Px(40)), Math.Min(Px(660), area.Height - Px(60)));
         PerformLayout();
     }
 
@@ -256,7 +277,7 @@ internal sealed class MainForm : Form
         int footerH = Px(40);
 
         tabBar.SetBounds(rightX, Px(8), rightW, tabH);
-        int tabW = Math.Min(Px(150), (rightW - rightPad * 2) / Tabs.Length);
+        int tabW = (rightW - rightPad * 2) / Tabs.Length;
         for (int i = 0; i < Tabs.Length; i++)
         {
             Tabs[i].SetBounds(rightPad + tabW * i, Px(6), tabW, tabH - Px(8));
@@ -285,6 +306,13 @@ internal sealed class MainForm : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
+        if (keyData == (Keys.Control | Keys.Tab) || keyData == (Keys.Control | Keys.Shift | Keys.Tab))
+        {
+            int direction = keyData.HasFlag(Keys.Shift) ? -1 : 1;
+            var next = Tabs[(tab + direction + Tabs.Length) % Tabs.Length];
+            if (next.Enabled) { next.PerformClick(); next.Focus(); }
+            return true;
+        }
         if (keyData != Keys.F5) return base.ProcessCmdKey(ref msg, keyData);
         if (refresh.Enabled) refresh.PerformClick();
         return true;
@@ -294,7 +322,7 @@ internal sealed class MainForm : Form
     {
         if (observing || managing || editingShortcut || example || snapshot == null || LabProfile.Current is not { CanManage: true } profile) return;
         observing = true;
-        launch.Enabled = manage.Enabled = false;
+        launch.Enabled = manage.Enabled = shortcut.Enabled = false;
         var progress = new Progress<string>(text =>
         {
             if (!observing || closeAfterObservation || IsDisposed) return;
@@ -311,7 +339,15 @@ internal sealed class MainForm : Form
             if (!IsDisposed)
             {
                 if (closeAfterObservation) Close();
-                else if (!token.IsCancellationRequested) await RefreshData();
+                else
+                {
+                    if (token.IsCancellationRequested)
+                    {
+                        lifetime.Dispose();
+                        lifetime = new();
+                    }
+                    await RefreshData();
+                }
             }
         }
     }
@@ -329,8 +365,8 @@ internal sealed class MainForm : Form
             }
             return;
         }
-        if (manage.Text == "查看方案") { Details("启动管理 · 只读", ManagementDialog.Preview(snapshot)); return; }
-        if (manage.Text == "开启管理" && Policy.Block(snapshot) is string reason)
+        if (dashboard.Action == ManagementAction.Preview) { Details("启动管理 · 只读", ManagementDialog.Preview(snapshot)); return; }
+        if (dashboard.Action == ManagementAction.Enable && Policy.Block(snapshot) is string reason)
         {
             MessageBox.Show(this, reason + "\n\n处理后请点击「重新检查」。", "暂不接管", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
@@ -340,7 +376,7 @@ internal sealed class MainForm : Form
         sessionNote = "";
         try
         {
-            bool restore = manage.Text != "开启管理";
+            bool restore = dashboard.Action is ManagementAction.Restore or ManagementAction.Recover;
             if (await ManagementDialog.OpenAsync(restore))
             {
                 sessionNote = restore ? "已回读确认原配置。" : "启动限制已回读确认。原有进程尚未处理；关闭管家不会解除管理。";
@@ -371,14 +407,15 @@ internal sealed class MainForm : Form
         finally
         {
             editingShortcut = false;
-            if (!IsDisposed) shortcut.Enabled = true;
+            if (!IsDisposed && !managing && !lifetime.IsCancellationRequested) await RefreshData();
         }
     }
 
     private async Task RefreshData()
     {
         var request = ++scanSequence;
-        manage.Enabled = launch.Enabled = false;
+        manage.Enabled = shortcut.Enabled = false;
+        if (!observing) launch.Enabled = false;
         refresh.Enabled = false;
         refresh.Text = "检查中…";
         identity.Enabled = false;
@@ -387,33 +424,27 @@ internal sealed class MainForm : Form
         if (snapshot == null) { heading.Text = "正在读取本机状态"; count.Text = running.Text = "—"; }
         try
         {
-            var scan = await Task.Run(() => Program.Load(example));
+            var (scan, info) = await Task.Run(() =>
+            {
+                var data = Program.Load(example);
+                return (data, example ? null : Dashboard.Read(data));
+            });
             if (IsDisposed || request != scanSequence) return;
             if (example) scan = sandbox.Render(scan);
             snapshot = scan;
-            (status.Text, manage.Text) = example ? (sandbox.Managed ? ("模拟 · 已设置", "解除管理") : ("模拟 · 未管理", "开启管理")) : ManagementDialog.State(scan);
+            dashboard = info ?? (sandbox.Managed ? new("模拟 · 已设置", ManagementAction.Restore) : new("模拟 · 未管理", ManagementAction.Enable));
+            ApplyDashboard(scan);
             var profile = example ? null : LabProfile.Current;
-            launch.Visible = profile is { CanManage: true } && manage.Text == "解除管理";
-            launch.Text = observing ? "正在观察" : "启动" + scan.Name;
-            launch.Enabled = !observing && profile != null && SessionPolicy.Block(scan, true) == null && profile.Eligible(scan) &&
-                (scan.Processes.Length == 0 || ManagedSession.Candidate(profile, scan) ||
-                 (profile.Host != null && profile.LaunchId != null && PreservedStart.CanInspect(profile.Session, scan.Processes, queued: false)));
-            manage.Enabled = !observing && (!launch.Visible || scan.Warnings.Length == 0);
-            identity.Enabled = true;
-            identity.Text = $"{scan.Name}   {scan.Install.Version}   ·   安装详情 ›";
-            heading.Text = scan.Heading;
-            subtitle.Text = scan.Summary;
-            count.Text = scan.Install.State == Installation.NotFound ? "—" : $"{scan.Enabled} 项";
-            countLabel.Text = scan.Uncertain > 0 ? $"启用 · {scan.Uncertain} 待核验" : "已启用自启入口";
-            running.Text = scan.Activity is Activity.Uncertain or Activity.NotInstalled ? "—" : $"{scan.Processes.Length} / {scan.ServicesRunning}";
             footer.Text = $"{scan.Time:HH:mm:ss} 已检查  ·  " + (scan.Example ? "仅演示界面，不是本机状态" :
-                profile?.Host != null ? "本机实验版 · 关闭窗口不会撤销启动限制" :
+                profile?.Host != null ? "关闭窗口不会撤销启动限制" :
                 scan.Install.State == Installation.Verified && !scan.Tested ? "此版本尚未完整验证，仅展示所见事实" : "仅检查已知组件，不更改任何设置") + "  ·  点击条目查看详情";
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             if (IsDisposed || request != scanSequence) return;
             snapshot = null;
+            launch.Visible = observing;
+            if (observing) { launch.Text = "停止观察（不退出应用）"; launch.Enabled = !lifetime.IsCancellationRequested; }
             manage.Enabled = false;
             status.Text = "未确认";
             identity.Text = "";
@@ -486,9 +517,12 @@ internal sealed class MainForm : Form
         }
         list.AutoScrollPosition = Point.Empty;
 
-        startupTab.Text = $"入口检查  {snapshot?.Entries.Length}";
-        processTab.Text = $"运行组件  {snapshot?.Processes.Length + snapshot?.ServicesRunning}";
-        notesTab.Text = $"核验提示  {snapshot?.Warnings.Length + snapshot?.Uncertain}";
+        overviewTab.Text = "概览";
+        startupTab.Text = "启动项";
+        processTab.Text = "组件";
+        recentTab.Text = "最近活动";
+        int notices = (snapshot?.Warnings.Length ?? 0) + (snapshot?.Uncertain ?? 0);
+        notesTab.Text = notices > 0 ? $"提示 {notices}" : "提示";
         for (int i = 0; i < Tabs.Length; i++)
         {
             Tabs[i].ForeColor = tab == i ? AccentInk : Muted;
@@ -497,12 +531,14 @@ internal sealed class MainForm : Form
 
         if (snapshot is { } s)
         {
-            empty.Text = tab switch { 0 => "没有可展示的入口", 1 => "未发现可确认归属的运行组件", _ => "本次未发现入口冲突或读取限制" };
-            if (tab is 0 or 2)
+            empty.Text = tab switch { 1 => "没有可展示的入口", 2 => "未发现可确认归属的运行组件", _ => "本次未发现入口冲突或读取限制" };
+            if (tab == 0) RenderOverview(s);
+            if (tab == 4) RenderRecent();
+            if (tab is 1 or 3)
             {
                 foreach (var entry in s.Entries)
                 {
-                    if (tab == 2 && entry.Status is not (Startup.Unknown or Startup.Mismatch)) continue;
+                    if (tab == 3 && entry.Status is not (Startup.Unknown or Startup.Mismatch)) continue;
                     var (badge, tone, pill) = entry.Status switch
                     {
                         Startup.Enabled => ("已启用", AccentInk, AccentSoft),
@@ -516,14 +552,20 @@ internal sealed class MainForm : Form
                     AddRow(entry.Kind, entry.Label, hint, badge, tone, pill, $"{entry.Kind}  ·  {badge}\n{entry.Name}\n\n{entry.Details}");
                 }
             }
-            if (tab == 1)
+            if (tab == 2)
             {
-                foreach (var proc in s.Processes)
-                    AddRow("进程", proc.Label, proc.File, "PID " + proc.Pid, AccentInk, AccentSoft, $"{proc.File}  ·  PID {proc.Pid}\n\n{proc.Path}");
+                foreach (var group in s.Processes.GroupBy(p => (p.Role, p.Path)).OrderBy(g => g.Key.Role))
+                {
+                    var proc = group.First();
+                    string kind = proc.Role switch { Role.Main => "主程序", Role.Tray => "托盘", _ => "后台" };
+                    string ids = string.Join(", ", group.Select(p => p.Pid).Order());
+                    AddRow(kind, proc.Label, proc.File, $"{group.Count()} 个进程", AccentInk, AccentSoft,
+                        $"{proc.File}  ·  {kind}\n\n{proc.Path}\n\nPID：{ids}\n\n进程编号只用于本次展示，不作为结束进程的依据。");
+                }
                 foreach (var service in s.Entries.Where(e => e.Running == true))
                     AddRow(service.Kind, service.Label, service.Name, "运行中", AccentInk, AccentSoft, service.Name + "\n\n" + service.Details);
             }
-            if (tab == 2)
+            if (tab == 3)
             {
                 foreach (var note in s.Warnings)
                     AddRow("提示", "读取或归属受限", note, "未计入", Amber, AmberSoft, note);
@@ -547,6 +589,7 @@ internal sealed class MainForm : Form
     {
         if (disposing)
         {
+            if (!observing) lifetime.Dispose();
             logo.Image?.Dispose();
             empty.Dispose();
             foreach (var font in fonts) font.Dispose();

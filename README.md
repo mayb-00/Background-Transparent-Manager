@@ -5,6 +5,8 @@
 
 [中文](./README.md) · [English](./README.en.md) · [项目方案](./docs/roadmap.md) · [检修索引](./docs/maintenance.md) · [用户行为与验收](./docs/session-cases.md) · [M1 只读扫描](./docs/m1.md) · [M2 启动管理](./docs/m2.md) · [M3 按需运行](./docs/m3.md) · [新应用接入](./docs/onboarding.md)
 
+**0.5 桌面整合版 · [使用说明](docs/usage.md)**　打开管家先看概览，按 F5 更新。公开版可直接体验演示或加载本地规则只读扫描；受管启动、配置恢复和本机近期记录仅在相应授权构建中提供。未配置规则时不会用示例冒充真实扫描。
+
 ![后台透明管家界面预览（--example 模拟演示）](./docs/images/demo.png)
 
 ---
@@ -58,6 +60,7 @@ flowchart TB
 
 | 阶段 | 核心交付 | 当前状态 | 关键验证结果 |
 | :--- | :--- | :--- | :--- |
+| **0.5 日常使用整合** | 总览、按角色分组、最近活动、托盘打开管家、直接停止观察 | 🧩 已集成，人工验收集中进行 | 仅展示对应应用的新版记录；状态提示不能作为操作权限。见[使用说明](docs/usage.md) |
 | **M1 只读扫描** | 只读桌面应用与 `--example` 内存演示 | ✅ 已完成 | 区分未安装、运行与托盘、仅后台、未见运行等状态；无系统写入 |
 | **M2 启动管理** | 写前备份、事务记录、逆序恢复、UAC 隔离 | ✅ 已完成 | 完成两次联网冷启动、原定时点与跨重启配置恢复验收 |
 | **M3 / H3.1 按需闭环** | 按需启动、托盘退出识别、用户确认式残留清理 | ✅ 已验证 | Windows 11 真实环境抖音桌面版：已知启用自启动入口 `2 → 0`；正常播放与托盘退出后确认清理守护残留，复查已知残留 `0`；通过定时触发窗口、快速启动（`BootType=1`）及完整重启（`BootType=0`）复查，解除管理后任务 XML 与服务配置与原备份逐字一致 |
@@ -105,7 +108,7 @@ dotnet run --project src/BTM.App -- --example
 或发布为独立可执行目录后运行：
 
 ```powershell
-.\tools\publish.ps1 -DirectoryName BTM-Example
+.\tools\publish.ps1 -DirectoryName BTM-Example -PublicZip
 .\artifacts\BTM-Example\BTM.exe --example
 ```
 

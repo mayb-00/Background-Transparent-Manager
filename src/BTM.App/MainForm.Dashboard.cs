@@ -1,0 +1,143 @@
+using BTM.Core;
+
+namespace BTM.App;
+
+internal sealed partial class MainForm
+{
+    private Dashboard dashboard = new("检查中", ManagementAction.Preview);
+    private readonly Button overviewTab = new(), recentTab = new();
+
+    private void ApplyDashboard(AppSnapshot scan)
+    {
+        status.Text = dashboard.Status;
+        manage.Text = dashboard.Action switch
+        {
+            ManagementAction.Enable => "开启管理",
+            ManagementAction.Restore => "解除管理",
+            ManagementAction.Recover => "继续恢复",
+            _ => "查看方案"
+        };
+        var busy = dashboard.Session is SessionHint.Observing or SessionHint.Pending or SessionHint.Cleaning;
+        launch.Visible = !example && (observing || dashboard.Action == ManagementAction.Restore);
+        launch.Text = observing ? (lifetime.IsCancellationRequested ? "正在停止…" : "停止观察（不退出应用）") :
+            busy ? "已有受管会话" : scan.Activity is BTM.Core.Activity.Main or BTM.Core.Activity.Tray ? "应用已在运行" : "启动" + scan.Name;
+        launch.Enabled = observing ? !lifetime.IsCancellationRequested : dashboard.CanLaunch && !busy && !managing && !editingShortcut;
+        manage.Enabled = !observing && !managing && !editingShortcut && (example || dashboard.Action == ManagementAction.Preview ||
+            (!busy && scan.Activity is not (BTM.Core.Activity.Main or BTM.Core.Activity.Tray)));
+        shortcut.Enabled = !observing && !managing && !editingShortcut && !busy;
+        identity.Enabled = true;
+        identity.Text = $"{scan.Name}   {scan.Install.Version}   ·   安装详情 ›";
+        heading.Text = scan.Heading;
+        subtitle.Text = scan.Summary;
+        if (dashboard.Session == SessionHint.Observing && scan.Activity == BTM.Core.Activity.Main)
+            subtitle.Text = "BTM 正在观察本次使用。退出时只核对本次启动的组件。";
+        count.Text = scan.Install.State == Installation.NotFound ? "—" : $"{scan.Enabled} 项";
+        countLabel.Text = scan.Uncertain > 0 ? $"启用 · {scan.Uncertain} 待核验" : "已启用自启入口";
+        running.Text = scan.Activity is BTM.Core.Activity.Uncertain or BTM.Core.Activity.NotInstalled ? "—" : $"{scan.Processes.Length} / {scan.ServicesRunning}";
+    }
+
+    private void RenderOverview(AppSnapshot scan)
+    {
+        bool alert = scan.Warnings.Length + scan.Uncertain > 0;
+        bool managed = dashboard.Action == ManagementAction.Restore;
+        string policy = dashboard.Action switch
+        {
+            ManagementAction.Recover => "上次操作未完成，请先继续恢复。",
+            ManagementAction.Restore when scan.Enabled > 0 || scan.ServicesRunning > 0 || alert => "配置或服务状态有变化，请查看入口与提示。",
+            ManagementAction.Restore => "关闭管家后，已设置的启动限制仍然保留。",
+            ManagementAction.Enable => "开启管理前可查看变更范围并取消。",
+            _ => "仅展示本机状态，不会更改系统设置。"
+        };
+        AddRow("启动", dashboard.Status, policy, alert ? "待核验" : $"启用 {scan.Enabled}",
+            alert ? Amber : AccentInk, alert ? AmberSoft : AccentSoft,
+            policy + "\n\n" + (example ? "示例只修改内存，不读写本机。" : ManagementDialog.Scope) +
+            "\n\n在「启动项」中查看各项配置。启动限制、当前运行状态和按次观察是三件不同的事。");
+
+        string observation = dashboard.Session switch
+        {
+            SessionHint.Observing => "正在观察本次使用",
+            SessionHint.Pending => "正在核对退出状态",
+            SessionHint.Cleaning => "正在处理退出请求",
+            SessionHint.Unknown => "无法读取观察状态",
+            _ when observing => "正在处理本次请求",
+            _ => "未检测到观察信号"
+        };
+        string hint = dashboard.Session switch
+        {
+            SessionHint.Observing => observing ? "可停止观察，应用会继续运行。" : "从发起启动的窗口或 BTM 托盘图标管理本次观察。",
+            SessionHint.Pending => "如需选择，请回到发起启动的窗口或查看桌面提示。",
+            SessionHint.Cleaning => "正在复查组件，请稍候。",
+            _ when scan.Activity is BTM.Core.Activity.Main or BTM.Core.Activity.Tray => "应用运行不等于已被管家接管。",
+            _ when managed && dashboard.CanLaunch => "从左侧启动应用，或使用受管快捷方式。",
+            _ => "原版快捷方式不会自动发起观察。"
+        };
+        AddRow("使用", example ? "模拟运行状态" : observation, hint, $"进程 {scan.Processes.Length}", AccentInk, AccentSoft,
+            hint + "\n\n观察只在受管使用期间进行。未检测到信号也可能是启动中、正在切换或使用旧版管家。管家不会根据历史记录接管已经运行的应用。" +
+            (example ? "" : LabProfile.Current?.Session is { AllowLockResume: true } rule ?
+                $"\n\n本版本支持首轮短锁屏暂停一次。仅当原实例、配置和管理事务在 {(rule.ExtendedLockWait ? 180 : 60)} 秒内全部复核通过时继续。" : ""));
+
+        int background = scan.Processes.Count(p => p.Role == Role.Background);
+        string bg = background == 0 ? "未发现已知后台进程" : $"发现 {background} 个后台进程";
+        string bgHint = background == 0 ? "服务单独统计，详见「组件」。" : "不会仅凭进程名称或数量结束组件。";
+        AddRow("后台", bg, bgHint, $"服务 {scan.ServicesRunning}", Muted, NeutralSoft,
+            bgHint + "\n\n本次启动前已有的组件不属于本轮清理范围。确认退出不等于允许清理；实际处理前还会核对身份和是否重新打开。");
+
+        if (hasShortcutUI)
+        {
+            var (caption, description) = dashboard.Shortcut switch
+            {
+                ShortcutState.Owned => ("桌面入口已连接", "可从桌面直接启动并观察。"),
+                ShortcutState.StaleTarget => ("桌面入口指向另一份管家", "如需切换，从「快捷方式」移除旧链接后重新创建。"),
+                ShortcutState.Missing => ("未创建受管快捷方式", "可从「快捷方式」添加，原图标保留。"),
+                ShortcutState.Conflict => ("桌面入口无法匹配", "已有文件或记录冲突，不会自动覆盖。"),
+                _ => ("无法核对桌面入口", "可从管家启动；不会改动桌面文件。")
+            };
+            bool issue = dashboard.Shortcut is not (ShortcutState.Owned or ShortcutState.Missing);
+            AddRow("入口", caption, description, issue ? "需留意" : "个人桌面", issue ? Amber : Muted, issue ? AmberSoft : NeutralSoft,
+                description + "\n\n只管理本机个人桌面上额外创建的链接。原快捷方式、任务栏和开始菜单不变。移除受管链接不等同于解除管理。" +
+                "\n\n当前管家：" + Environment.ProcessPath);
+            if (LabProfile.Current?.Host != null)
+            {
+                static string Saved(bool? value) => value switch { true => "有记录", false => "未记忆", _ => "未知" };
+                var preferences = $"启动：{Saved(dashboard.LaunchSaved)}　保留：{Saved(dashboard.KeepSaved)}";
+                AddRow("偏好", preferences, "从左侧「恢复询问」单独撤回。", "清理需确认", Muted, NeutralSoft,
+                    preferences + "\n\n仅表示本账户是否有保存记录，不保证当前版本、管理事务及组件集合匹配。普通启动与自动保留分别记忆，均不授予自动清理权限。换版本后可能重新询问。");
+            }
+        }
+        if (example || !hasShortcutUI)
+            AddRow("指引", example ? "这是演示，未扫描本机" : "本机运行说明", example ? "试用左侧管理按钮，退出后自动重置。" : "扫描规则不提供启动或修改配置的权限。", "使用说明", Muted, NeutralSoft,
+                "从「启动项」了解哪些入口可能启动应用，在「组件」中查看实际进程与服务。提示表示核验限制，不表示已经检测到风险。\n\n按 F5 更新当前快照。");
+    }
+
+    private void RenderRecent()
+    {
+        empty.Text = example ? "演示模式不读取本机记录" : dashboard.History == null ? "当前版本或账户无法读取受管记录" :
+            "暂无本应用的新版记录。通过管家启动后，按 F5 更新。";
+        foreach (var item in dashboard.History ?? [])
+        {
+            var (title, badge) = item.Result switch
+            {
+                SessionResult.Verified when item.Cleaned == 0 => ("复查未见已知残留", "已复查"),
+                SessionResult.Verified => ($"已处理 {item.Cleaned} 项，复查无残留", "已复查"),
+                SessionResult.Remaining => ($"复查仍有 {item.Remaining} 项", "有剩余"),
+                SessionResult.Excluded => ($"保留启动前已有的 {item.Remaining} 项", "未干预"),
+                SessionResult.Kept => ("按本次选择保留组件", "已保留"),
+                SessionResult.AutoKept => ("按已保存偏好保留组件", "自动保留"),
+                SessionResult.Unconfirmed => ("未确认退出，未执行清理", "未确认"),
+                SessionResult.TimedOut => ("解锁等待或复核超时", "观察停止"),
+                SessionResult.Stopped => ("已请求停止观察", "停止请求"),
+                SessionResult.Interrupted => ("桌面或系统状态变化", "观察中断"),
+                SessionResult.Reopened => ("重新打开，中止原收尾", "已撤销"),
+                SessionResult.Conflict => ("检测到冲突，已停止处理", "状态变化"),
+                SessionResult.Paused => ("会话未完成，请核对当前状态", "暂停"),
+                _ => ("运行中或没有完整结果", "待核对")
+            };
+            var start = item.Started.ToLocalTime();
+            var last = item.Last.ToLocalTime();
+            string hint = $"{start:HH:mm} 开始  ·  {item.Rounds} 轮" + (item.Resumed ? "  ·  解锁后继续" : "");
+            bool good = item.Result == SessionResult.Verified;
+            AddRow(start.ToString("MM-dd"), title, hint, badge, good ? AccentInk : Muted, good ? AccentSoft : NeutralSoft,
+                $"{title}\n\n开始：{start:yyyy-MM-dd HH:mm:ss}\n最后记录：{last:yyyy-MM-dd HH:mm:ss}\n{hint}\n\n这是本机近期记录的摘要，不是当前状态，也不会用于接管进程。旧版未标识应用的记录不展示。按 F5 重新检查。");
+        }
+    }
+}

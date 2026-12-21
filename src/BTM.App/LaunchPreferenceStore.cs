@@ -20,6 +20,17 @@ internal sealed class LaunchPreferenceStore
 
     private static bool Unavailable(Exception e) => e is IOException or SecurityException or UnauthorizedAccessException or ArgumentException;
 
+    // The presence of a record is not proof that the current build and session match it.
+    internal bool? HasRecord()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Key);
+            return key?.GetValueNames().Contains(id, StringComparer.OrdinalIgnoreCase) == true;
+        }
+        catch (Exception e) when (Unavailable(e)) { return null; }
+    }
+
     internal bool Matches(string? scope)
     {
         if (scope == null) return false;

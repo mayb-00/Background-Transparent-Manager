@@ -74,6 +74,27 @@ public sealed class LaunchTests
     }
 
     [Fact, Trait("Case", "OPEN-01"), Trait("Case", "STOP-01")]
+    public void DashboardPeekNeverAcquiresOrReopensASession()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string scope = Guid.NewGuid().ToString("N");
+        Assert.Equal(SessionHint.None, LaunchSlot.Peek(scope));
+        using (var slot = new LaunchSlot(scope))
+        {
+            Assert.Equal(LaunchAdmission.Acquired, slot.Enter(true));
+            slot.SetObserving(true);
+            Assert.Equal(SessionHint.Observing, LaunchSlot.Peek(scope));
+            var ticket = slot.BeginExit();
+            Assert.Equal(SessionHint.Pending, LaunchSlot.Peek(scope));
+            Assert.False(slot.Reopened);
+            Assert.True(slot.ConfirmExit(default, ticket));
+            Assert.Equal(SessionHint.Cleaning, LaunchSlot.Peek(scope));
+            Assert.False(slot.Reopened);
+        }
+        Assert.Equal(SessionHint.None, LaunchSlot.Peek(scope));
+    }
+
+    [Fact, Trait("Case", "OPEN-01"), Trait("Case", "STOP-01")]
     public void ReplacementOwnerDoesNotInheritObservationHint()
     {
         if (!OperatingSystem.IsWindows()) return;

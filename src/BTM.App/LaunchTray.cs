@@ -27,6 +27,21 @@ internal sealed class LaunchTray : ApplicationContext
         menu.Items.Add(new ToolStripMenuItem(profile.Rule.DisplayName + " · 后台透明管家") { Enabled = false });
         menu.Items.Add(line);
         menu.Items.Add(new ToolStripSeparator());
+        if (Environment.ProcessPath is string path && Path.GetFileName(path).Equals("BTM.exe", StringComparison.OrdinalIgnoreCase))
+        {
+            // The user explicitly opens a normal window. Its lifetime is independent
+            // of this observer, so ending observation won't close the dashboard.
+            void OpenDashboard()
+            {
+                try
+                {
+                    using var opened = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path)
+                        { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory });
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException) { ShowStatus("无法打开管家，请从安装目录启动。"); }
+            }
+            menu.Items.Add("打开管家概览", null, (_, _) => OpenDashboard());
+        }
         menu.Items.Add(details);
         if (profile is { Host: not null, LaunchId: string id })
         {

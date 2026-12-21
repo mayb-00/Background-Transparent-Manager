@@ -304,6 +304,7 @@ internal sealed class ManagedSession(LabProfile profile)
             throw new InvalidOperationException("此启动场景需要单独确认。");
         traceEnabled = true;
         Trace(queued ? "session-request after-verified-cleanup" : "session-request");
+        if (LaunchRequest.IsAppId(profile.LaunchId)) Trace("session-app " + profile.LaunchId);
         var initial = Check();
         var kept = preparation.Keep;
         if (kept.Length > 0)
@@ -498,7 +499,7 @@ internal sealed class ManagedSession(LabProfile profile)
                 return new("本次会话结束，复查未见已知残留。", CloseQuietly: true);
             case ExitReview.PreservedOnly:
                 Trace($"preserved-only remaining={pending.Length}");
-                return new($"仍有 {pending.Length} 个不属于本次清理范围的组件，已保留。");
+                return new($"已保留启动前的 {pending.Length} 个组件。", CloseQuietly: true);
             case ExitReview.IncompleteSignal:
                 return new($"无法确认正常退出（主程序 {main.ExitCode}，托盘 {tray.ExitCode}），跳过清理。");
             case ExitReview.CheckOwnership:

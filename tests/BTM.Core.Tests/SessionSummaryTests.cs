@@ -1,0 +1,73 @@
+using Xunit;
+
+namespace BTM.Core.Tests;
+
+public sealed class SessionSummaryTests
+{
+    private const string App = "example-player";
+    private const string Pair = "exit main=0 tray=0 deltaMs=202";
+    private static string Log(params string[] events) => string.Concat(new[]
+    {
+        "session-request", "session-app " + App, "round-start 1", "main-start", "tray-observed"
+    }.Concat(events).Select((e, i) => $"{DateTimeOffset.UnixEpoch.AddSeconds(i):o} {e}\n"));
+
+    [Fact]
+    public void OnlyReadsTheRegisteredApplicationAndDoesNotExposeUntrustedText()
+    {
+        string log = Log("paused PrivateExceptionText");
+        Assert.Null(SessionSummary.Parse(log, "other"));
+        Assert.Null(SessionSummary.Parse(log.Replace("session-app", "old-format"), App));
+        Assert.Null(SessionSummary.Parse(Log("session-app " + App), App));
+        Assert.Null(SessionSummary.Parse(Log(new string('a', 131072)), App));
+        var summary = Assert.IsType<SessionSummary>(SessionSummary.Parse(log, App));
+        Assert.Equal(SessionResult.Paused, summary.Result);
+        Assert.DoesNotContain("PrivateExceptionText", summary.ToString());
+    }
+
+    [Theory]
+    [InlineData("exit-feedback keep", SessionResult.Kept)]
+    [InlineData("exit-preference keep", SessionResult.AutoKept)]
+    [InlineData("exit-unconfirmed", SessionResult.Unconfirmed)]
+    [InlineData("preserved-only remaining=2", SessionResult.Excluded)]
+    [InlineData("exit-confirmed", SessionResult.Incomplete)]
+    [InlineData("exit-prompt inventory-veto", SessionResult.Conflict)]
+    [InlineData("observation-stop-request tray-menu", SessionResult.Stopped)]
+    [InlineData("observation-stop-request session-lock", SessionResult.Interrupted)]
+    [InlineData("verified cleaned=0 remaining=0", SessionResult.Verified)]
+    [InlineData("verified cleaned=2 remaining=0", SessionResult.Incomplete)]
+    [InlineData("verified cleaned=0 remaining=", SessionResult.Incomplete)]
+    public void KeepsDecisionsSeparateFromOutcomes(string last, SessionResult expected)
+    {
+        var summary = SessionSummary.Parse(Log(Pair, last), App)!;
+        Assert.Equal(expected, summary.Result);
+    }
+
+    [Fact]
+    public void OnlyFinalReviewIndicatesCompletion()
+    {
+        const string result = "verified cleaned=2 remaining=0";
+        var summary = SessionSummary.Parse(Log("lock-resume continued", Pair, "exit-confirmed", result), App)!;
+        Assert.True(summary.Resumed);
+        Assert.Equal(2, summary.Cleaned);
+        Assert.Equal(0, summary.Remaining);
+        Assert.Equal(SessionResult.Verified, summary.Result);
+        foreach (string log in new[] { Log(Pair, "exit-confirmed", result, result), Log(Pair, "exit-confirmed", result)[..^1],
+                 Log("exit main=broken", "exit-confirmed", result), Log(Pair, "exit-confirmed", "exit-prompt inventory-veto", result) })
+        {
+            var bad = SessionSummary.Parse(log, App)!;
+            Assert.Equal(SessionResult.Incomplete, bad.Result);
+            Assert.Null(bad.Remaining);
+        }
+    }
+
+    [Fact]
+    public void DistinguishesTimeoutAndSuccessfulContinuation()
+    {
+        Assert.Equal(SessionResult.TimedOut, SessionSummary.Parse(Log("lock-resume timeout", "observation-stop-request session-lock"), App)!.Result);
+        var session = SessionSummary.Parse(Log(Pair, "continuous-reopen revoked-previous-prompt", "round-start 2",
+            "main-start", "tray-observed", Pair, "exit-confirmed", "verified cleaned=1 remaining=1"), App)!;
+        Assert.Equal(2, session.Rounds);
+        Assert.Equal(SessionResult.Remaining, session.Result);
+        Assert.Equal(1, session.Remaining);
+    }
+}

@@ -51,7 +51,16 @@ internal static class Program
             }
         }
         ApplicationConfiguration.Initialize();
-        try { Application.Run(new MainForm(example)); }
+        try
+        {
+            if (!example && LabProfile.Current == null && !File.Exists(Path.Combine(AppContext.BaseDirectory, "rules", "app.json")))
+            {
+                using var welcome = new WelcomeForm();
+                if (welcome.ShowDialog() != DialogResult.OK) return 0;
+                example = true;
+            }
+            Application.Run(new MainForm(example));
+        }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or InvalidDataException or JsonException)
         {
             MessageBox.Show(ex.Message, "无法初始化管家，请核对恢复包和本机规则", MessageBoxButtons.OK, MessageBoxIcon.Error);

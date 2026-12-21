@@ -7,15 +7,6 @@ namespace BTM.App;
 internal static class ManagementDialog
 {
     internal const string Scope = "仅设置下次启动，不会关闭正在运行的组件。机器级设置可能影响其他用户。\n此版不常驻，应用更新或自行写回后可能再次启动。";
-    internal static (string Status, string Button) State(AppSnapshot scan)
-    {
-        if (scan.Example || LabProfile.Current is not { } profile) return (scan.Example ? "模拟数据" : "扫描版", "查看方案");
-        if (!profile.CanManage || (profile.Host != null && !profile.Eligible(scan))) return ("本机只读预览", "查看方案");
-        var saved = new MachineJournal().Load();
-        if (saved is { Phase: Phase.Managed }) return (scan.Enabled == 0 && scan.Uncertain == 0 && profile.Eligible(scan) && scan.Warnings.Length == 0 ? "已设置 · 未守护" : "配置需复核", "解除管理");
-        if (saved is { Phase: not Phase.Restored }) return ("恢复未完成", "继续恢复");
-        return profile.Eligible(scan) ? ("未管理", "开启管理") : ("仅供预览", "查看方案");
-    }
     internal static string Preview(AppSnapshot scan)
     {
         var reasons = Policy.Block(scan);
