@@ -1,0 +1,56 @@
+using BTM.Core;
+using Microsoft.Win32;
+using System.Runtime.Versioning;
+using System.Security;
+
+namespace BTM.App;
+
+// One fixed value per registered application. Never touch Run, startup rules or the recovery journal.
+[SupportedOSPlatform("windows")]
+internal sealed class LaunchPreferenceStore
+{
+    private const string Key = @"Software\BTM\LaunchPreferences";
+    private readonly string id;
+    internal LaunchPreferenceStore(string appId)
+    {
+        if (!LaunchRequest.IsAppId(appId)) throw new ArgumentException("无效的启动标识。");
+        id = appId;
+    }
+
+    private static bool Unavailable(Exception e) => e is IOException or SecurityException or UnauthorizedAccessException or ArgumentException;
+
+    internal bool Matches(string? scope)
+    {
+        if (scope == null) return false;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Key);
+            return key?.GetValue(id, null, RegistryValueOptions.DoNotExpandEnvironmentNames) is string value &&
+                key.GetValueKind(id) == RegistryValueKind.String && LaunchPreference.Matches(scope, value);
+        }
+        catch (Exception e) when (Unavailable(e)) { return false; }
+    }
+
+    internal bool Remember(string scope)
+    {
+        if (scope.Length != 64 || !scope.All(Uri.IsHexDigit)) return false;
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(Key);
+            key.SetValue(id, scope, RegistryValueKind.String);
+            return Matches(scope);
+        }
+        catch (Exception e) when (Unavailable(e)) { return false; }
+    }
+
+    internal bool Reset()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(Key, writable: true);
+            key?.DeleteValue(id, throwOnMissingValue: false);
+            return key == null || !key.GetValueNames().Contains(id, StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (Unavailable(e)) { return false; }
+    }
+}

@@ -22,7 +22,7 @@ internal sealed class MainForm : Form
         NeutralSoft = Color.FromArgb(243, 244, 246);
 
     private readonly bool example, hasShortcutUI;
-    private readonly Button manage = new(), launch = new(), shortcut = new();
+    private readonly Button manage = new(), launch = new(), shortcut = new(), resetLaunch = new();
     private readonly ObservationLifetime lifetime = new();
     private bool observing, closeAfterObservation;
     private int scanSequence;
@@ -153,7 +153,14 @@ internal sealed class MainForm : Form
         shortcut.Visible = hasShortcutUI;
         shortcut.Click += async (_, _) => await EditShortcut();
 
-        sidebar.Controls.AddRange([logo, title, status, appCard, countCard, runningCard, launch, manage, refresh, shortcut]);
+        ButtonStyle(resetLaunch, "恢复启动询问", PureWhite, AccentInk, 12, false);
+        resetLaunch.Visible = false;
+        if (hasShortcutUI && LabProfile.Current is { Host: not null, LaunchId: string id })
+        {
+            resetLaunch.Visible = true;
+            resetLaunch.Click += (_, _) => LaunchFlow.ResetPreference(this, id);
+        }
+        sidebar.Controls.AddRange([logo, title, status, appCard, countCard, runningCard, launch, manage, refresh, shortcut, resetLaunch]);
 
         for (int i = 0; i < Tabs.Length; i++)
         {
@@ -235,6 +242,7 @@ internal sealed class MainForm : Form
         if (hasShortcutUI) shortcut.SetBounds(refresh.Right + btnGap, refresh.Top, innerSide - refreshWidth - btnGap, btnH);
         manage.SetBounds(pad, refresh.Top - btnGap - btnH, innerSide, btnH);
         launch.SetBounds(pad, manage.Top - btnGap - btnH, innerSide, btnH);
+        resetLaunch.SetBounds(pad, launch.Top - Px(30), innerSide, Px(26));
 
         // Right main pane
         int rightX = sideW + 1;

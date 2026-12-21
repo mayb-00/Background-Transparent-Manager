@@ -24,9 +24,11 @@
 !/tools/
 /tools/*
 !/tools/snapshot_totals.py
+!/tools/exit_replay.py
 !/tests/
 /tests/*
 !/tests/test_snapshot_totals.py
+!/tests/test_exit_replay.py
 !/BTM.slnx
 !/global.json
 !/Directory.Build.props

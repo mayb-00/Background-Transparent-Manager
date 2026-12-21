@@ -19,6 +19,7 @@
 | 构建只能查看方案、拒绝操作 | [LabProfile](../src/BTM.App/LabProfile.cs) 区分公开规则、嵌入授权与机器记录 → [HostScope](../src/BTM.App/HostScope.cs) 核对设备、版本、恢复包。不要为通过测试放宽授权 | `TransactionTests` 仅覆盖事务；真实权限另验 |
 | 快捷方式无法创建、移动后失效或删不掉 | [DesktopShortcuts](../src/BTM.App/DesktopShortcuts.cs) 目录 → [ShellShortcut](../src/BTM.App/ShellShortcut.cs) 属性回读 → [ShortcutStore](../src/BTM.App/ShortcutStore.cs) 位置、摘要、冲突。不可用外部同名文件代替原件 | `ShortcutTests`；LNK-01 |
 | 按钮能开，桌面打不开 | [Program](../src/BTM.App/Program.cs) 参数分派 → [LaunchRequest](../src/BTM.Core/LaunchRequest.cs) 登记 ID → [LaunchFlow](../src/BTM.App/LaunchFlow.cs) 共用预检和确认 | `LaunchTests`；OPEN-01 |
+| 普通启动重复弹框或希望撤回 | [LaunchPreference](../src/BTM.Core/LaunchPreference.cs) 核对范围 → [LaunchPreferenceStore](../src/BTM.App/LaunchPreferenceStore.cs) 仅当前用户 → `LaunchFlow` / `ManagedSession.Run` 二次检查；撤回用「恢复启动询问」 | `LaunchPreferenceTests`；OPEN-01、OPEN-02、REOPEN-01、REOPEN-02 |
 | 重开被拒、排队后未启动 | [LaunchSlot](../src/BTM.App/LaunchSlot.cs) `Enter` / `ConfirmExit` / `CompleteCleanup` → [ManagedSession](../src/BTM.App/ManagedSession.cs) `Prepare`、`Check`。先区分确认前、确认后和外部启动 | `LaunchTests`；REOPEN-01～04 |
 | 连续重开未接续、旧轮确认是否失效 | [ContinuousReopen](../src/BTM.Core/ContinuousReopen.cs) 完整集合 → `LaunchSlot.OfferContinuation` / `FinishPrompt` 轮次 → `ManagedSession.VerifyCycle` / `RunRound` 句柄及重新核验 | `ContinuousReopenTests`；REOPEN-01、REOPEN-02、STOP-01 |
 | 旧组件挡住启动、退出只剩保留项 | [PreservedStart](../src/BTM.Core/PreservedStart.cs) 保留资格和排除名单 → `ManagedSession.InspectBackground` 采集身份 → `SessionPolicy.ReviewExit` 区分保留、无残留和待核验 | `PreservedStartTests`、`SessionTests`；REOPEN-01、STOP-01、EXIT-06 |
@@ -30,6 +31,8 @@
 授权宿主机构建的会话事件保存在本地 `%LOCALAPPDATA%\BTM\Sessions`。日志从同意启动后进入 `Run` 才开始，写入也可能失败。**没有日志不能证明没有点击，末尾缺少复查不能当作已清零。**
 
 新构建的 `observation-stop-request` 由 [ObservationLifetime](../src/BTM.App/ObservationLifetime.cs) 保留首次取消来源：`tray-menu`（托盘停止）、`main-window`（主窗用户关闭路径）、`host-closing`（其他窗体关闭）、`disposing`（释放）。会话工作返回后才尝试写入已启用的本地日志。该条记录仅表示停止请求，不代表应用已退出、清理完成或授权；进程异常中断可能没有尾记录。旧版本不会补写。
+
+P2.4 `launch-preference ordinary` 表示免询问偏好复核通过，不是启动成功。`round-start` 是每轮尝试，仍以 `main-start` 确认进程已创建。`exit-confirmed` → `cleanup-grace-complete` → `cleanup-actions-complete` → `verified` 分别拆出保护期剩余等待、核验和处理、沉降及最终扫描。日志时刻为墙钟，不替代内部单调计时。旧版本没有的阶段不要按零耗时处理。
 
 1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
 2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。

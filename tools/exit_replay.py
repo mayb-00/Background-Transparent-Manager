@@ -1,0 +1,129 @@
+"""Read-only, aggregate replay of BTM session logs. Never feeds the live launcher."""
+import argparse
+import json
+import re
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+from statistics import median
+
+
+PAIR = re.compile(r'exit main=(-?\d+) tray=(-?\d+) deltaMs=(-?\d+)')
+LABELS = {'intentional', 'continue', 'restart', 'update', 'crash', 'unknown'}
+STAGES = {
+    'pair_to_prompt': ('exit', 'exit-confirm-shown'),
+    'consent_to_grace_end': ('exit-confirmed', 'cleanup-grace-complete'),
+    'actions': ('cleanup-grace-complete', 'cleanup-actions-complete'),
+    'settle_and_verify': ('cleanup-actions-complete', 'verified'),
+    'pair_to_verify': ('exit', 'verified'),
+}
+
+
+def signal(event, code):
+    match = PAIR.fullmatch(event)
+    if not match:
+        return 'missing'
+    main, tray, ms = map(int, match.groups())
+    # Milliseconds in historical logs are truncated towards zero. Do not infer
+    # which side of an exact policy boundary an ambiguous sample falls on.
+    if tray == 0 and main == 0:
+        if abs(ms) == 15000:
+            return 'boundary'
+        if abs(ms) < 15000:
+            return 'paired_zero'
+    if tray == 0 and main == code and main != 0:
+        if ms in (0, 5000):
+            return 'boundary'
+        if 0 < ms < 5000:
+            return 'configured_after_tray'
+    return 'other'
+
+
+def rounds(lines):
+    # Before P2.4 only main-start separated rounds. Keep interrupted and
+    # unprompted observations; a refusal or reopen is not a reference label.
+    current = {}
+    for line in lines:
+        timestamp, _, event = line.strip().partition(' ')
+        key = event.partition(' ')[0]
+        if key not in {'session-request', 'round-start', 'main-start', 'exit', 'exit-confirm-shown',
+                      'exit-confirmed', 'cleanup-grace-complete', 'cleanup-actions-complete', 'verified'}:
+            continue
+        if (key == 'round-start' and ('round-start' in current or 'main-start' in current)) or (
+                key == 'main-start' and 'main-start' in current):
+            yield current
+            current = {}
+        try:
+            when = datetime.fromisoformat(timestamp)
+            if when.tzinfo is None:
+                raise ValueError
+        except ValueError:
+            current['invalid'] = True
+            continue
+        if key in current:
+            current['invalid'] = True
+        current[key] = when
+        if key == 'exit':
+            current['pair'] = event
+    yield current
+
+
+def replay(folder, code=None, labels=None):
+    if code is not None and not 1 <= code <= 255:
+        raise ValueError('Expected a code between 1 and 255')
+    labels = {} if labels is None else labels
+    if not isinstance(labels, dict) or any(not re.fullmatch(r'[0-9a-f]{32}:[1-9][0-9]*', k) or v not in LABELS
+                                           for k, v in labels.items()):
+        raise ValueError('Invalid independent label map')
+    signals, scores = Counter(), Counter()
+    durations = {name: [] for name in STAGES}
+    seen = set()
+    files = prompts = unreadable = 0
+    for file in folder.glob('*.log'):
+        if not re.fullmatch(r'[0-9a-f]{32}', file.stem):
+            continue
+        files += 1
+        try:
+            if file.is_symlink() or file.stat().st_size > 4 * 1024 * 1024:
+                raise ValueError
+            observations = list(rounds(file.read_text(encoding='utf-8-sig').splitlines()))
+        except (OSError, ValueError):
+            unreadable += 1
+            observations = [{}]
+        for number, events in enumerate(observations, 1):
+            ref = f'{file.stem}:{number}'
+            seen.add(ref)
+            label = labels.get(ref, 'unknown')
+            prompts += int('exit-confirm-shown' in events)
+            category = ('missing' if 'invalid' in events or 'main-start' not in events
+                        else signal(events.get('pair', ''), code))
+            signals[category] += 1
+            if label == 'unknown':
+                scores['unlabelled'] += 1
+            elif category in ('missing', 'boundary'):
+                scores['insufficient'] += 1
+            else:
+                candidate = category in ('paired_zero', 'configured_after_tray')
+                if candidate:
+                    scores['true_positive' if label == 'intentional' else 'false_positive'] += 1
+                else:
+                    scores['false_negative' if label == 'intentional' else 'true_negative'] += 1
+            for stage, (start, end) in STAGES.items():
+                if 'invalid' not in events and start in events and end in events and events[end] >= events[start]:
+                    durations[stage].append((events[end] - events[start]).total_seconds() * 1000)
+    return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
+            'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'pair_only_baseline': dict(scores),
+            'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}
+                          for k, v in durations.items()}}
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('folder', type=Path, help='one local cohort, not a mixture of apps or versions')
+    parser.add_argument('--configured-code', type=int)
+    parser.add_argument('--labels', type=Path, help='independent local JSON: {"<session>:<round>": "intentional"}')
+    args = parser.parse_args()
+    if not args.folder.is_dir():
+        parser.error('Choose an existing directory')
+    reference = json.loads(args.labels.read_text(encoding='utf-8-sig')) if args.labels else None
+    print(json.dumps(replay(args.folder, args.configured_code, reference), indent=2))

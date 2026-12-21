@@ -14,6 +14,7 @@ internal sealed class ManagedSession(LabProfile profile)
     private readonly int desktop = DesktopSession();
     private readonly MachineJournal journal = new();
     private DateTimeOffset? transaction;
+    internal DateTimeOffset? ManagedSince => transaction;
     private DateTime started, ended;
     private string root = "";
     private readonly Guid session = Guid.NewGuid();
@@ -253,9 +254,12 @@ internal sealed class ManagedSession(LabProfile profile)
     }
 
     public async Task<LaunchOutcome> Run(IProgress<string> progress, CancellationToken token, LaunchPreparation preparation,
-        LaunchSlot slot, Func<int, Instance[], Task<bool>> confirmExit, Func<Instance[], Task<bool>> confirmRestart, bool queued)
+        LaunchSlot slot, Func<int, Instance[], Task<bool>> confirmExit, Func<Instance[], Task<bool>> confirmRestart, bool queued,
+        Func<bool>? stillRemembered = null)
     {
         RequireDesktop(profile);
+        if (stillRemembered != null && (queued || preparation.Keep.Length != 0 || preparation.ReleaseBeforeStart.Length != 0))
+            throw new InvalidOperationException("此启动场景需要单独确认。");
         traceEnabled = true;
         Trace(queued ? "session-request after-verified-cleanup" : "session-request");
         var initial = Check();
@@ -274,6 +278,11 @@ internal sealed class ManagedSession(LabProfile profile)
                 initial = Check();
             }
             if (initial.Processes.Length != 0) throw new InvalidOperationException("存在其他运行组件，不能接管已有会话。");
+        }
+        if (stillRemembered != null)
+        {
+            if (!stillRemembered()) throw new InvalidOperationException("启动偏好已变化，请重新启动并确认。");
+            Trace("launch-preference ordinary");
         }
         var owned = new List<PinnedResidual>();
         try
@@ -308,6 +317,8 @@ internal sealed class ManagedSession(LabProfile profile)
     {
         token.ThrowIfCancellationRequested();
         ended = default;
+        Trace($"round-start {cycle}");
+        token.ThrowIfCancellationRequested();
         using var main = Process.Start(new ProcessStartInfo(Path.Combine(root, profile.Rule.Main))
         { WorkingDirectory = root, UseShellExecute = false }) ?? throw new InvalidOperationException("启动失败");
         started = main.StartTime.ToUniversalTime();
@@ -414,11 +425,14 @@ internal sealed class ManagedSession(LabProfile profile)
             }
             Trace("exit-confirmed");
             progress.Report("已确认退出 · 正在收尾，再次启动将排队等待");
-            while (grace.Elapsed < TimeSpan.FromSeconds(6))
+            var deadline = TimeSpan.FromSeconds(6);
+            while (grace.Elapsed < deadline)
             {
                 EnsureNotReopened();
-                await Task.Delay(100, token);
+                await Task.Delay(Math.Max(1, (int)Math.Ceiling((deadline - grace.Elapsed).TotalMilliseconds)), token);
             }
+            EnsureNotReopened();
+            Trace("cleanup-grace-complete");
             if (cycle > 1) VerifyCycle(owned, Check());
             var count = 0;
             foreach (var candidate in owned)
@@ -453,6 +467,7 @@ internal sealed class ManagedSession(LabProfile profile)
                     return false;
                 }
             }
+            Trace("cleanup-actions-complete");
             await Task.Delay(2000, token);
             EnsureNotReopened();
             var final = Check();

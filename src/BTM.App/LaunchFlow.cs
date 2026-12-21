@@ -59,12 +59,22 @@ internal static class LaunchFlow
             if (preserving)
                 prior = "以下组件已在运行，本次不会关闭它们。退出后它们可能继续运行：\n" +
                     string.Join("\n", preparation.Keep.Select(x => $"• {x.Instance.File}（PID {x.Instance.Pid}）")) + "\n\n";
+            string? scope = LaunchPreference.Scope(profile.LaunchId, profile.LaunchScope, profile.Version,
+                typeof(LaunchFlow).Module.ModuleVersionId, session.ManagedSince, profile.Host != null,
+                queued, reopening, preparation.ReleaseBeforeStart.Length, preparation.Keep.Length);
+            var store = scope == null ? null : new LaunchPreferenceStore(profile.LaunchId!);
+            bool quick = store?.Matches(scope) == true;
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
-            if (!Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
-                () => token.IsCancellationRequested))
+            bool remember = false;
+            if (!quick && !Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
+                () => token.IsCancellationRequested, rememberChoice: scope == null ? null : value => remember = value))
                 return new("已取消启动，未处理任何组件。", CloseQuietly: true, ExitCode: 2);
+            token.ThrowIfCancellationRequested();
+            if (remember && store != null && scope != null && !store.Remember(scope))
+                MessageBox.Show(window, "无法核对启动偏好是否保存。本次仍按你的确认启动，可在管家恢复启动询问。", "按需运行");
             return await Task.Run(() => session.Run(progress, token, preparation, slot,
-                (ticket, targets) => ConfirmExit(preserving, ticket, targets), ConfirmRestart, queued), token);
+                (ticket, targets) => ConfirmExit(preserving, ticket, targets), ConfirmRestart, queued,
+                quick ? () => store!.Matches(scope) : null), token);
         }
         catch (OperationCanceledException) when (slot.Reopened)
         {
@@ -109,8 +119,15 @@ internal static class LaunchFlow
         }
     }
 
+    internal static void ResetPreference(Form owner, string appId)
+    {
+        bool reset = new LaunchPreferenceStore(appId).Reset();
+        MessageBox.Show(owner, reset ? "下次普通启动将再次询问。当前观察和退出确认不变。" : "无法确认启动偏好已清除，请检查本机账户权限。",
+            "恢复启动询问", MessageBoxButtons.OK, reset ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+    }
+
     private static bool Ask(Form owner, string title, string text, string accept, string decline,
-        bool trayMode, Func<bool> cancelled, Action? shown = null)
+        bool trayMode, Func<bool> cancelled, Action? shown = null, Action<bool>? rememberChoice = null)
     {
         if (cancelled()) return false;
         using var prompt = new Form
@@ -124,6 +141,15 @@ internal static class LaunchFlow
         var yes = new Button { Text = accept, DialogResult = DialogResult.Yes, AutoSize = true };
         var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
         layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(480, 0), Text = text });
+        CheckBox? remember = null;
+        if (rememberChoice != null)
+        {
+            remember = new CheckBox { AutoSize = true, MaximumSize = new Size(480, 0),
+                Text = "下次普通启动不再询问（含受管快捷方式和同一启动命令）" };
+            layout.Controls.Add(remember);
+            layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(480, 0),
+                Text = "仅限本次管理和当前版本。退出清理仍需确认，可在管家或托盘恢复启动询问。" });
+        }
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
         actions.Controls.AddRange([no, yes]);
         layout.Controls.Add(actions);
@@ -132,6 +158,8 @@ internal static class LaunchFlow
         using var watch = new System.Windows.Forms.Timer { Interval = 100 };
         watch.Tick += (_, _) => { if (cancelled()) prompt.DialogResult = DialogResult.No; };
         prompt.Shown += (_, _) => { no.Focus(); shown?.Invoke(); watch.Start(); };
-        return prompt.ShowDialog(owner) == DialogResult.Yes && !cancelled();
+        if (prompt.ShowDialog(owner) != DialogResult.Yes || cancelled()) return false;
+        if (remember != null) rememberChoice?.Invoke(remember.Checked);
+        return true;
     }
 }

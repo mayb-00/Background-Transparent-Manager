@@ -1,0 +1,58 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.exit_replay import replay, signal
+
+
+class ReplayTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+
+    def log(self, digit, *events):
+        name = digit * 32
+        path = self.folder / (name + '.log')
+        path.write_text(''.join(f'2026-01-01T00:00:{i:02d}.0000000+00:00 {event}\n'
+                                for i, event in enumerate(events)), encoding='utf8')
+        return name
+
+    def test_identical_signals_cannot_distinguish_restart_from_user_exit(self):
+        pair = 'exit main=0 tray=0 deltaMs=184'
+        first = self.log('a', 'session-request', 'main-start', pair, 'exit-confirm-shown', 'exit-unconfirmed')
+        second = self.log('b', 'session-request', 'main-start', pair, 'exit-review NoResiduals')
+        labels = {first + ':1': 'intentional', second + ':1': 'restart'}
+        result = replay(self.folder, 1, labels)
+        self.assertEqual(result['pair_only_baseline'], {'true_positive': 1, 'false_positive': 1})
+        self.assertEqual(result['prompts'], 1)
+        self.assertNotIn(first, json.dumps(result))
+
+    def test_missing_signals_and_consent_do_not_assign_intent(self):
+        first = self.log('c', 'session-request', 'main-start', 'exit main=0 tray=0 deltaMs=200', 'exit-confirmed',
+                         'main-start', 'observation-stop-request tray-menu')
+        self.log('d', 'session-request')
+        self.log('e', 'session-request', 'round-start 1', 'main-start', 'exit main=1 tray=0 deltaMs=643',
+                 'exit-confirmed', 'cleanup-grace-complete', 'cleanup-actions-complete', 'verified cleaned=2 remaining=0',
+                 'round-start 2')
+        result = replay(self.folder, 1, {first + ':2': 'intentional', 'f' * 32 + ':1': 'crash'})
+        self.assertEqual(result['rounds'], 5)
+        self.assertEqual(result['unmatched_labels'], 1)
+        self.assertEqual(result['signals'], {'missing': 3, 'paired_zero': 1, 'configured_after_tray': 1})
+        self.assertEqual(result['pair_only_baseline'], {'unlabelled': 4, 'insufficient': 1})
+        self.assertEqual(result['timing_ms']['pair_to_verify'], {'samples': 1, 'median': 4000})
+        self.assertEqual(result['timing_ms']['actions']['median'], 1000)
+
+    def test_conservative_on_ambiguous_timing_and_malformed_files(self):
+        for main, ms in [(0, 15000), (0, -15000), (1, 0), (1, 5000)]:
+            self.assertEqual(signal(f'exit main={main} tray=0 deltaMs={ms}', 1), 'boundary')
+        self.assertEqual(signal('exit main=1 tray=0 deltaMs=643', None), 'other')
+        self.assertEqual(signal('exit main=1 tray=0 deltaMs=-200', 1), 'other')
+        (self.folder / ('a' * 32 + '.log')).write_bytes(b'\xff')
+        self.log('b', 'main-start', 'exit main=0 tray=0 deltaMs=1', 'exit main=1 tray=0 deltaMs=1')
+        result = replay(self.folder)
+        self.assertEqual(result['unreadable'], 1)
+        self.assertEqual(result['signals'], {'missing': 2})
+        with self.assertRaises(ValueError):
+            replay(self.folder, 0)
