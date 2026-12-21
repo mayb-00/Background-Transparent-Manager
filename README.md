@@ -110,8 +110,12 @@ dotnet run --project src/BTM.App -- --example
 
 ```powershell
 .\tools\publish.ps1 -DirectoryName BTM-Example -PublicZip
+# 发布会自动核对，也可在以后单独复查，不执行包内程序：
+.\tools\verify-package.ps1 -DirectoryName BTM-Example -PublicZip
 .\artifacts\BTM-Example\BTM.exe --example
 ```
+
+核对以 `artifacts/BTM-Example.sha256` 为基准，检查目录和 ZIP 的文件集合、长度及摘要。必须保留可信原始清单；这不是数字签名，也不能证明清单与包没有被同时替换。CI 只生成并验证公开演示包，不上传构建。
 
 在演示窗口中点击 **「开启管理」** 与 **「解除管理」**，即可直观体验配置预览、模拟变更与逆序恢复流程（关闭窗口即丢弃）。
 

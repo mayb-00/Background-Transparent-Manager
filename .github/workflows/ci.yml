@@ -31,3 +31,7 @@ jobs:
 
       - name: Run Python Tests
         run: python -m unittest discover -s tests -v
+
+      - name: Smoke test public portable release (no upload)
+        shell: pwsh
+        run: ./tools/publish.ps1 -DirectoryName BTM-Public-CI -PublicZip

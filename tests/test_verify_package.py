@@ -1,0 +1,60 @@
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+
+
+@unittest.skipUnless(os.name == 'nt', 'Windows release tooling')
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        base = Path(temp.name)
+        self.package = base / 'artifacts' / 'Sample'
+        self.package.mkdir(parents=True)
+        self.script = base / 'tools' / 'verify-package.ps1'
+        self.script.parent.mkdir()
+        shutil.copyfile(Path(__file__).resolve().parents[1] / 'tools' / self.script.name, self.script)
+        self.files = {name: name.encode() for name in ('BTM.exe', 'BTM.dll', 'BTM.Core.dll', 'README.txt', 'LICENSE', 'nested/sample')}
+
+    def verify(self, expected, extra=None, archived=None, missing=None):
+        manifest = []
+        for name, data in self.files.items():
+            file = self.package / name
+            file.parent.mkdir(exist_ok=True)
+            if name != missing:
+                file.write_bytes(data)
+            manifest.append(f'{hashlib.sha256(data).hexdigest()}  {name}\n')
+        self.package.with_suffix('.sha256').write_text(''.join(manifest), encoding='utf-8')
+        if extra:
+            (self.package / extra).write_bytes(b'unlisted')
+        with zipfile.ZipFile(self.package.with_suffix('.zip'), 'w') as archive:
+            for name, data in (self.files if archived is None else archived).items():
+                archive.writestr(name, data)
+        result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+                                 self.script, '-DirectoryName', 'Sample', '-PublicZip'], capture_output=True, timeout=25)
+        self.assertEqual(expected, result.returncode == 0, result.stderr)
+
+    def test_valid_without_executing_dummy_exe(self):
+        self.verify(True)
+
+    def test_extra_file(self):
+        self.verify(False, extra='stray.txt')
+
+    def test_missing_file(self):
+        self.verify(False, missing='nested/sample')
+
+    def test_unlisted_archive_entry(self):
+        self.verify(False, archived=self.files | {'../outside': b'no'})
+        self.assertFalse((self.package.parent / 'outside').exists())
+
+    def test_same_length_archive_change(self):
+        self.verify(False, archived=self.files | {'BTM.dll': b'wrong!!'})
+
+    def test_private_resource_even_when_manifest_matches(self):
+        self.files['BTM.dll'] = b'BTM.LabProfile.json'
+        self.verify(False)

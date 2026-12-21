@@ -50,6 +50,8 @@
 /samples/*
 !/samples/example.json
 !/tools/publish.ps1
+!/tools/verify-package.ps1
+!/tests/test_verify_package.py
 **/bin/
 **/obj/
 **/TestResults/
