@@ -5,6 +5,25 @@ namespace BTM.Tests;
 public class SessionTests
 {
     private const string Current = "{\"app_name\":\"example\",\"cur_path\":\"1.2.3\"}";
+    [Fact, Trait("Case", "OPEN-01"), Trait("Case", "STOP-01")]
+    public void ActiveRolesBlockAnUnobservedRelaunchEvenWithPreservableBackground()
+    {
+        Instance[] background = [new(21, "widget.exe", Role.Background, "widget", "widget.exe"),
+            new(22, "helper.exe", Role.Background, "helper", "helper.exe")];
+        var idle = new AppSnapshot(DateTimeOffset.UtcNow, "example", new(Installation.Verified, "root", "1.0", ""),
+            true, [], background, []);
+        var mains = Enumerable.Range(1, 9).Select(pid => new Instance(pid, "app.exe", Role.Main, "main", "app.exe"));
+        var tray = new Instance(10, "tray.exe", Role.Tray, "tray", "tray.exe");
+        Assert.Null(SessionPolicy.Block(idle, true));
+        foreach (Instance[] active in new Instance[][] { [.. mains, tray], [tray], [.. mains] })
+        {
+            var mixed = idle with { Processes = [.. background, .. active] };
+            Assert.NotNull(Policy.Block(mixed));
+            Assert.NotNull(SessionPolicy.Block(mixed, true));
+            Assert.False(SessionPolicy.StillPending(background, mixed.Processes));
+        }
+    }
+
     [Fact]
     [Trait("Case", "EXIT-05")]
     public void UpdateMarkersOverrideAnUnchangedVersion()
