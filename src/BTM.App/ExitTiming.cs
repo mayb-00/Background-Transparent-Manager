@@ -39,6 +39,26 @@ internal static class ExitTiming
         }
     }
 
+    // Use part of the existing grace period for one extra veto-only scan. A late
+    // consent goes straight to the existing pre-action checks at the deadline.
+    internal static TimeSpan? Checkpoint(TimeSpan elapsed)
+    {
+        var remaining = Protection - elapsed;
+        return remaining >= TimeSpan.FromSeconds(2) ? elapsed + remaining / 2 : null;
+    }
+
+    internal static async Task<bool> ObserveGrace(Func<CancellationToken, Task> observe, Stopwatch clock,
+        Action recheck, CancellationToken token)
+    {
+        if (Checkpoint(clock.Elapsed) is { } at)
+        {
+            if (await ObserveUntil(observe, clock, at, token)) return true;
+            token.ThrowIfCancellationRequested();
+            if (clock.Elapsed < Protection) recheck();
+        }
+        return await ObserveUntil(observe, clock, Protection, token);
+    }
+
     // Only overlap the quiet period when ALL pinned instances exited without action.
     internal static TimeSpan NaturalDeadline(TimeSpan lastObservedExit) =>
         lastObservedExit + Settle > Protection ? lastObservedExit + Settle : Protection;

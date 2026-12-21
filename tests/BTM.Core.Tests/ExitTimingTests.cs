@@ -17,6 +17,39 @@ public class ExitTimingTests
         Assert.Equal(TimeSpan.FromMilliseconds(earliest), ExitTiming.NaturalDeadline(TimeSpan.FromMilliseconds(at)));
     }
 
+    [Theory, Trait("Case", "REOPEN-02")]
+    [InlineData(0, 3000)]
+    [InlineData(2000, 4000)]
+    [InlineData(4000, 5000)]
+    [InlineData(4001, null)]
+    [InlineData(6000, null)]
+    [InlineData(7000, null)]
+    public void AdditionalCheckUsesOnlyRemainingProtection(int elapsed, int? expected)
+    {
+        var at = ExitTiming.Checkpoint(TimeSpan.FromMilliseconds(elapsed));
+        Assert.Equal(expected, (int?)at?.TotalMilliseconds);
+    }
+
+    [Fact, Trait("Case", "EXIT-03")]
+    public async Task AllGoneBeforeCheckpointSkipsExtraScanButNotNaturalDeadline()
+    {
+        Assert.True(await ExitTiming.ObserveGrace(_ => Task.CompletedTask, Stopwatch.StartNew(),
+            () => throw new Exception("unnecessary check"), default));
+        Assert.Equal(ExitTiming.Protection, ExitTiming.NaturalDeadline(TimeSpan.FromSeconds(1)));
+    }
+
+    [Fact, Trait("Case", "REOPEN-04"), Trait("Case", "EXIT-05")]
+    public async Task ATransientConflictAtCheckpointStopsTheSecondWait()
+    {
+        int waits = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ExitTiming.ObserveGrace(ct =>
+        {
+            waits++;
+            return Task.Delay(Timeout.Infinite, ct);
+        }, Stopwatch.StartNew(), () => throw new InvalidOperationException("fixture conflict"), default));
+        Assert.Equal(1, waits);
+    }
+
     [Fact, Trait("Case", "EXIT-03")]
     public async Task PartialExitCannotReportAllGone()
     {

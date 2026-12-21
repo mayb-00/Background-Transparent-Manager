@@ -467,8 +467,15 @@ internal sealed class ManagedSession(LabProfile profile)
             Trace("exit-confirmed");
             progress.Report("已确认退出 · 正在收尾，再次启动将排队等待");
             EnsureNotReopened();
-            bool gone = await ExitTiming.ObserveUntil(ct => Task.WhenAll(owned.Select(c => c.Process.WaitForExitAsync(ct))),
-                grace, ExitTiming.Protection, token);
+            bool gone = await ExitTiming.ObserveGrace(ct => Task.WhenAll(owned.Select(c => c.Process.WaitForExitAsync(ct))),
+                grace, () =>
+                {
+                    EnsureNotReopened();
+                    Trace("cleanup-grace-recheck");
+                    if (!SessionPolicy.StillPending(pending, Check().Processes))
+                        throw new InvalidOperationException("保护期内出现新组件，停止清理。");
+                    EnsureNotReopened();
+                }, token);
             TimeSpan? natural = null;
             if (gone || owned.All(c => c.Process.HasExited))
             {

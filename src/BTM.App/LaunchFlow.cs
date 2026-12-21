@@ -121,16 +121,15 @@ internal static class LaunchFlow
             var expiry = System.Diagnostics.Stopwatch.StartNew();
             string limited = preserving ? "\n启动前已有的组件不会处理。" : "";
             string scope = ticket > 1 ? "连续观察的组件" : "本次启动的组件";
-            return window.InvokeAsync(() =>
+            return window.InvokeAsync<ExitResponse>(async _ =>
             {
                 saveKeep = null;
                 if (keepScope != null && keepStore?.Matches(keepScope) == true)
                     return ExitResponse.KeepByPreference;
-                var answer = Ask(window, "确认本次退出",
-                    $"你刚刚主动退出了{profile.Rule.DisplayName}吗？\n闪退、重启或已重新打开，请选“不确定”。\n\n{scope}：\n{ListTargets(targets)}{limited}\n\n清理前会重新核验，必要时强制结束以上组件。",
-                    "已退出，清理组件", "不确定", trayMode,
+                var answer = await ExitPrompt.AskAsync(window,
+                    $"你刚刚主动退出了{profile.Rule.DisplayName}吗？\n闪退、重启或已重新打开，请选“不确定”。\n\n{scope}：\n{ListTargets(targets)}{limited}\n\n清理前会重新核验，必要时强制结束以上组件。", trayMode,
                     () => token.IsCancellationRequested || slot.Reopened || expiry.Elapsed >= TimeSpan.FromMinutes(2) || gone(),
-                    () => session.Trace("exit-confirm-shown"), allowKeep: true,
+                    () => { session.Trace("exit-confirm-shown"); session.Trace(trayMode ? "exit-surface corner" : "exit-surface dialog"); },
                     rememberChoice: keepScope == null ? null : value => saveKeep = value ? keepScope : null);
                 if (answer == DialogResult.No) return ExitResponse.Keep;
                 return answer == DialogResult.Yes && slot.ConfirmExit(token, ticket)
@@ -153,7 +152,7 @@ internal static class LaunchFlow
     }
 
     private static DialogResult Ask(Form owner, string title, string text, string accept, string decline,
-        bool trayMode, Func<bool> cancelled, Action? shown = null, Action<bool>? rememberChoice = null, bool allowKeep = false)
+        bool trayMode, Func<bool> cancelled, Action? shown = null, Action<bool>? rememberChoice = null)
     {
         if (cancelled()) return DialogResult.Cancel;
         using var prompt = new Form
@@ -171,16 +170,13 @@ internal static class LaunchFlow
         if (rememberChoice != null)
         {
             remember = new CheckBox { AutoSize = true, MaximumSize = new Size(480, 0),
-                Text = allowKeep ? "以后普通启动后，退出时遇到相同组件直接保留，不再询问" : "下次普通启动不再询问（含受管快捷方式和同一启动命令）" };
-            if (allowKeep) remember.CheckedChanged += (_, _) => yes.Enabled = !remember.Checked;
+                Text = "下次普通启动不再询问（含受管快捷方式和同一启动命令）" };
             layout.Controls.Add(remember);
             layout.Controls.Add(new Label { AutoSize = true, MaximumSize = new Size(480, 0),
-                Text = allowKeep ? "勾选后请点“已退出，保留组件”。仅限本次管理和当前版本，可在管家或托盘恢复退出询问。" :
-                    "仅限本次管理和当前版本。退出清理仍需确认，可在管家或托盘恢复启动询问。" });
+                Text = "仅限本次管理和当前版本。退出清理仍需确认，可在管家或托盘恢复启动询问。" });
         }
         var actions = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Anchor = AnchorStyles.Right };
         actions.Controls.Add(no);
-        if (allowKeep) actions.Controls.Add(new Button { Text = "已退出，保留组件", DialogResult = DialogResult.No, AutoSize = true });
         actions.Controls.Add(yes);
         layout.Controls.Add(actions);
         prompt.Controls.Add(layout);
@@ -190,8 +186,7 @@ internal static class LaunchFlow
         prompt.Shown += (_, _) => { no.Focus(); shown?.Invoke(); watch.Start(); };
         var answer = prompt.ShowDialog(owner);
         if (cancelled()) return DialogResult.Cancel;
-        if (allowKeep && remember?.Checked == true && answer == DialogResult.Yes) return DialogResult.Cancel;
-        if (remember != null && answer == (allowKeep ? DialogResult.No : DialogResult.Yes)) rememberChoice?.Invoke(remember.Checked);
+        if (remember != null && answer == DialogResult.Yes) rememberChoice?.Invoke(remember.Checked);
         return answer;
     }
 }
