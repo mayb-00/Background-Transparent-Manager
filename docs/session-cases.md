@@ -19,7 +19,7 @@
 | REOPEN-01 | 在确认框出现时、尚未确认前点受管入口 | 撤回旧许可，迟到的同意无效。再次核验，不复用旧授权 | `PendingReopenRevokesOldCleanupAndNextLeaseDoesNotInheritState`、`PreservedStartTests`；P2.2 同构建受管入口实机通过一次：旧确认撤回、保留并启动、再退出只通知保留两项，未清零。P2.3 同一观察者重开一次、第二轮重新确认并复查清零已实测；多次连续重开仅合成验证 |
 | REOPEN-02 | 已确认，在保护期或处理两项残留之间点受管入口 | 仅排队一次，旧会话清零并释放后重新预检。失败、超时或取消不得自动补启动 | P2.1 实机一次接续；`ConfirmedReopenBetweenTwoResidualsQueuesExactlyOneLaunch` 等合成测试 |
 | REOPEN-03 | 等待中取消、重复点击，或旧观察者意外退出 | 取消等待不取消旧收尾；不能把意外释放当作复查成功 | `WithdrawingWaiterReleasesQueueWithoutCancellingConfirmedCleanup`、`CancelledOrUnverifiedCleanupDoesNotHandOffToWaitingRequest`；P2.8 合成观察者进程未 Dispose 即退出，排队方拒绝接续；桌面交互待验 |
-| REOPEN-04 | 从原快捷方式、原 EXE 或其他入口重开 | 发现新主程序、托盘或新增组件即停止旧清理。不声称快照能捕获短暂重开 | H3.2.2 原链接重开保护实机；P2.7-C 保护期和 P2.8 等待应答期间的短暂冲突模拟通过，`ExitTimingTests` 覆盖在途确认；其他入口待验 |
+| REOPEN-04 | 从原快捷方式、原 EXE 或其他入口重开 | 发现新主程序、托盘或新增组件即停止旧清理。不声称快照能捕获短暂重开 | H3.2.2 原链接重开保护实机；P2.7-C 保护期和 P2.8 等待应答期间的短暂冲突模拟通过，`ExitTimingTests` 覆盖在途确认；P2.8 原快捷方式重开撤框实测，后台两项未变，无自动接管 |
 | STOP-01 | 手动停止观察、关闭发起观察的管家窗口，再尝试使用 | 保留应用及静态限制，不再发新清理动作；不撤回已发出的请求 | P2.2 托盘停止 → 应用继续使用 → 正常退出 → 保留两项重新受管启动，实机一次通过。P2.8 主窗口关闭后应用继续运行，随后用户退出应用仅原两项保留，实机通过。停止观察后应用仍运行时再次启动已实测，未接管或重复启动；混合角色回归见 `ActiveRolesBlockAnUnobservedRelaunchEvenWithPreservableBackground` |
 | STOP-02 | 锁屏、休眠恢复、注销、关机、BTM 异常终止 | 锁屏和休眠不是退出意图。新观察者不从旧日志继承授权，恢复前核对事务 | `ObservationLifetimeTests` 验证关闭来源，`ContinuousReopenTests` 验证释放后不继承许可；真实中断仍待验。开机后静态配置检查不能替代会话中断测试 |
 
