@@ -49,6 +49,10 @@ P2.8：`exit-prompt inventory-veto` 表示等待决策期间复查阻止了旧�
 
 重复请求约 10 秒后退出：先区分有观察者（`LaunchSlot.Enter` 返回 `Busy`）与无观察者但仍有主程序或托盘（`HostScope.ValidateScope` / `Policy.Block`）。两者都可能返回 1 且不创建会话日志。`LaunchTray` 为非静默结果保留约 10 秒供查看详情；不代表预检耗时或系统一定展示了通知。不能按退出码或 `Busy` 一律静默，管理操作、排队冲突和预检故障也需要反馈。
 
+P2.9：重复请求拒绝后立即返回 1，不等于启动成功。先看 `LaunchSlot.SetObserving/Enter`，再查 `HostScope.ValidateScope` → `SessionPolicy.DuplicateCandidate` → `ManagedSession.VisibleDuplicate` → `LaunchFlow`。只调整结果显示。观察者标记不是身份凭证，不依赖该事件确定清理对象。
+
+锁屏、休眠后未收尾：先检查 [SessionBoundary](../src/BTM.App/SessionBoundary.cs) 的 `observation-stop-request session-lock/session-disconnect/power-suspend/power-resume/listener-lost`。只记录本次收到的首个停止原因，未进入会话时可能无日志。不要恢复旧授权。回归 `ObservationLifetimeTests`、`LaunchTests`、`SessionTests` 和 `test_exit_replay.py`。
+
 1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
 2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。
 3. `residual … close-requested` 只表示已发出请求；`exited-after-request` 和 `forced` 分开统计。`verified cleaned=… remaining=…` 才是最后一次快照。`paused` 或重开中止后需要重新读取现场，不补执行旧动作。

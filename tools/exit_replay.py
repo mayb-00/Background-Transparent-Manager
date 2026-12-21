@@ -12,6 +12,8 @@ PAIR = re.compile(r'exit main=(-?\d+) tray=(-?\d+) deltaMs=(-?\d+)')
 WINDOW = re.compile(r'residual (widget|helper) window-after-wait=(same|changed|gone)'
                     r'(?: original=(visible|hidden|unresolved|unknown))?')
 LABELS = {'intentional', 'continue', 'restart', 'update', 'crash', 'unknown'}
+STOP_SOURCES = {'main-window', 'tray-menu', 'host-closing', 'disposing', 'session-lock',
+                'session-disconnect', 'power-suspend', 'power-resume', 'listener-lost'}
 STAGES = {
     'pair_to_prompt': ('exit', 'exit-confirm-shown'),
     'consent_to_recheck': ('exit-confirmed', 'cleanup-grace-recheck'),
@@ -56,7 +58,7 @@ def rounds(lines):
                 valid_time = datetime.fromisoformat(timestamp).tzinfo is not None
             except ValueError:
                 valid_time = False
-            if not valid_time or 'stop' in current or source not in {'main-window', 'tray-menu', 'host-closing', 'disposing'}:
+            if not valid_time or 'stop' in current or source not in STOP_SOURCES:
                 source = 'unknown'
             current['stop'] = source
             continue

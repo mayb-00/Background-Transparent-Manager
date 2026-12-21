@@ -86,8 +86,9 @@ internal sealed class ManagedSession(LabProfile profile)
                 throw new InvalidOperationException("挂件或会话状态已变化，取消启动。");
             token.ThrowIfCancellationRequested();
             var first = WindowGate.Check(prior);
+            token.ThrowIfCancellationRequested();
             if (first == IntPtr.Zero || !prior.CloseMainWindow()) throw new InvalidOperationException("无法正常关闭原挂件，取消启动。");
-            if (!prior.WaitForExit(2000))
+            if (!await ExitTiming.ObserveUntil(prior.WaitForExitAsync, Stopwatch.StartNew(), ExitTiming.NormalClose, token))
             {
                 // A widget can own a second visible surface. Never retry the same window.
                 prior.Refresh();
@@ -96,9 +97,10 @@ internal sealed class ManagedSession(LabProfile profile)
                 {
                     token.ThrowIfCancellationRequested();
                     var next = WindowGate.Check(prior);
+                    token.ThrowIfCancellationRequested();
                     if (next != IntPtr.Zero && next != first) prior.CloseMainWindow();
                 }
-                if (!prior.WaitForExit(2000))
+                if (!await ExitTiming.ObserveUntil(prior.WaitForExitAsync, Stopwatch.StartNew(), ExitTiming.NormalClose, token))
                     throw new InvalidOperationException("原挂件未响应关闭请求，未强制结束。请检查后重试。");
             }
             Trace("prior-window-closed");
@@ -113,7 +115,8 @@ internal sealed class ManagedSession(LabProfile profile)
             throw new InvalidOperationException("既有组件不符合计划任务的身份或时间条件，未处理。");
         token.ThrowIfCancellationRequested();
         p.Kill(entireProcessTree: false);
-        if (!p.WaitForExit(3000)) throw new InvalidOperationException("原有守护组件尚未退出。");
+        if (!await ExitTiming.ObserveUntil(p.WaitForExitAsync, Stopwatch.StartNew(), TimeSpan.FromSeconds(3), token))
+            throw new InvalidOperationException("原有守护组件尚未退出。");
         Trace("prior-helper-ended");
         await Task.Delay(1500, token);
     }
@@ -184,6 +187,42 @@ internal sealed class ManagedSession(LabProfile profile)
     {
         RequireDesktop(profile);
         _ = Check();
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr window);
+
+    // Never adopt an existing process. Only decide whether an already rejected
+    // request needs a notice. No window titles, commands or input are inspected.
+    internal bool VisibleDuplicate(AppSnapshot scan)
+    {
+        if (profile.Host == null || !SessionPolicy.DuplicateCandidate(scan)) return false;
+        try
+        {
+            using var tray = Open(scan.Processes.Single(p => p.Role == Role.Tray));
+            foreach (var item in scan.Processes.Where(p => p.Role == Role.Main))
+            {
+                using var process = Open(item);
+                var window = WindowGate.Check(process);
+                if (window != IntPtr.Zero && !IsIconic(window) && !process.HasExited && !tray.HasExited) return true;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return false; }
+        return false;
+
+        Process Open(Instance item)
+        {
+            var p = Process.GetProcessById(item.Pid);
+            try
+            {
+                _ = p.SafeHandle;
+                if (p.SessionId == desktop && SameUser(p) && p.StartTime.ToUniversalTime() <= scan.Time.UtcDateTime &&
+                    string.Equals(p.MainModule?.FileName, item.Path, StringComparison.OrdinalIgnoreCase) && !p.HasExited)
+                    return p;
+                throw new InvalidOperationException("无法确认当前应用实例。");
+            }
+            catch { p.Dispose(); throw; }
+        }
     }
 
     internal LaunchPreparation Prepare(bool queued, bool reopening)
@@ -334,7 +373,9 @@ internal sealed class ManagedSession(LabProfile profile)
         {
             var mainExit = main.WaitForExitAsync(wait.Token);
             var trayExit = tray.WaitForExitAsync(wait.Token);
-            await Task.WhenAny(mainExit, trayExit);
+            slot.SetObserving(true);
+            try { await Task.WhenAny(mainExit, trayExit); }
+            finally { slot.SetObserving(false); }
             await Task.WhenAll(mainExit, trayExit).WaitAsync(TimeSpan.FromSeconds(16), token);
         }
         catch (TimeoutException) { Trace("exit-timeout"); return new("主程序和托盘未一起结束，跳过清理。"); }

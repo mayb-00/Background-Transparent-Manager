@@ -78,6 +78,17 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 6})
         self.assertNotIn('private-value', json.dumps(result))
 
+    def test_power_and_session_stops_do_not_imply_cleanup(self):
+        for digit, source in enumerate(['session-lock', 'session-disconnect', 'power-suspend',
+                                        'power-resume', 'listener-lost']):
+            self.log(str(digit), 'main-start', 'exit main=0 tray=0 deltaMs=180', 'exit-confirmed',
+                     'observation-stop-request ' + source)
+        result = replay(self.folder)
+        self.assertEqual(result['observation_stop_requests'], {'session-lock': 1, 'session-disconnect': 1,
+                         'power-suspend': 1, 'power-resume': 1, 'listener-lost': 1})
+        self.assertEqual(result['verification'], {'not_recorded': 5})
+        self.assertEqual(result['pair_only_baseline'], {'unlabelled': 5})
+
     def test_recheck_is_not_completion_and_preserved_is_not_zero(self):
         pair = 'exit main=0 tray=0 deltaMs=182'
         self.log('a', 'main-start', pair, 'exit-confirmed', 'cleanup-grace-recheck',

@@ -48,6 +48,48 @@ public sealed class LaunchTests
         Assert.Throws<OperationCanceledException>(() => owner.Cleanup(CancellationToken.None, () => true));
     }
 
+    [Fact, Trait("Case", "OPEN-01"), Trait("Case", "REOPEN-01")]
+    [SupportedOSPlatform("windows")]
+    public void ObservingOnlyChangesDuplicatePresentationUntilExitStarts()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var scope = Guid.NewGuid().ToString("N");
+        using var owner = new LaunchSlot(scope);
+        using var other = new LaunchSlot(scope);
+        Assert.Throws<InvalidOperationException>(() => other.SetObserving(true));
+        Assert.Equal(LaunchAdmission.Acquired, owner.Enter(true));
+        owner.SetObserving(true);
+        Assert.Equal(LaunchAdmission.Observing, other.Enter(true, true));
+        Assert.Equal(LaunchAdmission.Busy, other.Enter(false));
+        Assert.False(owner.Reopened);
+        Assert.Throws<OperationCanceledException>(() => owner.Cleanup(default, () => true));
+        owner.SetObserving(false);
+        Assert.Equal(LaunchAdmission.Busy, other.Enter(true));
+        owner.SetObserving(true);
+        var ticket = owner.BeginExit();
+        Assert.Throws<InvalidOperationException>(() => owner.SetObserving(true));
+        Assert.True(owner.OfferContinuation(ticket));
+        Assert.Equal(LaunchAdmission.Forwarded, other.Enter(true, true));
+        Assert.False(owner.ConfirmExit(default, ticket));
+    }
+
+    [Fact, Trait("Case", "OPEN-01"), Trait("Case", "STOP-01")]
+    public void ReplacementOwnerDoesNotInheritObservationHint()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var scope = Guid.NewGuid().ToString("N");
+        using var next = new LaunchSlot(scope);
+        using (var previous = new LaunchSlot(scope))
+        {
+            Assert.Equal(LaunchAdmission.Acquired, previous.Enter(true));
+            previous.SetObserving(true);
+            Assert.Equal(LaunchAdmission.Observing, next.Enter(true));
+        }
+        Assert.Equal(LaunchAdmission.Acquired, next.Enter(true));
+        using var third = new LaunchSlot(scope);
+        Assert.Equal(LaunchAdmission.Busy, third.Enter(true));
+    }
+
     [Theory]
     [Trait("Case", "EXIT-02")]
     [Trait("Case", "EXIT-05")]

@@ -5,6 +5,29 @@ namespace BTM.Tests;
 public class SessionTests
 {
     private const string Current = "{\"app_name\":\"example\",\"cur_path\":\"1.2.3\"}";
+    [Fact, Trait("Case", "OPEN-01")]
+    public void RoutineDuplicateIsStillBlockedAndNeverMasksAnUncertainSnapshot()
+    {
+        var main = new Instance(1, "main.exe", Role.Main, "main", "main.exe");
+        var tray = new Instance(2, "tray.exe", Role.Tray, "tray", "tray.exe");
+        var app = new AppSnapshot(DateTimeOffset.UtcNow, "example", new(Installation.Verified, "root", "1.0", ""),
+            true, [], [main, tray], []);
+        Assert.True(SessionPolicy.DuplicateCandidate(app));
+        Assert.NotNull(SessionPolicy.Block(app, true));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Processes = [main] }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Processes = [tray] }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Processes = [main, tray, tray with { Pid = 3 }] }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Processes = [main, tray with { Pid = 1 }] }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Tested = false }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Example = true }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Warnings = ["update"] }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Install = app.Install with { State = Installation.Uncertain } }));
+        var entry = new Entry("service", "sample", "sample", Startup.Manual, "", true);
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Entries = [entry] }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Entries = [entry with { Running = false, Status = Startup.Enabled }] }));
+        Assert.False(SessionPolicy.DuplicateCandidate(app with { Entries = [entry with { Running = false, Status = Startup.Unknown }] }));
+    }
+
     [Fact, Trait("Case", "OPEN-01"), Trait("Case", "STOP-01")]
     public void ActiveRolesBlockAnUnobservedRelaunchEvenWithPreservableBackground()
     {

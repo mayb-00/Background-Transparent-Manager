@@ -63,6 +63,14 @@ public static class SessionPolicy
         return null;
     }
 
+    // Presentation only, after rejection. A main role alone might be preheating;
+    // never hide a partial, conflicting, or uncertain snapshot as a routine duplicate.
+    public static bool DuplicateCandidate(AppSnapshot scan) =>
+        !scan.Example && scan.Tested && scan.Install is { State: Installation.Verified, Root: not null, Version: not null } &&
+        scan.Warnings.Length == 0 && scan.Uncertain == 0 && scan.Enabled == 0 && scan.ServicesRunning == 0 &&
+        scan.Processes.Any(p => p.Role == Role.Main) && scan.Processes.Count(p => p.Role == Role.Tray) == 1 &&
+        scan.Processes.All(p => p.Pid > 0) && scan.Processes.DistinctBy(p => p.Pid).Count() == scan.Processes.Length;
+
     public static bool PriorSet(Instance[] current, Instance[] approved, string taskPath, string? windowPath) =>
         approved.Length is 1 or 2 && current.Length == approved.Length && approved.All(current.Contains) &&
         approved.DistinctBy(p => p.Pid).Count() == approved.Length &&

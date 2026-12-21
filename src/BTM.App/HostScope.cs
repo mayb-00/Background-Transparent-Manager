@@ -7,6 +7,13 @@ using System.Text.Json;
 
 namespace BTM.App;
 
+// Still a rejection. Only an ordinary CLI preflight can use the snapshot
+// to decide whether a separate ten-second status notice would be redundant.
+internal sealed class ActiveApplicationException(string reason, AppSnapshot snapshot) : InvalidOperationException(reason)
+{
+    internal AppSnapshot Snapshot { get; } = snapshot;
+}
+
 // Host capabilities are tied to one compiled-in recovery kit, account, installation and plan.
 internal sealed class HostScope
 {
@@ -89,7 +96,12 @@ internal sealed class HostScope
         var rule = profile.Rule;
         var scan = sessionScan ?? new WindowsInventory(rule).Scan();
         Require(Authorized(scan), "不是核准的电脑、账号或安装版本。");
-        if (Policy.Block(scan) is string reason) throw new InvalidOperationException(reason);
+        if (Policy.Block(scan) is string reason)
+        {
+            if (sessionScan != null && SessionPolicy.DuplicateCandidate(scan))
+                throw new ActiveApplicationException(reason, scan);
+            throw new InvalidOperationException(reason);
+        }
         Require(scan.ServicesRunning == 0 && scan.Entries.Length == 4 && scan.Entries[3].Status == Startup.Manual &&
             scan.Entries[3].Running == false && scan.Entries[2].Running == false, "服务不在已批准的停止状态。");
         var actualLogin = sessionScan == null ? settings.Read(Slot.Login) : settings.ReadVerified(scan, Slot.Login);

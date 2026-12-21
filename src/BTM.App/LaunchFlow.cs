@@ -11,13 +11,17 @@ internal static class LaunchFlow
     internal static async Task<LaunchOutcome> Run(Form window, LabProfile profile, IProgress<string> progress,
         ObservationLifetime lifetime, bool trayMode = false, Action<bool>? onQueueChanged = null)
     {
-        var token = lifetime.Token;
+        lifetime.Token.ThrowIfCancellationRequested();
         ManagedSession.RequireDesktop(profile);
         using var slot = new LaunchSlot(profile.LaunchScope);
         var admission = slot.Enter(requestReopen: true, allowForward: profile.Host != null &&
             profile.LaunchId != null && profile.Session.AllowContinuousReopen);
         if (admission == LaunchAdmission.Forwarded)
             return new("已将重开请求交给原观察窗口，请在原窗口确认。", CloseQuietly: true);
+        if (admission == LaunchAdmission.Observing) return Duplicate();
+        if (admission == LaunchAdmission.Busy) return new("该应用已有受管启动请求或会话，未重复启动。", ExitCode: 1);
+        using var boundary = new SessionBoundary(lifetime.Token);
+        var token = boundary.Token;
         bool queued = admission == LaunchAdmission.Queued;
         bool reopening = admission == LaunchAdmission.ReopenRequested;
         if (queued || reopening)
@@ -43,14 +47,18 @@ internal static class LaunchFlow
             }
             finally { if (queued) onQueueChanged?.Invoke(false); }
         }
-        if (admission != LaunchAdmission.Acquired) return new("该应用已有受管启动请求或会话，未重复启动。", ExitCode: 1);
+        if (admission != LaunchAdmission.Acquired) return new("无法取得本次启动权限，未启动应用。", ExitCode: 1);
+
+        LaunchOutcome Duplicate() => new("应用已在运行，未重复启动。", CloseQuietly: trayMode, ExitCode: 1);
 
         var session = new ManagedSession(profile);
+        bool initialRequest = trayMode && !queued && !reopening;
         string? saveKeep = null;
         try
         {
             progress.Report(queued ? "上次收尾已完成，正在重新核对启动条件…" : "正在复核启动条件…");
             var preparation = await Task.Run(() => session.Prepare(queued, reopening), token);
+            initialRequest = false;
             token.ThrowIfCancellationRequested();
             var prior = preparation.ReleaseBeforeStart.Length == 0 ? "" : "启动前将复核以下接管前组件，身份不符则取消：\n" +
                 string.Join("\n", preparation.ReleaseBeforeStart.Select(p => $"• {p.File}（PID {p.Pid}）：" +
@@ -67,7 +75,7 @@ internal static class LaunchFlow
             bool quick = store?.Matches(scope) == true;
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
             bool remember = false;
-            if (!quick && Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
+            if (!quick && Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。锁屏、断开会话或休眠将停止本次观察，解锁后不自动接管。\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
                 () => token.IsCancellationRequested, rememberChoice: scope == null ? null : value => remember = value) != DialogResult.Yes)
                 return new("已取消启动，未处理任何组件。", CloseQuietly: true, ExitCode: 2);
             token.ThrowIfCancellationRequested();
@@ -85,6 +93,15 @@ internal static class LaunchFlow
                 return new("本次已保留组件，但无法确认偏好是否保存。如需取消自动保留，请在管家恢复退出询问。");
             return outcome;
         }
+        catch (ActiveApplicationException ex) when (initialRequest)
+        {
+            if (await Task.Run(() => session.VisibleDuplicate(ex.Snapshot))) return Duplicate();
+            return new("本次会话已暂停：" + ex.Message, ExitCode: 1);
+        }
+        catch (OperationCanceledException) when (boundary.StopEvent != null)
+        {
+            return new("桌面或电源状态发生变化，已停止本次观察，不会自动恢复。", CloseQuietly: true, ExitCode: 2);
+        }
         catch (OperationCanceledException) when (slot.Reopened)
         {
             session.Trace("cleanup-stopped-managed-reopen");
@@ -100,7 +117,7 @@ internal static class LaunchFlow
         finally
         {
             // The worker has returned, including when a cancelled prompt returned false.
-            if (lifetime.StopEvent is { } stop) session.Trace(stop);
+            if ((boundary.StopEvent ?? lifetime.StopEvent) is { } stop) session.Trace(stop);
         }
 
         static string ListTargets(Instance[] targets) => string.Join("\n", targets.Select(p => $"• {p.File}（PID {p.Pid}）"));

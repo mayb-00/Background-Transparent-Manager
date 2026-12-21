@@ -2,7 +2,7 @@ using System.Runtime.Versioning;
 
 namespace BTM.App;
 
-internal enum LaunchAdmission { Acquired, Busy, ReopenRequested, Queued, CleanupIncomplete, Forwarded }
+internal enum LaunchAdmission { Acquired, Busy, ReopenRequested, Queued, CleanupIncomplete, Forwarded, Observing }
 
 // Local objects are scoped to the Windows desktop session. The caller adds the
 // user SID and stable installation key. No shared signal grants cleanup authority.
@@ -13,7 +13,7 @@ internal sealed class LaunchSlot : IDisposable
     [ThreadStatic] private static HashSet<string>? held;
     private readonly string name, queueName;
     private readonly Mutex owner, transition, queue;
-    private readonly EventWaitHandle pending, reopened, cleaning, verified, offer, forwarded;
+    private readonly EventWaitHandle pending, reopened, cleaning, verified, offer, forwarded, observing;
     private int round;
     private bool offered;
     private readonly List<WaitHandle> handles = [];
@@ -34,6 +34,7 @@ internal sealed class LaunchSlot : IDisposable
             verified = Signal("Verified");
             offer = Signal("ContinueOffer");
             forwarded = Signal("ContinueRequest");
+            observing = Signal("Observing");
         }
         catch { Dispose(); throw; }
 
@@ -61,6 +62,7 @@ internal sealed class LaunchSlot : IDisposable
                 owns = true;
                 held.Add(name);
                 waiting = false;
+                observing.Reset();
                 if (requireVerified && !verified.WaitOne(0)) return LaunchAdmission.CleanupIncomplete;
                 pending.Reset();
                 reopened.Reset();
@@ -76,7 +78,7 @@ internal sealed class LaunchSlot : IDisposable
                 waiting = requireVerified = true;
                 return LaunchAdmission.Queued;
             }
-            if (!pending.WaitOne(0)) return LaunchAdmission.Busy;
+            if (!pending.WaitOne(0)) return observing.WaitOne(0) ? LaunchAdmission.Observing : LaunchAdmission.Busy;
             reopened.Set();
             if (allowForward && offer.WaitOne(0))
             {
@@ -89,9 +91,19 @@ internal sealed class LaunchSlot : IDisposable
         finally { if (!waiting) ReleaseQueue(); }
     });
 
+    // Presentation hint only. An observer and an ordinary lock conflict both
+    // refuse the request; this event grants no launch or cleanup capability.
+    internal void SetObserving(bool active)
+    {
+        if (!owns || (active && (exitStarted || confirmed)))
+            throw new InvalidOperationException("当前会话无法标记为观察中。");
+        if (active) observing.Set(); else observing.Reset();
+    }
+
     internal int BeginExit() => UnderTransition(() =>
     {
         if (!owns || exitStarted) throw new InvalidOperationException("无法重复开始退出处理。");
+        observing.Reset();
         exitStarted = true;
         pending.Set();
         return ++round;
@@ -173,6 +185,7 @@ internal sealed class LaunchSlot : IDisposable
         if (waiting) ReleaseQueue();
         if (owns)
         {
+            observing.Reset();
             owner.ReleaseMutex();
             held!.Remove(name);
             owns = false;
