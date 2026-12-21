@@ -35,8 +35,12 @@ class PackageTests(unittest.TestCase):
         with zipfile.ZipFile(self.package.with_suffix('.zip'), 'w') as archive:
             for name, data in (self.files if archived is None else archived).items():
                 archive.writestr(name, data)
+        # A pwsh parent (including Actions) can export a Core-only module path.
+        # Let Windows PowerShell discover its own built-in commands instead.
+        env = {k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'}
         result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                                 self.script, '-DirectoryName', 'Sample', '-PublicZip'], capture_output=True, timeout=25)
+                                 self.script, '-DirectoryName', 'Sample', '-PublicZip'], capture_output=True, timeout=25, env=env)
+        self.assertNotIn(b'CommandNotFoundException', result.stderr)
         self.assertEqual(expected, result.returncode == 0, result.stderr)
 
     def test_valid_without_executing_dummy_exe(self):
