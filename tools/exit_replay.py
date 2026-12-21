@@ -14,7 +14,9 @@ WINDOW = re.compile(r'residual (widget|helper) window-after-wait=(same|changed|g
 LABELS = {'intentional', 'continue', 'restart', 'update', 'crash', 'unknown'}
 STAGES = {
     'pair_to_prompt': ('exit', 'exit-confirm-shown'),
+    'consent_to_recheck': ('exit-confirmed', 'cleanup-grace-recheck'),
     'consent_to_grace_end': ('exit-confirmed', 'cleanup-grace-complete'),
+    'consent_to_verify': ('exit-confirmed', 'verified'),
     'actions': ('cleanup-grace-complete', 'cleanup-actions-complete'),
     'settle_and_verify': ('cleanup-actions-complete', 'verified'),
     'pair_to_verify': ('exit', 'verified'),
@@ -74,8 +76,11 @@ def rounds(lines):
                      'exit-prompt inventory-veto', 'cleanup-natural all-exited', 'exit-unconfirmed'):
             current[event] = True
             continue
+        if key == 'cleanup-grace-recheck' and event != key:
+            continue
         if key not in {'session-request', 'round-start', 'main-start', 'exit', 'exit-confirm-shown',
-                      'exit-confirmed', 'cleanup-grace-complete', 'cleanup-actions-complete', 'verified'}:
+                      'exit-confirmed', 'cleanup-grace-recheck', 'cleanup-grace-complete',
+                      'cleanup-actions-complete', 'verified'}:
             continue
         if (key == 'round-start' and ('round-start' in current or 'main-start' in current)) or (
                 key == 'main-start' and 'main-start' in current):
@@ -90,6 +95,14 @@ def rounds(lines):
             continue
         if key in current:
             current['invalid'] = True
+        if key == 'verified':
+            # A partial line or a successful action is not evidence of zero residuals.
+            match = re.fullmatch(r'verified cleaned=(?:0|[1-9][0-9]*) remaining=(0|[1-9][0-9]*)', event)
+            if not match or 'verification' in current:
+                current['verification'] = 'unknown'
+                current.pop('verified', None)
+                continue
+            current['verification'] = 'zero' if match.group(1) == '0' else 'remaining'
         current[key] = when
         if key == 'exit':
             current['pair'] = event
@@ -104,7 +117,7 @@ def replay(folder, code=None, labels=None):
                                            for k, v in labels.items()):
         raise ValueError('Invalid independent label map')
     signals, scores, outcomes = Counter(), Counter(), Counter()
-    windows, stops = Counter(), Counter()
+    windows, stops, verification = Counter(), Counter(), Counter()
     durations = {name: [] for name in STAGES}
     seen = set()
     files = prompts = unreadable = 0
@@ -118,13 +131,14 @@ def replay(folder, code=None, labels=None):
             observations = list(rounds(file.read_text(encoding='utf-8-sig').splitlines()))
         except (OSError, ValueError):
             unreadable += 1
-            observations = [{}]
+            observations = [{'verification': 'unknown'}]
         for number, events in enumerate(observations, 1):
             ref = f'{file.stem}:{number}'
             seen.add(ref)
             label = labels.get(ref, 'unknown')
             prompts += int('exit-confirm-shown' in events)
             windows.update(events.get('windows', ()))
+            verification['unknown' if 'invalid' in events else events.get('verification', 'not_recorded')] += 1
             if 'stop' in events:
                 stops[events['stop']] += 1
             # Observed UI responses are not independent labels and cannot train or authorize a decision.
@@ -154,7 +168,7 @@ def replay(folder, code=None, labels=None):
                     durations[stage].append((events[end] - events[start]).total_seconds() * 1000)
     return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
             'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'observed_events': dict(outcomes),
-            'observation_stop_requests': dict(stops),
+            'observation_stop_requests': dict(stops), 'verification': dict(verification),
             'window_observations': dict(windows), 'pair_only_baseline': dict(scores),
             'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}
                           for k, v in durations.items()}}

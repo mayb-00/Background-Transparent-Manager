@@ -78,6 +78,21 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 6})
         self.assertNotIn('private-value', json.dumps(result))
 
+    def test_recheck_is_not_completion_and_preserved_is_not_zero(self):
+        pair = 'exit main=0 tray=0 deltaMs=182'
+        self.log('a', 'main-start', pair, 'exit-confirmed', 'cleanup-grace-recheck',
+                 'cleanup-grace-complete', 'cleanup-actions-complete', 'verified cleaned=2 remaining=0')
+        self.log('b', 'main-start', pair, 'exit-confirmed', 'cleanup-grace-recheck')
+        self.log('c', 'main-start', pair, 'preserved-only remaining=2')
+        self.log('d', 'main-start', pair, 'verified cleaned=1 remaining=1')
+        self.log('e', 'main-start', pair, 'verified cleaned=2 remaining=')
+        self.log('f', 'main-start', pair, 'verified cleaned=2 remaining=0', 'verified cleaned=0 remaining=1')
+        result = replay(self.folder)
+        self.assertEqual(result['verification'], {'zero': 1, 'not_recorded': 2, 'remaining': 1, 'unknown': 2})
+        self.assertEqual(result['timing_ms']['consent_to_recheck'], {'samples': 2, 'median': 1000})
+        self.assertEqual(result['timing_ms']['consent_to_verify'], {'samples': 1, 'median': 4000})
+        self.assertEqual(result['timing_ms']['pair_to_verify']['samples'], 2)
+
     def test_preexisting_only_is_not_preference_consent_or_verified_zero(self):
         self.log('c', 'preserved-start excluded=2', 'round-start 1', 'main-start',
                  'exit main=0 tray=0 deltaMs=176', 'exit-review PreservedOnly', 'preserved-only remaining=2')
