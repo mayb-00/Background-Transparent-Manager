@@ -14,6 +14,7 @@ WINDOW = re.compile(r'residual (widget|helper) window-after-wait=(same|changed|g
 LABELS = {'intentional', 'continue', 'restart', 'update', 'crash', 'unknown'}
 STOP_SOURCES = {'main-window', 'tray-menu', 'host-closing', 'disposing', 'session-lock',
                 'session-disconnect', 'power-suspend', 'power-resume', 'listener-lost'}
+PROBE_RESULTS = {'pair-present', 'pair-ended', 'mismatch', 'unavailable', 'interrupted'}
 STAGES = {
     'pair_to_prompt': ('exit', 'exit-confirm-shown'),
     'consent_to_recheck': ('exit-confirmed', 'cleanup-grace-recheck'),
@@ -52,10 +53,33 @@ def rounds(lines):
     for line in lines:
         timestamp, _, event = line.strip().partition(' ')
         key = event.partition(' ')[0]
+        if key == 'lock-probe':
+            sample = event.partition(' ')[2]
+            try:
+                when = datetime.fromisoformat(timestamp)
+                if (sample not in PROBE_RESULTS or 'probe' in current or 'stop' in current or
+                        'tray' not in current or when.tzinfo is None or when < current['tray']):
+                    sample = 'unknown'
+                current['probe_time'] = when
+            except ValueError:
+                sample = 'unknown'
+            current['probe'] = sample
+            continue
+        if event == 'tray-observed':
+            try:
+                when = datetime.fromisoformat(timestamp)
+                if 'main-start' in current and when.tzinfo is not None and when >= current['main-start']:
+                    current['tray'] = when
+            except ValueError:
+                pass
+            continue
         if key == 'observation-stop-request':
             source = event.partition(' ')[2]
             try:
-                valid_time = datetime.fromisoformat(timestamp).tzinfo is not None
+                when = datetime.fromisoformat(timestamp)
+                valid_time = when.tzinfo is not None
+                if valid_time and current.get('probe') in PROBE_RESULTS and when < current['probe_time']:
+                    current['probe'] = 'unknown'
             except ValueError:
                 valid_time = False
             if not valid_time or 'stop' in current or source not in STOP_SOURCES:
@@ -120,6 +144,7 @@ def replay(folder, code=None, labels=None):
         raise ValueError('Invalid independent label map')
     signals, scores, outcomes = Counter(), Counter(), Counter()
     windows, stops, verification = Counter(), Counter(), Counter()
+    probes, labelled_signals = Counter(), Counter()
     durations = {name: [] for name in STAGES}
     seen = set()
     files = prompts = unreadable = 0
@@ -143,6 +168,12 @@ def replay(folder, code=None, labels=None):
             verification['unknown' if 'invalid' in events else events.get('verification', 'not_recorded')] += 1
             if 'stop' in events:
                 stops[events['stop']] += 1
+            if 'probe' in events:
+                valid = events.get('stop') == 'session-lock' and not any(k in events for k in (
+                    'invalid', 'exit', 'exit-confirm-shown', 'exit-confirmed', 'verification'))
+                probes[events['probe'] if valid else 'unknown'] += 1
+            elif events.get('stop') == 'session-lock':
+                probes['not_recorded'] += 1
             # Observed UI responses are not independent labels and cannot train or authorize a decision.
             for event, name in [('exit-confirmed', 'cleanup_confirmed'), ('exit-feedback keep', 'keep'),
                                 ('exit-preference keep', 'keep_by_preference'),
@@ -155,6 +186,7 @@ def replay(folder, code=None, labels=None):
             category = ('missing' if 'invalid' in events or 'main-start' not in events
                         else signal(events.get('pair', ''), code))
             signals[category] += 1
+            labelled_signals[f'{category}:{label}'] += 1
             if label == 'unknown':
                 scores['unlabelled'] += 1
             elif category in ('missing', 'boundary'):
@@ -171,6 +203,7 @@ def replay(folder, code=None, labels=None):
     return {'files': files, 'rounds': len(seen), 'prompts': prompts, 'unreadable': unreadable,
             'unmatched_labels': len(set(labels) - seen), 'signals': dict(signals), 'observed_events': dict(outcomes),
             'observation_stop_requests': dict(stops), 'verification': dict(verification),
+            'lock_probes': dict(probes), 'signal_by_intent_label': dict(labelled_signals),
             'window_observations': dict(windows), 'pair_only_baseline': dict(scores),
             'timing_ms': {k: {'samples': len(v), 'median': round(median(v), 1) if v else None}
                           for k, v in durations.items()}}

@@ -8,7 +8,8 @@ public sealed record Residual(string File, string Argument, string? PriorWindowA
         (PriorWindowArgument != null && Attribution.RunCommand(command, path, PriorWindowArgument));
 }
 public sealed record SessionRule(string Config, string Staged, string[] Updaters, Residual[] Residuals,
-    int? ConfirmAfterTrayCode = null, bool AllowPreservedStart = false, bool AllowContinuousReopen = false)
+    int? ConfirmAfterTrayCode = null, bool AllowPreservedStart = false, bool AllowContinuousReopen = false,
+    bool ObserveLockPair = false)
 {
     public void Validate(Rule app)
     {

@@ -78,6 +78,32 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 6})
         self.assertNotIn('private-value', json.dumps(result))
 
+    def test_lock_diagnostics_are_not_exit_signals_or_intent_labels(self):
+        stop = 'observation-stop-request session-lock'
+        start = ('main-start', 'tray-observed')
+        for i, sample in enumerate(['pair-present', 'pair-ended', 'mismatch', 'unavailable', 'interrupted']):
+            self.log(str(i), *start, 'lock-probe ' + sample, stop)
+        self.log('a', *start, stop)
+        self.log('b', *start, 'lock-probe pair-present')
+        self.log('c', *start, 'lock-probe pair-present', 'lock-probe pair-present', stop)
+        self.log('d', *start, 'lock-probe private detail', stop)
+        self.log('e', *start, stop, 'lock-probe pair-present')
+        self.log('f', 'lock-probe pair-present', stop)
+        result = replay(self.folder)
+        self.assertEqual(result['lock_probes'], {'pair-present': 1, 'pair-ended': 1, 'mismatch': 1,
+                         'unavailable': 1, 'interrupted': 1, 'not_recorded': 1, 'unknown': 5})
+        self.assertEqual(result['signal_by_intent_label'], {'missing:unknown': 11})
+        self.assertNotIn('private detail', json.dumps(result))
+
+    def test_same_exit_pair_has_distinct_independent_causes_regardless_of_cleanup(self):
+        labels = {}
+        for digit, cause in enumerate(['continue', 'restart', 'update', 'crash', 'intentional']):
+            key = self.log(str(digit), 'main-start', 'exit main=0 tray=0 deltaMs=184', 'exit-confirmed')
+            labels[key + ':1'] = cause
+        result = replay(self.folder, labels=labels)
+        self.assertEqual(result['signal_by_intent_label'], {'paired_zero:' + v: 1 for v in labels.values()})
+        self.assertEqual(result['pair_only_baseline'], {'true_positive': 1, 'false_positive': 4})
+
     def test_power_and_session_stops_do_not_imply_cleanup(self):
         for digit, source in enumerate(['session-lock', 'session-disconnect', 'power-suspend',
                                         'power-resume', 'listener-lost']):

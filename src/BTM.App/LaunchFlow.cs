@@ -20,7 +20,9 @@ internal static class LaunchFlow
             return new("已将重开请求交给原观察窗口，请在原窗口确认。", CloseQuietly: true);
         if (admission == LaunchAdmission.Observing) return Duplicate();
         if (admission == LaunchAdmission.Busy) return new("该应用已有受管启动请求或会话，未重复启动。", ExitCode: 1);
-        using var boundary = new SessionBoundary(lifetime.Token);
+        using var probe = admission == LaunchAdmission.Acquired && profile.Host != null &&
+            profile.LaunchId != null && profile.Session.ObserveLockPair ? new LockProbe(lifetime.Token) : null;
+        using var boundary = new SessionBoundary(lifetime.Token, probe);
         var token = boundary.Token;
         bool queued = admission == LaunchAdmission.Queued;
         bool reopening = admission == LaunchAdmission.ReopenRequested;
@@ -72,8 +74,14 @@ internal static class LaunchFlow
                 typeof(LaunchFlow).Module.ModuleVersionId, session.ManagedSince, profile.Host != null,
                 queued, reopening, preparation.ReleaseBeforeStart.Length, preparation.Keep.Length);
             var store = scope == null ? null : new LaunchPreferenceStore(profile.LaunchId!);
-            bool quick = store?.Matches(scope) == true;
+            if (probe != null && preparation.ReleaseBeforeStart.Length == 0)
+            {
+                session.Probe = probe;
+                scope = null; // This experiment requires an explicit launch, never a saved preference.
+            }
+            bool quick = scope != null && store?.Matches(scope) == true;
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
+            if (session.Probe != null) surface += "本次实验在锁屏后最多等待解锁 60 秒，只读复核原主程序和托盘，不恢复清理。";
             bool remember = false;
             if (!quick && Ask(window, "按需运行", prior + $"以普通权限启动{profile.Rule.DisplayName}。{surface}\n\n主程序与托盘结束后，只对本次新启动且已核验的后台残留，在你确认后尝试关闭，必要时可能强制结束。更新、外部重开或归属不明时跳过。锁屏、断开会话或休眠将停止本次观察，解锁后不自动接管。\n\n本地记录会话时间、退出码和清理结果。是否同意？", preserving ? "保留并启动" : "同意启动", "取消", trayMode,
                 () => token.IsCancellationRequested, rememberChoice: scope == null ? null : value => remember = value) != DialogResult.Yes)

@@ -17,8 +17,11 @@ internal sealed class SessionBoundary : NativeWindow, IDisposable
     internal CancellationToken Token => source.Token;
     internal string? StopEvent { get; private set; }
 
-    internal SessionBoundary(CancellationToken parent)
+    private readonly BTM.Core.LockProbe? probe;
+
+    internal SessionBoundary(CancellationToken parent, BTM.Core.LockProbe? probe = null)
     {
+        this.probe = probe;
         source = CancellationTokenSource.CreateLinkedTokenSource(parent);
         try
         {
@@ -33,11 +36,17 @@ internal sealed class SessionBoundary : NativeWindow, IDisposable
 
     protected override void WndProc(ref Message m)
     {
-        if (registered && !source.IsCancellationRequested && ObservationLifetime.Interruption(m.Msg, m.WParam) is { } reason)
+        if (registered && ObservationLifetime.Interruption(m.Msg, m.WParam) is { } reason)
         {
-            StopEvent = "observation-stop-request " + reason;
-            source.Cancel();
+            if (!source.IsCancellationRequested)
+            {
+                StopEvent = "observation-stop-request " + reason;
+                if (reason == "session-lock") probe?.Lock();
+                source.Cancel();
+            }
+            else probe?.Interrupt();
         }
+        else if (registered && m.Msg == 0x02B1 && m.WParam == 8) probe?.Unlock(); // WTS_SESSION_UNLOCK
         base.WndProc(ref m);
     }
 
