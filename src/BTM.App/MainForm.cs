@@ -23,7 +23,7 @@ internal sealed class MainForm : Form
 
     private readonly bool example, hasShortcutUI;
     private readonly Button manage = new(), launch = new(), shortcut = new();
-    private readonly CancellationTokenSource lifetime = new();
+    private readonly ObservationLifetime lifetime = new();
     private bool observing, closeAfterObservation;
     private int scanSequence;
     private string sessionNote = "";
@@ -171,7 +171,7 @@ internal sealed class MainForm : Form
 
         FormClosing += (_, e) =>
         {
-            lifetime.Cancel();
+            lifetime.Cancel(e.CloseReason == CloseReason.UserClosing ? StopSource.MainWindow : StopSource.HostClosing);
             if (observing && e.CloseReason == CloseReason.UserClosing)
             {
                 closeAfterObservation = e.Cancel = true;
@@ -290,7 +290,7 @@ internal sealed class MainForm : Form
             if (refresh.Enabled) refresh.PerformClick();
         });
         var token = lifetime.Token;
-        try { sessionNote = (await LaunchFlow.Run(this, profile, progress, token)).Text; }
+        try { sessionNote = (await LaunchFlow.Run(this, profile, progress, lifetime)).Text; }
         catch (OperationCanceledException) { sessionNote = "会话观察已停止。"; }
         catch (Exception ex) when (ex is not OutOfMemoryException) { sessionNote = "本次观察暂停：" + ex.Message; }
         finally

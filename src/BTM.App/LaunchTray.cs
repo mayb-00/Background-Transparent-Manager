@@ -5,7 +5,7 @@ namespace BTM.App;
 internal sealed class LaunchTray : ApplicationContext
 {
     private readonly Form anchor = new() { ShowInTaskbar = false };
-    private readonly CancellationTokenSource lifetime = new();
+    private readonly ObservationLifetime lifetime = new();
     private readonly ContextMenuStrip menu = new();
     private readonly ToolStripMenuItem line = new("正在检查…") { Enabled = false };
     private readonly ToolStripMenuItem stop = new("停止观察（不退出应用）");
@@ -23,7 +23,7 @@ internal sealed class LaunchTray : ApplicationContext
         // Application.Run automatically shows ApplicationContext.MainForm.
         // Keep this dispatcher off that property and own its lifetime explicitly.
         _ = anchor.Handle;
-        anchor.FormClosing += (_, _) => { if (!disposed) lifetime.Cancel(); };
+        anchor.FormClosing += (_, _) => { if (!disposed) lifetime.Cancel(StopSource.HostClosing); };
         menu.Items.Add(new ToolStripMenuItem(profile.Rule.DisplayName + " · 后台透明管家") { Enabled = false });
         menu.Items.Add(line);
         menu.Items.Add(new ToolStripSeparator());
@@ -32,7 +32,7 @@ internal sealed class LaunchTray : ApplicationContext
         stop.Click += (_, _) =>
         {
             if (done) { ExitThread(); return; }
-            lifetime.Cancel();
+            lifetime.Cancel(StopSource.TrayMenu);
             stop.Enabled = false;
             ShowStatus("正在停止观察…");
         };
@@ -50,7 +50,7 @@ internal sealed class LaunchTray : ApplicationContext
         {
             tray.Visible = true;
             var progress = new Progress<string>(text => { if (!disposed && !done && !lifetime.IsCancellationRequested) ShowStatus(text); });
-            outcome = await LaunchFlow.Run(anchor, profile, progress, lifetime.Token, trayMode: true, onQueueChanged: queued =>
+            outcome = await LaunchFlow.Run(anchor, profile, progress, lifetime, trayMode: true, onQueueChanged: queued =>
             {
                 if (disposed) return;
                 tray.Text = queued ? "BTM · 等待重新启动" : "BTM · 按次观察";
@@ -95,7 +95,7 @@ internal sealed class LaunchTray : ApplicationContext
             tray.Dispose();
             menu.Dispose();
             icon?.Dispose();
-            lifetime.Cancel();
+            lifetime.Cancel(StopSource.Disposing);
             anchor.Dispose();
             base.Dispose(disposing);
             lifetime.Dispose();

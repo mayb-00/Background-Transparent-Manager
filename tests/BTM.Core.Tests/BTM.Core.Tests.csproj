@@ -10,6 +10,7 @@
     <ProjectReference Include="../../src/BTM.Core/BTM.Core.csproj" />
     <!-- Exercise Windows adapters without referencing WinForms or a private profile. -->
     <Compile Include="../../src/BTM.App/LaunchSlot.cs" Link="LaunchSlot.cs" />
+    <Compile Include="../../src/BTM.App/ObservationLifetime.cs" Link="ObservationLifetime.cs" />
     <Compile Include="../../src/BTM.App/ShortcutStore.cs" Link="ShortcutStore.cs" />
     <Compile Include="../../src/BTM.App/ShellShortcut.cs" Link="ShellShortcut.cs" />
     <None Include="../../samples/example.json" Link="example.json" CopyToOutputDirectory="PreserveNewest" />

@@ -9,8 +9,9 @@ internal sealed record LaunchOutcome(string Text, bool CloseQuietly = false, int
 internal static class LaunchFlow
 {
     internal static async Task<LaunchOutcome> Run(Form window, LabProfile profile, IProgress<string> progress,
-        CancellationToken token, bool trayMode = false, Action<bool>? onQueueChanged = null)
+        ObservationLifetime lifetime, bool trayMode = false, Action<bool>? onQueueChanged = null)
     {
+        var token = lifetime.Token;
         ManagedSession.RequireDesktop(profile);
         using var slot = new LaunchSlot(profile.LaunchScope);
         var admission = slot.Enter(requestReopen: true);
@@ -72,6 +73,12 @@ internal static class LaunchFlow
         {
             session.Trace("paused " + ex.GetType().Name);
             return new("本次会话已暂停：" + ex.Message, ExitCode: 1);
+        }
+
+        finally
+        {
+            // The worker has returned, including when a cancelled prompt returned false.
+            if (lifetime.StopEvent is { } stop) session.Trace(stop);
         }
 
         Task<bool> ConfirmExit(bool preserving)

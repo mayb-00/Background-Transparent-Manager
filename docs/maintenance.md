@@ -28,6 +28,8 @@
 
 授权宿主机构建的会话事件保存在本地 `%LOCALAPPDATA%\BTM\Sessions`。日志从同意启动后进入 `Run` 才开始，写入也可能失败。**没有日志不能证明没有点击，末尾缺少复查不能当作已清零。**
 
+新构建的 `observation-stop-request` 由 [ObservationLifetime](../src/BTM.App/ObservationLifetime.cs) 保留首次取消来源：`tray-menu`（托盘停止）、`main-window`（主窗用户关闭路径）、`host-closing`（其他窗体关闭）、`disposing`（释放）。会话工作返回后才尝试写入已启用的本地日志。该条记录仅表示停止请求，不代表应用已退出、清理完成或授权；进程异常中断可能没有尾记录。旧版本不会补写。
+
 1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
 2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。
 3. `residual … close-requested` 只表示已发出请求；`exited-after-request` 和 `forced` 分开统计。`verified cleaned=… remaining=…` 才是最后一次快照。`paused` 或重开中止后需要重新读取现场，不补执行旧动作。
@@ -48,5 +50,5 @@ dotnet test BTM.slnx -c Release --no-build
 python -m unittest discover -s tests -v
 ```
 
-3. `Case` 只筛选已标记的自动测试，零匹配不算通过。`STOP-02` 暂无专项自动用例；其他编号也不表示整条交互已被覆盖。修改最窄的责任点，同时补正常与拒绝路径。测试中使用合成身份、临时目录、模拟动作，不能操作已安装应用。通过不代表桌面体验通过。
+3. `Case` 只筛选已标记的自动测试，零匹配不算通过。`STOP-02` 仅有关闭来源分类测试；任何编号都不表示整条交互已被覆盖。修改最窄的责任点，同时补正常与拒绝路径。测试中使用合成身份、临时目录、模拟动作，不能操作已安装应用。通过不代表桌面体验通过。
 4. 仅对受影响行为做授权实测，另记录恢复结果。当前使用的本机包、Git 提交、CI 通过三者分别核对。公共仓库只存脱敏结论与合成用例，不提交真实规则、原始日志、用户目录、机器标识或恢复包。
