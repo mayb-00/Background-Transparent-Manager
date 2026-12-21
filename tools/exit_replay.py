@@ -54,6 +54,17 @@ def rounds(lines):
     for line in lines:
         timestamp, _, event = line.strip().partition(' ')
         key = event.partition(' ')[0]
+        if key == 'lock-timing':
+            match = re.fullmatch(r'lock-timing waitMs=([0-9]{1,5}) recheckMs=([0-9]{1,5})', event)
+            valid = (match and current.get('resume') == 'continued' and 'lock_times' not in current
+                     and 'exit' not in current and 'stop' not in current)
+            try:
+                valid = valid and datetime.fromisoformat(timestamp) >= current['resume_time']
+            except (ValueError, TypeError):
+                valid = False
+            values = tuple(map(int, match.groups())) if valid else None
+            current['lock_times'] = values if values and sum(values) < 60000 else None
+            continue
         if key == 'lock-resume':
             step = event.partition(' ')[2]
             last = current.get('resume')
@@ -162,7 +173,7 @@ def replay(folder, code=None, labels=None):
     signals, scores, outcomes = Counter(), Counter(), Counter()
     windows, stops, verification = Counter(), Counter(), Counter()
     probes, resumes, labelled_signals = Counter(), Counter(), Counter()
-    durations = {name: [] for name in STAGES}
+    durations = {name: [] for name in (*STAGES, 'lock_to_unlock', 'unlock_to_resume')}
     seen = set()
     files = prompts = unreadable = 0
     for file in folder.glob('*.log'):
@@ -186,7 +197,12 @@ def replay(folder, code=None, labels=None):
             if 'stop' in events:
                 stops[events['stop']] += 1
             if 'resume' in events:
-                resumes['unknown' if 'invalid' in events or 'probe' in events else events['resume']] += 1
+                state = 'unknown' if 'invalid' in events or 'probe' in events else events['resume']
+                resumes[state] += 1
+                if state == 'continued' and events.get('lock_times'):
+                    wait, recheck = events['lock_times']
+                    durations['lock_to_unlock'].append(wait)
+                    durations['unlock_to_resume'].append(recheck)
             if 'probe' in events:
                 valid = 'resume' not in events and events.get('stop') == 'session-lock' and not any(k in events for k in (
                     'invalid', 'exit', 'exit-confirm-shown', 'exit-confirmed', 'verification'))

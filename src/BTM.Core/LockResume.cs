@@ -9,7 +9,7 @@ public sealed class LockResume
     private enum Phase { Initial, Armed, Paused, Checking, Resumed, Closed }
     private readonly object sync = new();
     private readonly TaskCompletionSource paused = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource unlocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<TimeSpan> unlocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Stopwatch elapsed = new();
     private Phase phase;
     private Task? exit;
@@ -31,7 +31,7 @@ public sealed class LockResume
     {
         lock (sync)
         {
-            if (phase == Phase.Paused) unlocked.TrySetResult();
+            if (phase == Phase.Paused) unlocked.TrySetResult(elapsed.Elapsed);
         }
     }
 
@@ -64,6 +64,7 @@ public sealed class LockResume
             }
             trace("lock-resume paused");
             string failure = "interrupted";
+            TimeSpan checkedAt = default;
             try
             {
                 var remaining = limit - elapsed.Elapsed;
@@ -77,8 +78,9 @@ public sealed class LockResume
                 else lock (sync)
                 {
                     token.ThrowIfCancellationRequested();
+                    checkedAt = elapsed.Elapsed;
                     if (firstExit.IsCompleted) failure = "pair-ended";
-                    else if (elapsed.Elapsed >= limit) failure = "timeout";
+                    else if (checkedAt >= limit) failure = "timeout";
                     else phase = Phase.Resumed;
                 }
             }
@@ -91,7 +93,12 @@ public sealed class LockResume
                 trace("lock-resume " + failure);
                 throw new OperationCanceledException(token);
             }
+            // Record only a successful transition. First unlock notification wins;
+            // the second interval includes worker scheduling and all read-only checks.
+            var wait = await unlocked.Task.ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             trace("lock-resume continued");
+            trace(FormattableString.Invariant($"lock-timing waitMs={(long)wait.TotalMilliseconds} recheckMs={(long)(checkedAt - wait).TotalMilliseconds}"));
             await firstExit.WaitAsync(token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             return true;

@@ -78,6 +78,23 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(result['pair_only_baseline'], {'unlabelled': 6})
         self.assertNotIn('private-value', json.dumps(result))
 
+    def test_only_complete_successful_resume_has_split_timings(self):
+        prefix = ('main-start', 'tray-observed', 'lock-resume armed', 'lock-resume paused')
+        continued = 'lock-resume continued'
+        sample = 'lock-timing waitMs=40410 recheckMs=650'
+        self.log('a', *prefix, continued, sample, 'exit main=0 tray=0 deltaMs=202', 'preserved-only remaining=2')
+        self.log('b', *prefix, continued)  # old format: do not guess from wall-clock timestamps
+        self.log('c', *prefix, sample, continued)
+        self.log('d', *prefix, continued, sample, sample)
+        self.log('e', *prefix, continued, 'lock-timing waitMs=59999 recheckMs=1')
+        self.log('f', *prefix, 'lock-resume mismatch', sample)
+        self.log('1', *prefix, continued, 'lock-timing waitMs=45000')
+        result = replay(self.folder)
+        self.assertEqual(result['timing_ms']['lock_to_unlock'], {'samples': 1, 'median': 40410})
+        self.assertEqual(result['timing_ms']['unlock_to_resume'], {'samples': 1, 'median': 650})
+        self.assertEqual(result['observed_events'], {'preserved_only': 1})
+        self.assertEqual(result['verification'], {'not_recorded': 7})
+
     def test_resume_requires_ordered_evidence_and_is_not_cleanup_or_intent(self):
         prefix = ('main-start', 'tray-observed', 'lock-resume armed', 'lock-resume paused')
         for i, result in enumerate(['continued', 'pair-ended', 'timeout', 'unavailable', 'mismatch', 'interrupted']):

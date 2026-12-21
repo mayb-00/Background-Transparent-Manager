@@ -47,6 +47,26 @@ public sealed class LockResumeTests
     }
 
     [Fact]
+    public async Task OnlySuccessfulResumeReportsOneSplitEvenAfterDuplicateUnlock()
+    {
+        var gate = new LockResume();
+        var exit = Signal();
+        var events = new List<string>();
+        var wait = gate.WaitForExit(exit.Task, () => true, step =>
+        {
+            events.Add(step);
+            if (step == "lock-resume continued") exit.SetResult();
+        }, default);
+        Assert.True(gate.TryPause());
+        gate.Unlock();
+        gate.Unlock();
+        Assert.True(await wait.WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Equal(4, events.Count);
+        Assert.Equal("lock-resume continued", events[2]);
+        Assert.Matches(@"^lock-timing waitMs=[0-9]{1,5} recheckMs=[0-9]{1,5}$", events[3]);
+    }
+
+    [Fact]
     public async Task OrdinaryExitDoesNotCallVerifierOrArmAnotherRound()
     {
         var gate = new LockResume();
@@ -84,6 +104,7 @@ public sealed class LockResumeTests
         gate.Unlock();
         Assert.False(gate.TryPause());
         Assert.DoesNotContain("lock-resume continued", events);
+        Assert.DoesNotContain(events, x => x.StartsWith("lock-timing", StringComparison.Ordinal));
         if (mode != "cancelled") Assert.True(gate.StoppedOnLock);
     }
 

@@ -55,7 +55,7 @@ P2.9：重复请求拒绝后立即返回 1，不等于启动成功。先看 `Lau
 
 P2.10 实验版锁屏后短时仍见 BTM：查 `LaunchFlow` 是否启用 `ObserveLockPair`，再查 `SessionBoundary` → `LockProbe.Record` → `ManagedSession.SameLockedPair`。等待解锁上限 60 秒，不是常驻服务。`lock-probe` 只读诊断不能代替 `verified`。离线 `lock_probes.not_recorded` 包含旧版及不适用的锁屏；重复、缺少配对观察或对应停止记录等记 `unknown`。回归 `LockProbeTests`、`test_exit_replay.py`。
 
-P2.10-B 另查 `SessionBoundary` → `LockResume.WaitForExit` → `HostScope.VerifyActive` 与 `ManagedSession.CaptureBaseline/ActivePair`。回放 `lock_resume` 仅统计每轮最后一个有效阶段：`armed` 仅已具备条件，`paused` 仅已暂停，均非成功；`continued` 只代表继续等待退出。`not-armed` 表示基线不足；`pair-ended`、`timeout`、`mismatch`、`unavailable`、`interrupted` 均不可接续。乱序或重复记 `unknown`；取消可能先结束等待，应结合停止来源。检查 `LockResumeTests` 及 `test_exit_replay.py`，不要将只读 `lock_probes` 混作接续。
+P2.10-B 另查 `SessionBoundary` → `LockResume.WaitForExit` → `HostScope.VerifyActive` 与 `ManagedSession.CaptureBaseline/ActivePair`。回放 `lock_resume` 仅统计每轮最后一个有效阶段：`armed` 仅已具备条件，`paused` 仅已暂停，均非成功；`continued` 只代表继续等待退出。`not-armed` 表示基线不足；`pair-ended`、`timeout`、`mismatch`、`unavailable`、`interrupted` 均不可接续。乱序或重复记 `unknown`；取消可能先结束等待，应结合停止来源。检查 `LockResumeTests` 及 `test_exit_replay.py`，不要将只读 `lock_probes` 混作接续。P2.10-C 起看 `timing_ms.lock_to_unlock` 和 `unlock_to_resume`，仅当接续成功且有完整、唯一、顺序正确的分段记录时纳入。旧日志不拆分，零样本不代表耗时为零。
 
 1. `session-request` → `main-start` → `tray-observed`：分别是已进入启动流程、创建主进程、确认托盘，不代表首帧已可用。
 2. `exit main=… tray=… deltaMs=…` → `exit-confirm-request` → `exit-confirm-shown` → `exit-confirmed` 或 `exit-unconfirmed`。`deltaMs` 是主程序退出时间减托盘退出时间，不是用户点击耗时。`exit-timeout` 表示未在观察窗口内等到双方结束。
