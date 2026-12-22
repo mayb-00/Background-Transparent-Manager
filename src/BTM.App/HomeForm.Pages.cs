@@ -42,6 +42,7 @@ internal sealed partial class HomeForm
             {
                 ActionButton(body, "应用中心", x, y + 64, 120, 36, () => OpenCenter(null), true);
                 ActionButton(body, "体验离线演示", x + 130, y + 64, 142, 36, () => new HomeForm(true).Show(this));
+                ActionButton(body, "使用指引", x + 284, y + 64, 120, 36, Guide);
             }
             return;
         }
@@ -127,7 +128,13 @@ internal sealed partial class HomeForm
             Caption(body, $"{card.Components.Length} 个登记程序   ·   {card.Services.Length} 项服务声明   ·   后台角色 {Memory(t.Point)}", x + 162, y + 10, w - 162, 33, 13, Muted);
             Caption(body, $"{card.Publisher}   /   {card.Main}   /   " + string.Join("、", card.Components.Select(c => c.Label)), x, y + 49, w, 34, 14, Muted);
             RuleLine(body, x, y + 95, w);
-            Caption(body, demo ? "模拟行为摘要" : "本版行为摘要", x, y + 103, w, 38, 22, Ink, false, Song);
+            Caption(body, demo ? "模拟行为摘要" : "本版行为摘要", x, y + 103, w - 175, 38, 22, Ink, false, Song);
+            ActionButton(body, "行为档案与建议", x + w - 158, y + 103, 158, 36, () =>
+            {
+                var goal = demo ? UsageGoal.Observe : StudyLibrary.Goal(card);
+                StudyReport.Display(this, "行为档案 · 只读", StudyReport.Describe(card,
+                    items.Select(item => item.Card).OfType<StudyRule>(), t.Point, t.Facts, null, goal, demo));
+            }).Enabled = !loading;
             Caption(body, t.Facts.Summary, x, y + 147, w, 38, 14, Ink);
             Caption(body, t.Advice, x, y + 190, w, 32, 15, t.Attention ? Amber : Accent, true);
             Caption(body, "只读建议不改变权限。按版本累计需在应用中心选择「应用 → 保存本轮行为摘要」。", x, y + 233, w, 46, 13, Muted);
@@ -169,6 +176,31 @@ internal sealed partial class HomeForm
         Place(body, list, x, y + 57, w, height - 80);
     }
 
+    private bool checking;
+    private async Task Precheck()
+    {
+        if (checking || demo || IsDisposed) return;
+        checking = true;
+        Draw();
+        try
+        {
+            var report = await Task.Run(Readiness.Inspect);
+            if (!IsDisposed) StudyReport.Display(this, "自检、迁移与移除前核对 · 只读", report.Report());
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            if (!IsDisposed) Warn("自检未完成，请保留原部署和恢复包。");
+        }
+        finally { checking = false; if (!IsDisposed) Draw(); }
+    }
+    private void Guide() => StudyReport.Display(this, "使用指引 · 不修改设置", string.Join(Environment.NewLine,
+        "第一步　了解应用", "在应用中心查看离线演示。选择已签名主程序生成候选，并核对版本、路径和签名者。", "",
+        "第二步　观察一次正常使用", "选中卡片，从观察菜单选择从空闲开始跟随。看到就绪后，通过原来的方式打开应用。",
+        "没有启动拦截，也没有自动清理。可随时停止抽样。", "",
+        "第三步　看懂结果", "应用列表 → 详情 → 行为档案与建议。快照不能证明意图，未知时先核对。",
+        "应用中心 → 跟随目标，可选择保持可用、等待任务或核对用后后台。只影响单卡跟随停止时机。", "",
+        "管理和恢复", "只有授权构建具备管理能力。暂停使用管家可停止当前观察，不等于解除已有自启限制。",
+        "需要迁移或卸载时，先做只读自检，保留原授权版与恢复包。"));
     private void DrawSettings(int x, int y, int w)
     {
         var native = items.FirstOrDefault(t => t.Native);
@@ -182,6 +214,9 @@ internal sealed partial class HomeForm
         Caption(body, "启动方式与权限", x, y + 219, w, 38, 24, Ink, false, Song);
         Caption(body, "受管应用：从首页启动，或在管理详情中创建个人桌面和开始菜单快捷方式。\n只读应用：选择「跟随使用」后照常打开软件。仅观察本次使用，不修改原快捷方式。", x, y + 270, w, 79, 14, Muted);
         ActionButton(body, "管理详情", x, y + 364, 122, 36, OpenDetails).Enabled = demo || native != null || HasRule();
+        ActionButton(body, "使用指引", x + w - 291, y + 364, 105, 36, Guide);
+        if (!demo) ActionButton(body, checking ? "核对中…" : "自检与恢复指引", x + w - 175, y + 364, 175, 36,
+            async () => await Precheck()).Enabled = !checking;
         if (!demo && LabProfile.Current == null) ActionButton(body, "打开只读规则…", x + 136, y + 364, 155, 36, () => { var r = RulePicker.Choose(this); if (r != null) OpenDetails(r); });
     }
 

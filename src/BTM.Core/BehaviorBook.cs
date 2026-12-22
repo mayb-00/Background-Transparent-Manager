@@ -33,7 +33,8 @@ public sealed class BehaviorBook
     private bool active, seen;
     private string? version;
     public BehaviorFacts Facts { get; private set; } = new();
-    public void Reset() { version = null; last = candidate = null; active = seen = false; Facts = new(); }
+    public void BreakContinuity() { last = candidate = null; active = seen = false; }
+    public void Reset() { version = null; BreakContinuity(); Facts = new(); }
     public void Add(StudyPoint point)
     {
         if (last != null && point.At <= last.At) return;

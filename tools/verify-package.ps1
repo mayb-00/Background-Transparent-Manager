@@ -2,11 +2,16 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$DirectoryName,
-    [switch]$PublicZip
+    [switch]$PublicZip,
+    [string]$PackageRoot,
+    [string]$ManifestSha256
 )
 $ErrorActionPreference = 'Stop'
+if (!$PSBoundParameters.ContainsKey('PackageRoot')) { $PackageRoot = Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts' }
 if ($DirectoryName -notmatch '^[A-Za-z0-9_-][A-Za-z0-9_.-]*[A-Za-z0-9_-]$') { throw 'Expected a simple package name.' }
-$root = Join-Path (Split-Path $PSScriptRoot -Parent) 'artifacts'
+if ($PackageRoot -notmatch '^[A-Za-z]:[\\/]') { throw 'Use an absolute local package root.' }
+$root = [IO.Path]::GetFullPath($PackageRoot)
+if ([IO.DriveInfo]::new([IO.Path]::GetPathRoot($root)).DriveType -ne [IO.DriveType]::Fixed) { throw 'Use a fixed local drive.' }
 $dir = Join-Path $root $DirectoryName
 $manifest = "$dir.sha256"
 $archive = "$dir.zip"
@@ -19,11 +24,19 @@ function Read-Tree($folder) {
         if ($item.PSIsContainer) { Read-Tree $item.FullName } else { $item }
     }
 }
-Assert-Plain (Get-Item -LiteralPath $root -Force)
+for ($parent = [IO.DirectoryInfo]::new($root); $parent; $parent = $parent.Parent) { Assert-Plain $parent }
 Assert-Plain (Get-Item -LiteralPath $dir -Force)
 Assert-Plain (Get-Item -LiteralPath $manifest -Force)
 $entries = @{}
-foreach ($line in [IO.File]::ReadAllLines($manifest)) {
+$bytes = [IO.File]::ReadAllBytes($manifest)
+if ($PSBoundParameters.ContainsKey('ManifestSha256')) {
+    $buffer = [IO.MemoryStream]::new($bytes, $false)
+    try { $digest = (Get-FileHash -InputStream $buffer -Algorithm SHA256).Hash }
+    finally { $buffer.Dispose() }
+    if ($ManifestSha256 -notmatch '^[A-Fa-f0-9]{64}$' -or $digest -ne $ManifestSha256) { throw 'Untrusted manifest.' }
+}
+$text = [Text.UTF8Encoding]::new($false, $true).GetString($bytes).TrimStart([char]0xfeff).TrimEnd([char[]]"`r`n")
+foreach ($line in ($text -split '\r?\n')) {
     if ($line -cnotmatch '^([a-f0-9]{64})  (.+)$') { throw 'Malformed manifest.' }
     $name = $Matches[2]
     if ($entries.ContainsKey($name)) { throw 'Duplicate manifest path.' }
@@ -50,6 +63,7 @@ if ($PublicZip) {
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
         foreach ($entry in $zip.Entries) {
+            if ((($entry.ExternalAttributes -shr 16) -band 0xf000) -eq 0xa000 -or ($entry.ExternalAttributes -band 0x400)) { throw 'Unexpected ZIP link.' }
             $name = $entry.FullName.Replace('\','/')
             if (!$files.ContainsKey($name) -or $entry.Length -ne $files[$name]) { throw 'Unexpected or duplicate ZIP entry.' }
             $stream = $entry.Open()

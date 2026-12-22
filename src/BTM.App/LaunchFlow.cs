@@ -59,8 +59,7 @@ internal static class LaunchFlow
 
         var session = new ManagedSession(profile)
         {
-            SharedConflict = profile.Host == null ? null : () => StudyLibrary.Load().Any(pair =>
-                pair.Rule.Conflicts(profile.Rule, profile.Session, profile.Version))
+            SharedConflict = profile.Host == null ? null : () => StudyLibrary.Veto(profile.Rule, profile.Session, profile.Version)
         };
         bool initialRequest = trayMode && !queued && !reopening;
         string? saveKeep = null, saveSelection = null;

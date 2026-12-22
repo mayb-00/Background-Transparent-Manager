@@ -21,7 +21,7 @@ class PackageTests(unittest.TestCase):
         shutil.copyfile(Path(__file__).resolve().parents[1] / 'tools' / self.script.name, self.script)
         self.files = {name: name.encode() for name in ('BTM.exe', 'BTM.dll', 'BTM.Core.dll', 'README.txt', 'LICENSE', 'nested/sample')}
 
-    def verify(self, expected, extra=None, archived=None, missing=None):
+    def verify(self, expected, extra=None, archived=None, missing=None, pin=None, link=False):
         manifest = []
         for name, data in self.files.items():
             file = self.package / name
@@ -34,17 +34,36 @@ class PackageTests(unittest.TestCase):
             (self.package / extra).write_bytes(b'unlisted')
         with zipfile.ZipFile(self.package.with_suffix('.zip'), 'w') as archive:
             for name, data in (self.files if archived is None else archived).items():
-                archive.writestr(name, data)
+                if link and name == 'BTM.dll':
+                    entry = zipfile.ZipInfo(name)
+                    entry.create_system = 3
+                    entry.external_attr = 0o120777 << 16
+                    archive.writestr(entry, data)
+                else:
+                    archive.writestr(name, data)
+        options = []
+        if pin is not None:
+            digest = hashlib.sha256(self.package.with_suffix('.sha256').read_bytes()).hexdigest()
+            options = ['-PackageRoot', self.package.parent, '-ManifestSha256', digest if pin else '0' * 64]
         # A pwsh parent (including Actions) can export a Core-only module path.
         # Let Windows PowerShell discover its own built-in commands instead.
         env = {k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'}
         result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                                 self.script, '-DirectoryName', 'Sample', '-PublicZip'], capture_output=True, timeout=25, env=env)
+                                 self.script, '-DirectoryName', 'Sample', '-PublicZip', *options], capture_output=True, timeout=25, env=env)
         self.assertNotIn(b'CommandNotFoundException', result.stderr)
         self.assertEqual(expected, result.returncode == 0, result.stderr)
 
     def test_valid_without_executing_dummy_exe(self):
         self.verify(True)
+
+    def test_detached_verification(self):
+        self.verify(True, pin=True)
+
+    def test_untrusted_manifest(self):
+        self.verify(False, pin=False)
+
+    def test_link_metadata(self):
+        self.verify(False, link=True)
 
     def test_extra_file(self):
         self.verify(False, extra='stray.txt')

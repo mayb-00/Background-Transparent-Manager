@@ -577,7 +577,7 @@ internal sealed class ManagedSession(LabProfile profile)
         }
         EnsureNotReopened();
         if (owned.Count == 0) return new("没有可归属到本次会话的已知残留，未清理。");
-        if (SharedConflict?.Invoke() == true) throw new InvalidOperationException("另一应用也声明了所用组件，已跳过清理。请核对知识卡。");
+        if (SharedConflict?.Invoke() == true) throw new InvalidOperationException("存在共享声明或知识库无法完整核验，已跳过清理。请核对知识卡。");
         if (profile.Host != null && profile.LaunchId != null && profile.Session.AllowContinuousReopen &&
             ContinuousReopen.CanOffer(profile.Session, kept.Length, pending, owned.Select(c => c.Identity).ToArray()))
         {

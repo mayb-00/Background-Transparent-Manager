@@ -34,7 +34,7 @@ public sealed record Rule(int Schema, string DisplayName, string Signer, string 
         return rule;
     }
 
-    private static void CheckKeys(JsonElement element)
+    internal static void CheckKeys(JsonElement element)
     {
         if (element.ValueKind == JsonValueKind.Array)
             foreach (var child in element.EnumerateArray()) CheckKeys(child);

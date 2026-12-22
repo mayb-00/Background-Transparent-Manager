@@ -14,6 +14,7 @@ internal sealed class StudyCenter : Form
         internal readonly StudySeries Series = new();
         internal ActivationWindow? Arrival;
         internal BehaviorFacts? Saved;
+        internal UsageGoal Goal;
         internal ListViewItem Row = new(name);
     }
     private readonly List<Target> targets = [];
@@ -32,6 +33,8 @@ internal sealed class StudyCenter : Form
     private bool busy;
     private LoginGuard? guard;
     private Target? followOnce;
+    private Target[]? paused;
+    private readonly ToolStripMenuItem pause = new("暂停只读抽样") { ShortcutKeys = Keys.F8 };
     private readonly Button cancelGuard = new() { Dock = DockStyle.Bottom, Text = "限时维护中 · 立即停止维护", Height = 44, Visible = false };
     private readonly LabProfile? profile;
     private readonly bool demo;
@@ -134,23 +137,54 @@ internal sealed class StudyCenter : Form
             if (pick.ShowDialog(this) == DialogResult.OK) Review(StudyInventory.Generate(pick.FileName, Path.GetFileNameWithoutExtension(pick.FileName)));
         });
         Command(catalog, "从当前运行实例补充子组件…", () => Review(StudyDiscovery.Expand(Card())));
+        Command(catalog, "签名复核并预览版本更新…", () => Review(StudyInventory.RefreshVersion(Card())));
+        Command(catalog, "查看行为档案与待核实项…", () =>
+        {
+            var card = Card();
+            var target = Current!;
+            StudyReport.Display(this, "行为档案 · 只读", StudyReport.Describe(card, targets.Select(t => t.Card).OfType<StudyRule>(),
+                target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, false));
+        });
         Command(catalog, "导入 / 更新只读知识卡…", Import);
         Command(catalog, "导出选中知识卡…", Export);
         Command(catalog, "回退到上一份知识卡…", () => Review(StudyLibrary.Previous(Card()) ?? throw new InvalidOperationException("没有可用的旧版本。")));
         Command(catalog, "忘记选中知识卡…", () =>
         {
             var card = Card();
+            if (timer.Enabled || paused != null) throw new InvalidOperationException("请先停止抽样再移除知识卡。");
             if (!Yes("删除此应用的本地知识卡、上一版、观察偏好和反馈计数？不改变应用或启动配置。")) return;
             StudyLibrary.Forget(card);
             Remove(Current!);
         });
+        var goals = MenuGroup("跟随目标");
+        foreach (var goal in Enum.GetValues<UsageGoal>())
+            Command(goals, StudyReport.GoalName(goal) + "…", () => ChangeGoal(goal));
         var watch = MenuGroup("观察");
+        watch.DropDownItems.Add("从空闲开始跟随选中卡（不限打开方式）", null, async (_, _) =>
+        {
+            if (busy || paused != null || timer.Enabled || Current is not { Card: not null } target) return;
+            foreach (var t in targets) t.Row.Checked = t == target;
+            followOnce = target;
+            target.Series.BreakContinuity();
+            await Sample();
+            if (IsDisposed) return;
+            if (followOnce != target || target.Series.Last is not { State: RuntimeState.Absent } before ||
+                before.Version != target.Card.Version || string.IsNullOrWhiteSpace(before.Version) || before.Version == "未知")
+            {
+                Stop(); message.Text = "未建立版本一致的空闲基线，不跟随。可使用普通只读抽样。"; return;
+            }
+            elapsed.Restart(); timer.Start();
+            message.Text = "已就绪 · 现在请照常打开应用。只观察进程出现，不接管或推断具体打开方式。";
+        });
         watch.DropDownItems.Add("检查勾选应用", null, async (_, _) => await Sample());
         watch.DropDownItems.Add("每 5 秒抽样，最多 30 分钟", null, async (_, _) =>
         {
-            if (busy || timer.Enabled || Checked.Length == 0) return;
+            if (busy || paused != null || timer.Enabled || Checked.Length == 0) return;
+            foreach (var t in Checked) t.Series.BreakContinuity();
             elapsed.Restart(); timer.Start(); await Sample();
         });
+        watch.DropDownItems.Add(pause);
+        pause.Click += async (_, _) => await TogglePause();
         Command(watch, "停止抽样", Stop);
         Command(watch, "记住各卡的勾选状态", () =>
         {
@@ -165,7 +199,7 @@ internal sealed class StudyCenter : Form
             int source = i;
             follow.DropDownItems.Add(labels[i] + "…", null, async (_, _) =>
             {
-                if (busy || Current is not { Installed: null } target) return;
+                if (busy || paused != null || Current is not { Installed: null } target) return;
                 try
                 {
                     if (targets.Any(t => t.Arrival != null))
@@ -208,7 +242,7 @@ internal sealed class StudyCenter : Form
             Command(manage, "批量限制 / 恢复登录项…", () => LoginBatch.Show(this, profile));
             Command(manage, "限时维护当前用户登录项…", () =>
             {
-                if (guard != null) return;
+                if (guard != null || paused != null) return;
                 if (!Yes($"仅限 {profile.Rule.DisplayName} 在本次管理事务内的当前用户登录项。\n\n未来最多 30 分钟内，若应用已退出，原登录项连续两次与备份精确匹配，将自动重新移除一次，不另弹窗。不能判断回写者，期间请勿自行恢复该项。\n\n不会修改任务、服务或其他应用。关闭窗口、停止抽样、中断或冲突即撤销。是否授权？")) return;
                 guard = new LoginGuard(profile);
                 targets.Single(t => t.Native).Row.Checked = true;
@@ -219,6 +253,7 @@ internal sealed class StudyCenter : Form
         }
         timer.Tick += async (_, _) =>
         {
+            if (!timer.Enabled || paused != null) return;
             if (elapsed.Elapsed >= TimeSpan.FromMinutes(30)) { Stop(); return; }
             if (!busy) await Sample();
         };
@@ -339,6 +374,18 @@ internal sealed class StudyCenter : Form
         if (demo) return;
         Shown += async (_, _) => { elapsed.Restart(); timer.Start(); await Sample(); };
     }
+    private void ChangeGoal(UsageGoal goal)
+    {
+        var card = Card();
+        var t = Current!;
+        if (timer.Enabled || paused != null) throw new InvalidOperationException("请先停止当前抽样。");
+        var plan = ObservationPlan.For(card, ApplicationStudy.Describe(card, [], t.Series.Last), goal);
+        if (!Yes($"{card.Name} · {card.Version}\n{plan.Boundary}\n\n仅影响本版卡片的单卡跟随时长（上限 30 分钟），不改变启动或清理。保存到当前账户？")) return;
+        if (busy || timer.Enabled || paused != null || !targets.Contains(t)) return;
+        StudyLibrary.StoreGoal(card, t.Goal, goal);
+        t.Goal = goal;
+        Render();
+    }
     private void SaveFacts(bool clear)
     {
         var card = Card();
@@ -365,9 +412,36 @@ internal sealed class StudyCenter : Form
         guard = null;
         if (!IsDisposed) cancelGuard.Visible = false;
     }
+    private async Task TogglePause()
+    {
+        if (busy || demo) return;
+        if (paused == null)
+        {
+            if (!timer.Enabled || guard != null || targets.Any(t => t.Arrival != null))
+            {
+                message.Text = "仅可暂停普通只读抽样。维护和外部启动等待请直接停止。";
+                return;
+            }
+            paused = Checked;
+            timer.Stop(); // The original 30-minute wall-time limit keeps running.
+            foreach (var t in targets) t.Series.BreakContinuity();
+            pause.Text = "继续只读抽样";
+            message.Text = "已暂停 · F8 继续，原 30 分钟期限不延长。启动限制不变。";
+            Render();
+            return;
+        }
+        if (elapsed.Elapsed >= TimeSpan.FromMinutes(30) || !Checked.SequenceEqual(paused))
+        {
+            Stop(); message.Text = "原观察已到期或勾选已变化，请重新开始。"; return;
+        }
+        paused = null; pause.Text = "暂停只读抽样";
+        timer.Start(); await Sample();
+    }
     private void Stop()
     {
         EndGuard();
+        paused = null;
+        pause.Text = "暂停只读抽样";
         if (IsDisposed) return;
         CancelArrival("抽样已停止，外部启动观察已结束");
         followOnce = null;
@@ -381,6 +455,8 @@ internal sealed class StudyCenter : Form
         {
             try { t.Saved = StudyLibrary.Facts(t.Card); }
             catch (Exception e) when (e is not OutOfMemoryException) { t.Saved = null; }
+            try { t.Goal = StudyLibrary.Goal(t.Card); }
+            catch (Exception e) when (e is not OutOfMemoryException) { t.Series.Note(DateTimeOffset.Now, "无法读取观察目标，使用默认只读跟随。"); }
         }
         t.Row.Tag = t;
         t.Row.SubItems.AddRange([t.Native ? "授权应用" : t.Card != null ? "只读卡" : "安装记录", "—", "—"]);
@@ -426,7 +502,8 @@ internal sealed class StudyCenter : Form
         if (additions.Length > 0) diff += "\n" + string.Join("\n", additions.Take(8)) + (additions.Length > 8 ? "\n…" : "");
         if (!Yes($"{card.Name} · {card.Version}\n{card.Folder}\\{card.Main}\n签名者要求：{card.Publisher}\n{card.Components.Length} 个程序 / {card.Services.Length} 项服务声明\n{diff}\n\n请核对来源及候选主程序。将知识卡保存在当前账户，可回退一版。卡片只用于观察，不会授权任何处置。")) return;
         bool check = old?.Row.Checked ?? false;
-        StudyLibrary.Save(card, check);
+        if (busy || paused != null || timer.Enabled) throw new InvalidOperationException("请先停止观察再更新知识卡。");
+        StudyLibrary.Save(card, check, old?.Card);
         if (old != null) Remove(old);
         var added = new Target(card.Name, card);
         Add(added, check);
@@ -454,6 +531,7 @@ internal sealed class StudyCenter : Form
     }
     private Task Sample() => Work(async () =>
     {
+        if (paused != null) { message.Text = "已暂停，请按 F8 继续或停止本轮。"; return; }
         var active = Checked;
         if (guard != null && (!active.Any(t => t.Native) || guard.Cancelled)) { Stop(); return; }
         if (active.Length != 1 || active[0] != followOnce || guard != null || followOnce?.Arrival != null) followOnce = null;
@@ -466,6 +544,8 @@ internal sealed class StudyCenter : Form
             catch (Exception e) when (e is not OutOfMemoryException) { point = new(DateTimeOffset.Now, [], false, null, null); }
             if (IsDisposed) return;
             t.Series.Add(point);
+            if (followOnce == t && t.Card != null && (point.Version != t.Card.Version || point.Version == "未知"))
+                t.Series.Run.Interrupt();
             if (t.Arrival?.Observe(point) is string evidence)
             {
                 FinishArrival(t, point.At, evidence);
@@ -493,13 +573,15 @@ internal sealed class StudyCenter : Form
             t.Row.SubItems[3].Text = SizeText(point.Bytes);
         }
         Render();
-        if (followOnce is { } target && target.Series.Behavior.Facts.Empty > 0 && target.Series.Last?.State == RuntimeState.Absent)
+        if (followOnce is { } target && ObservationPlan.EndSingleFollow(target.Goal, target.Series.Run.Phase))
         {
+            var empty = target.Series.Run.Finished;
             Stop();
-            message.Text = "本次跟随结束 · 连续两次未见登记进程，已停止抽样。可从「应用」保存行为摘要。";
+            message.Text = empty ? "本次跟随结束 · 连续两次未见登记进程，已停止抽样。可从「应用」保存行为摘要。" :
+                "本次跟随结束 · 稳定仅后台，按目标停止抽样，没有关闭任何组件。";
             return;
         }
-        message.Text = $"{DateTime.Now:HH:mm:ss}  已检查 {active.Length} 项 · " + (followOnce != null ? "跟随使用中 · 请照常打开应用，确认归零后停止，最长 30 分钟" : timer.Enabled ? "抽样中，可随时停止" : "单次检查完成");
+        message.Text = $"{DateTime.Now:HH:mm:ss}  已检查 {active.Length} 项 · " + (followOnce != null ? $"跟随中 · {StudyReport.GoalName(followOnce.Goal)} · 请照常使用，最长 30 分钟" : timer.Enabled ? "抽样中，可随时停止" : "单次检查完成");
     });
     private static string SizeText(long? bytes) => bytes is long value ? $"{value / 1048576d:F1} MiB" : "—";
     private void Render()
@@ -517,6 +599,11 @@ internal sealed class StudyCenter : Form
         var lines = new List<string> { demo ? "模拟 · " + t.Name : t.Name, t.Native ? "应用内置清单 · 服务宿主不计入进程资源" : "只读知识卡 · 入口只统计本账户匹配的 Run 值", "" };
         if (t.Card is { } card)
         {
+            var plan = ObservationPlan.For(card, ApplicationStudy.Describe(card, targets.Select(q => q.Card).OfType<StudyRule>(),
+                s.Last, t.Saved, s.Behavior.Facts), t.Goal);
+            lines.Add(plan.Question);
+            lines.Add(plan.Boundary);
+            lines.Add(plan.Next);
             lines.AddRange(card.Components.Select(c => $"应用 → {c.Label} · {c.File}"));
             lines.AddRange(card.Services.Select(v => "声明依赖 → " + v));
             foreach (var other in targets.Where(q => q != t && q.Card != null && q.Card.Shares(card))) lines.Add("⚠ 可能与 " + other.Name + " 共享组件，勿单独处置");
@@ -526,6 +613,7 @@ internal sealed class StudyCenter : Form
             bool changed = !p.Complete || p.Version != (t.Card?.Version ?? profile?.Version) || string.IsNullOrWhiteSpace(p.Version) || p.Version == "未知";
             bool shared = t.Card is { } activeCard && targets.Any(q => q != t && q.Card != null && q.Card.Shares(activeCard));
             var facts = changed || t.Saved == null ? s.Behavior.Facts : t.Saved.Plus(s.Behavior.Facts);
+            lines.Add(StudyReport.Live(s.Run));
             lines.Add("\n行为建议 · " + facts.Advice(changed, shared));
             lines.Add((t.Saved != null && !changed ? "已存与本轮 · " : "本轮 · ") + facts.Summary);
             if (p.Version != (t.Card?.Version ?? profile?.Version)) lines.Add("版本变化或未确认，需重新核对规则。");

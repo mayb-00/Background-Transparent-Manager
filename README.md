@@ -5,7 +5,11 @@
 
 [中文](./README.md) · [English](./README.en.md) · [项目方案](./docs/roadmap.md) · [检修索引](./docs/maintenance.md) · [用户行为与验收](./docs/session-cases.md) · [M1 只读扫描](./docs/m1.md) · [M2 启动管理](./docs/m2.md) · [M3 按需运行](./docs/m3.md) · [新应用接入](./docs/onboarding.md)
 
-**0.10 桌面预览版 · [见微设计与读图说明](docs/folio.md) · [使用说明](docs/usage.md) · [五阶段 36 项能力和限制](docs/first-five.md)**　打开管家先看概览，按 F5 更新。公开版可直接体验演示或加载本地规则只读扫描；受管启动、配置恢复和本机近期记录仅在相应授权构建中提供。未配置规则时不会用示例冒充真实扫描。
+**0.11 桌面预览版 · [应用理解与适配验证](docs/field-guide.md) · [开发 SOP](docs/workflow.md)**
+
+只读卡现在能分别查看声明、快照、关系线索和本版行为摘要。可按卡设置跟随目标，按 F8 暂停普通抽样，迁移前运行只读自检。观察结果不授予清理权限。
+
+**[见微设计与读图说明](docs/folio.md) · [使用说明](docs/usage.md) · [五阶段 36 项能力和限制](docs/first-five.md)**　打开管家先看概览，按 F5 更新。公开版可直接体验演示或加载本地规则只读扫描；受管启动、配置恢复和本机近期记录仅在相应授权构建中提供。未配置规则时不会用示例冒充真实扫描。
 
 ![后台透明管家多应用首页（--home --example，虚构数据）](./docs/images/home.png)
 

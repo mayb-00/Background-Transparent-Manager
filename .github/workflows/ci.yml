@@ -23,11 +23,17 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Check tracked text integrity
+        run: python tools/workflow.py --all
+
       - name: Build solution including Windows app
         run: dotnet build BTM.slnx -c Release
 
       - name: Test (.NET)
         run: dotnet test BTM.slnx -c Release --no-build
+
+      - name: Replay application lifecycles with self-owned workers
+        run: dotnet run --project tests/BTM.FieldLab -c Release --no-build
 
       - name: Run Python Tests
         run: python -m unittest discover -s tests -v

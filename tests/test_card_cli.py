@@ -1,0 +1,48 @@
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = ROOT / 'src/BTM.App/bin/Release/net10.0-windows/BTM.exe'
+
+
+@unittest.skipUnless(os.name == 'nt' and APP.exists(), 'requires Windows Release build')
+class CardCommandTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(dir=ROOT)
+        self.addCleanup(folder.cleanup)
+        self.cards = []
+        for i in range(2):
+            path = Path(folder.name) / f'synthetic{i}.btmcard'
+            card = dict(Schema=1, Name='PrivateName', Folder=f'PrivateFolder{i}', Publisher='PrivateOrg', Version='PrivateBuild',
+                        Components=[dict(File='app.exe', Role='Main', Label='PrivateLabel')], Services=['PrivateService'])
+            path.write_text(json.dumps(card), encoding='utf-8')
+            self.cards.append(path)
+
+    def invoke(self, code, *args):
+        result = subprocess.run([APP, *args], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, code)
+        self.assertNotIn(b'Private', result.stdout)
+        self.assertNotIn(b'synthetic', result.stdout)
+        return json.loads(result.stdout) if result.stdout else None
+
+    def test_offline_overlap_no_raw_fields(self):
+        result = self.invoke(0, '--plan-cards', *self.cards)
+        self.assertFalse(result['local'])
+        self.assertEqual([1, 2], [r['index'] for r in result['results']])
+        for row in result['results']:
+            self.assertIsNone(row['processes'])
+            self.assertIn('SharedService', [e['Finding'] for e in row['Evidence']])
+
+    def test_reject_duplicate_or_bad_set_before_sampling(self):
+        self.assertEqual(self.invoke(1, '--study-cards', *self.cards, self.cards[0])['error'], 'invalid-card-set')
+        self.cards[1].write_text('{}', encoding='utf-8')
+        self.assertEqual(self.invoke(1, '--plan-cards', *self.cards)['error'], 'invalid-card-set')
+
+    def test_limit_and_mixed_modes(self):
+        self.assertEqual(self.invoke(2, '--plan-cards', *self.cards * 9)['error'], 'usage')
+        self.assertIsNone(self.invoke(2, '--readiness', '--plan-cards'))

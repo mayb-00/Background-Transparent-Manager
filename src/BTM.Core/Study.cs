@@ -21,7 +21,9 @@ public sealed record StudyRule(int Schema, string Name, string Folder, string Pu
     {
         if (bytes.Length is < 2 or > 65536) throw new InvalidDataException();
         if (bytes.StartsWith(System.Text.Encoding.UTF8.Preamble)) bytes = bytes[3..];
-        var data = JsonSerializer.Deserialize<StudyRule>(bytes, Options) ?? throw new InvalidDataException();
+        using var doc = JsonDocument.Parse(bytes.ToArray());
+        Rule.CheckKeys(doc.RootElement);
+        var data = doc.Deserialize<StudyRule>(Options) ?? throw new InvalidDataException();
         data.Validate();
         return data;
     }
@@ -87,6 +89,7 @@ public sealed record UsageSample(DateTimeOffset At, long? Bytes, long? Backgroun
 public sealed class StudySeries
 {
     public BehaviorBook Behavior { get; } = new();
+    public ObservationRun Run { get; } = new();
     private readonly Queue<string> events = new();
     private readonly Queue<UsageSample> memory = new();
     public IReadOnlyCollection<UsageSample> Samples => memory;
@@ -113,11 +116,22 @@ public sealed class StudySeries
         BaselineBackground = Last.BackgroundBytes;
         Note(Last.At, "设为对照基线");
     }
+    private bool disconnected;
+    public void BreakContinuity()
+    {
+        disconnected = true;
+        seen = false;
+        Run.Interrupt();
+        Behavior.BreakContinuity();
+        Cpu = BackgroundCpu = null;
+    }
     public void Add(StudyPoint next)
     {
-        var prior = Last;
-        if (prior != null && next.At <= prior.At) return;
+        var prior = disconnected ? null : Last;
+        if (prior != null && next.At <= prior.At) { BreakContinuity(); return; }
+        disconnected = false;
         Last = next;
+        Run.Add(next);
         Behavior.Add(next);
         if (memory.Count >= 45) memory.Dequeue();
         memory.Enqueue(new(next.At, next.Bytes, next.BackgroundBytes));

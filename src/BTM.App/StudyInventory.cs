@@ -114,7 +114,29 @@ internal static class StudyInventory
         }
         return count;
     }
-    internal static StudyPoint Read(StudyRule card)
+    // Refresh the identity of an existing read-only card, never infer a new
+    // component list or migrate permissions from a matching display name.
+    internal static string? CheckVersion(StudyRule card) => FileVersionInfo.GetVersionInfo(Path.Combine(Locate(card), card.Main)).FileVersion;
+    internal static StudyRule RefreshVersion(StudyRule card)
+    {
+        var folder = Locate(card);
+        var main = Path.Combine(folder, card.Main);
+        using var file = File.OpenRead(main);
+        if (!WindowsApi.SignedBy(main, card.Publisher)) throw new InvalidDataException();
+        var version = FileVersionInfo.GetVersionInfo(main).FileVersion;
+        if (string.IsNullOrWhiteSpace(version) || version == "未知" || version == card.Version)
+            throw new InvalidOperationException("未找到可更新的不同版本。");
+        foreach (var component in card.Components)
+        {
+            var path = Path.Combine(folder, component.File);
+            CheckPath(path);
+            if (!WindowsApi.SignedBy(path, card.Publisher)) throw new InvalidDataException();
+        }
+        var next = card with { Version = version };
+        next.Validate();
+        return next;
+    }
+    private static string Locate(StudyRule card)
     {
         card.Validate();
         var matches = new List<string>();
@@ -126,7 +148,11 @@ internal static class StudyInventory
             if (WindowsApi.SignedBy(path, card.Publisher)) matches.Add(root);
         }
         if (matches.Count != 1) throw new InvalidDataException("安装不唯一或无法核验签名。");
-        string folder = Path.Combine(matches[0], card.Folder);
+        return Path.Combine(matches[0], card.Folder);
+    }
+    internal static StudyPoint Read(StudyRule card)
+    {
+        string folder = Locate(card);
         string? version = FileVersionInfo.GetVersionInfo(Path.Combine(folder, card.Main)).FileVersion;
         var files = card.Components.ToDictionary(c => Path.Combine(folder, c.File), StringComparer.OrdinalIgnoreCase);
         bool complete = true;
