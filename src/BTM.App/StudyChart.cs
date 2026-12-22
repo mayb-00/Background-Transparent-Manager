@@ -11,7 +11,7 @@ internal sealed class StudyChart : Control
     internal StudyChart()
     {
         DoubleBuffered = true;
-        BackColor = Color.White;
+        BackColor = Color.FromArgb(250, 249, 243);
         Dock = DockStyle.Top;
         AccessibleName = "私有内存抽样列图，深色为后台角色，黄色为未知";
         MouseLeave += (_, _) => { hover = -1; tip.Hide(this); };
@@ -45,8 +45,8 @@ internal sealed class StudyChart : Control
         string peak = points.All(x => x.Bytes == null) ? "没有完整样本" : $"峰值 {high / 1048576d:F1} MiB · 深色为后台";
         TextRenderer.DrawText(e.Graphics, peak, Font,
             new Rectangle(Gap, Gap, w, Font.Height + 3), Color.FromArgb(35, 63, 73), TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
-        using var fill = new SolidBrush(Color.FromArgb(148, 215, 207));
-        using var bg = new SolidBrush(Color.FromArgb(15, 118, 110));
+        using var fill = new SolidBrush(Color.FromArgb(165, 193, 177));
+        using var bg = new SolidBrush(Color.FromArgb(35, 95, 84));
         using var missing = new SolidBrush(Color.FromArgb(214, 134, 37));
         e.Graphics.DrawLine(Pens.Gainsboro, Gap, bottom, Gap + w, bottom);
         for (int i = 0; i < points.Length; i++)

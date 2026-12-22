@@ -52,6 +52,10 @@
 !/src/*/*.cs
 !/src/*/*.csproj
 !/src/BTM.App/btm.ico
+!/src/BTM.App/Seed.png
+!/src/BTM.App/Ginkgo.png
+!/docs/folio.md
+!/docs/images/folio.png
 !/tests/BTM.Core.Tests/*.cs
 !/tests/BTM.Core.Tests/*.csproj
 !/samples/

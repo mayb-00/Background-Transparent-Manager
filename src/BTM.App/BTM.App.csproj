@@ -6,12 +6,14 @@
     <AssemblyName>BTM</AssemblyName>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>btm.ico</ApplicationIcon>
-    <Version>0.9.0</Version>
+    <Version>0.10.0</Version>
     <DefineConstants Condition="'$(HostDemoProfile)' != ''">$(DefineConstants);HOST_DEMO</DefineConstants>
     <Product>后台透明管家</Product>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../BTM.Core/BTM.Core.csproj" />
+    <EmbeddedResource Include="Seed.png" LogicalName="BTM.Seed.png" />
+    <EmbeddedResource Include="Ginkgo.png" LogicalName="BTM.Ginkgo.png" />
     <EmbeddedResource Condition="'$(HostDemoProfile)' != ''" Include="$(HostDemoProfile)" LogicalName="BTM.LabProfile.json" />
     <EmbeddedResource Condition="'$(LabProfile)' != ''" Include="$(LabProfile)" LogicalName="BTM.LabProfile.json" />
     <Content Include="../../samples/example.json" Link="samples/example.json" CopyToOutputDirectory="PreserveNewest" />

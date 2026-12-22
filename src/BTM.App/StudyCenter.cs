@@ -47,7 +47,9 @@ internal sealed class StudyCenter : Form
         Text = demo ? "BTM · 应用中心 · 模拟数据" : "BTM · 应用中心";
         Font = new Font("Microsoft YaHei UI", 10);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(241, 245, 249);
+        BackColor = Color.FromArgb(240, 239, 230);
+        apps.BackColor = detail.BackColor = Color.FromArgb(250, 249, 243);
+        apps.ForeColor = detail.ForeColor = Color.FromArgb(37, 47, 42);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
         ClientSize = new Size(1030, 615);
@@ -57,7 +59,7 @@ internal sealed class StudyCenter : Form
         panels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
         panels.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         panels.Controls.Add(apps, 0, 0);
-        var side = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, Padding = new Padding(12) };
+        var side = new Panel { Dock = DockStyle.Fill, BackColor = detail.BackColor, Padding = new Padding(12) };
         chart.Height = LogicalToDeviceUnits(120);
         side.Controls.AddRange([detail, chart]);
         panels.Controls.Add(side, 1, 0);

@@ -6,17 +6,17 @@ namespace BTM.App;
 internal sealed partial class MainForm : Form
 {
     private static readonly Color
-        PureWhite = Color.FromArgb(255, 255, 255),
-        SurfaceSubtle = Color.FromArgb(249, 250, 251),
-        HoverSurface = Color.FromArgb(248, 250, 252),
-        Ink = Color.FromArgb(17, 24, 39),
-        Muted = Color.FromArgb(107, 114, 128),
-        Border = Color.FromArgb(229, 231, 235),
-        RuleLine = Color.FromArgb(241, 245, 249),
-        Accent = Color.FromArgb(13, 148, 136),
-        AccentSoft = Color.FromArgb(236, 253, 245),
-        AccentInk = Color.FromArgb(15, 118, 110),
-        PrimaryDark = Color.FromArgb(15, 23, 42),
+        PureWhite = Color.FromArgb(250, 249, 243),
+        SurfaceSubtle = Color.FromArgb(240, 239, 230),
+        HoverSurface = Color.FromArgb(232, 238, 228),
+        Ink = Color.FromArgb(37, 47, 42),
+        Muted = Color.FromArgb(89, 99, 93),
+        Border = Color.FromArgb(199, 203, 191),
+        RuleLine = Color.FromArgb(222, 224, 213),
+        Accent = Color.FromArgb(35, 95, 84),
+        AccentSoft = Color.FromArgb(222, 232, 221),
+        AccentInk = Color.FromArgb(25, 81, 70),
+        PrimaryDark = Color.FromArgb(37, 47, 42),
         Amber = Color.FromArgb(180, 83, 9),
         AmberSoft = Color.FromArgb(254, 243, 199),
         NeutralSoft = Color.FromArgb(243, 244, 246);
@@ -106,7 +106,7 @@ internal sealed partial class MainForm : Form
         DoubleBuffered = true;
         StartPosition = FormStartPosition.CenterScreen;
         Icon = Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
-        logo.Image = Icon?.ToBitmap();
+        logo.Image = HomeArt.Load("Seed");
 
         LabelStyle(title, 18, Ink, true);
         title.Text = "后台透明管家";
