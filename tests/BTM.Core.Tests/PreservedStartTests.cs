@@ -14,6 +14,19 @@ public sealed class PreservedStartTests
     private static readonly PreservedInstance[] Both = [new(Widget, 120), new(Helper, 130)];
 
     [Fact]
+    public void StaggeredArrivalAllowsOnlyMonotoneVerifiedSets()
+    {
+        Assert.True(PreservedStart.ExtendsBaseline([], [], 2));
+        Assert.True(PreservedStart.ExtendsBaseline([], [Both[0]], 2));
+        Assert.True(PreservedStart.ExtendsBaseline([Both[0]], [Both[1], Both[0]], 2));
+        Assert.False(PreservedStart.ExtendsBaseline([Both[0]], [Both[1]], 2));
+        Assert.False(PreservedStart.ExtendsBaseline([Both[0]], [new(Widget, 121), Both[1]], 2));
+        Assert.False(PreservedStart.ExtendsBaseline([], [Both[0], Both[0]], 2));
+        Assert.False(PreservedStart.ExtendsBaseline([], Both, 1));
+        Assert.False(PreservedStart.ExtendsBaseline([], [], 0));
+    }
+
+    [Fact]
     public void LegacySessionProfilesDoNotOptInAndQueuedRequestsMustStillStartClean()
     {
         const string json = """

@@ -396,13 +396,14 @@ internal sealed class ManagedSession(LabProfile profile)
 
     // Exclusion and veto evidence only. Normal exit handling must independently
     // establish ownership, pin targets and obtain fresh consent even after a resume.
-    private sealed class LockBaseline(PreservedInstance[] items) : IDisposable
+    private sealed class LockBaseline : IDisposable
     {
+        internal PreservedInstance[] Items = [];
         internal readonly List<Process> Handles = [];
-        internal PreservedInstance[] Preview => [.. items];
-        internal bool Matches(PreservedInstance[] current) => ContinuousReopen.Matches(items, current) &&
-            Handles.Count == items.Length && Handles.All(p => !p.HasExited);
-        public void Dispose() { foreach (var p in Handles) p.Dispose(); }
+        internal PreservedInstance[] Preview => [.. Items];
+        internal bool Matches(PreservedInstance[] current) => ContinuousReopen.Matches(Items, current) &&
+            Handles.Count == Items.Length && Handles.All(p => !p.HasExited);
+        public void Dispose() { foreach (var p in Handles) p.Dispose(); Handles.Clear(); }
     }
 
     private PreservedInstance[] ActiveBackground(Process main, Process tray)
@@ -411,33 +412,45 @@ internal sealed class ManagedSession(LabProfile profile)
         return InspectBackground(scan with { Processes = scan.Processes.Where(p => p.Role == Role.Background).ToArray() });
     }
 
-    private LockBaseline? CaptureBaseline(Process main, Process tray, PreservedInstance[] kept)
+    private async Task<LockBaseline?> CaptureBaseline(Process main, Process tray, PreservedInstance[] kept,
+        LockBaseline pins, Task firstExit, CancellationToken token)
     {
-        LockBaseline? pins = null;
+        var clock = Stopwatch.StartNew();
+        var limit = TimeSpan.FromSeconds(8);
+        int expected = profile.Session.Residuals.Length;
         try
         {
-            var items = ActiveBackground(main, tray);
-            if (items.Length != profile.Session.Residuals.Length || !kept.All(items.Contains)) throw CannotKeep();
-            pins = new(items);
-            foreach (var item in items)
+            // Only retry a clean but incomplete inventory. Pin every arrival immediately.
+            foreach (int at in new[] { 500, 1500, 3000, 5000, 7250 })
             {
-                var p = Process.GetProcessById(item.Instance.Pid);
-                pins.Handles.Add(p);
-                _ = p.SafeHandle;
-                if (p.HasExited || p.StartTime.ToUniversalTime().Ticks != item.CreatedUtcTicks) throw CannotKeep();
-                if (kept.Contains(item)) continue;
-                _ = CommandLine(p.Id, out int parent);
-                if (item.CreatedUtcTicks < started.Ticks || (parent != main.Id && parent != tray.Id)) throw CannotKeep();
+                var delay = TimeSpan.FromMilliseconds(at) - clock.Elapsed;
+                if (delay > TimeSpan.Zero) await Task.WhenAny(firstExit, Task.Delay(delay, token));
+                token.ThrowIfCancellationRequested();
+                if (firstExit.IsCompleted || clock.Elapsed >= limit) break;
+                var items = ActiveBackground(main, tray);
+                if (!PreservedStart.ExtendsBaseline(pins.Items, items, expected) || !kept.All(items.Contains)) throw CannotKeep();
+                foreach (var item in items.Except(pins.Items))
+                {
+                    var p = Process.GetProcessById(item.Instance.Pid);
+                    pins.Handles.Add(p);
+                    _ = p.SafeHandle;
+                    if (p.HasExited || p.StartTime.ToUniversalTime().Ticks != item.CreatedUtcTicks) throw CannotKeep();
+                    if (kept.Contains(item)) continue;
+                    _ = CommandLine(p.Id, out int parent);
+                    if (item.CreatedUtcTicks < started.Ticks || (parent != main.Id && parent != tray.Id)) throw CannotKeep();
+                }
+                pins.Items = items;
+                if (items.Length > 0 && !pins.Matches(items)) throw CannotKeep();
+                token.ThrowIfCancellationRequested();
+                if (firstExit.IsCompleted || main.HasExited || tray.HasExited || clock.Elapsed >= limit) break;
+                Trace($"startup-baseline count={items.Length} elapsedMs={clock.ElapsedMilliseconds}");
+                if (items.Length == expected) return pins;
             }
-            if (!pins.Matches(items)) throw CannotKeep();
-            return pins;
         }
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
-            pins?.Dispose();
-            Trace("lock-resume not-armed");
-            return null;
-        }
+        catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException) { Trace("startup-baseline veto"); }
+        pins.Dispose();
+        Trace("lock-resume not-armed");
+        return null;
     }
 
     // null means the same observer received a pre-consent request, not permission to launch.
@@ -459,12 +472,8 @@ internal sealed class ManagedSession(LabProfile profile)
             "本次会话中 · 主程序与托盘均结束后复查，停止观察不会退出应用");
         var probe = cycle == 1 ? Probe : null;
         var resume = cycle == 1 ? Resume : null;
-        if (resume != null)
-        {
-            // Allow the initial helper launch to settle, without delaying an early exit.
-            await ExitTiming.ObserveUntil(main.WaitForExitAsync, Stopwatch.StartNew(), TimeSpan.FromMilliseconds(500), token);
-        }
-        using var baseline = resume == null ? null : CaptureBaseline(main, tray, kept);
+        using var pins = new LockBaseline();
+        LockBaseline? baseline = null;
         bool continued = false;
         using var wait = probe == null ? CancellationTokenSource.CreateLinkedTokenSource(token) : new CancellationTokenSource();
         try
@@ -472,13 +481,14 @@ internal sealed class ManagedSession(LabProfile profile)
             var mainExit = main.WaitForExitAsync(wait.Token);
             var trayExit = tray.WaitForExitAsync(wait.Token);
             var firstExit = Task.WhenAny(mainExit, trayExit);
-            if (cycle == 1 && kept.Length == 0 && baseline != null && resume is { LimitSeconds: 60 })
-                Intent?.Offer(baseline.Preview, firstExit);
             slot.SetObserving(true);
             try
             {
                 try
                 {
+                    if (resume != null) baseline = await CaptureBaseline(main, tray, kept, pins, firstExit, token);
+                    if (cycle == 1 && kept.Length == 0 && baseline != null && resume is { LimitSeconds: 60 })
+                        Intent?.Offer(baseline.Preview, firstExit);
                     if (resume == null || baseline == null) await firstExit.WaitAsync(token);
                     else continued = await resume.WaitForExit(firstExit, () =>
                     {

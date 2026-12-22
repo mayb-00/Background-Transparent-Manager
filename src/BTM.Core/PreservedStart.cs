@@ -25,6 +25,12 @@ public static class PreservedStart
     public static bool MatchesPreview(PreservedInstance[] preview, PreservedInstance[] current) =>
         preview.Length > 0 && UniqueBackground(preview) && UniqueBackground(current) && current.All(preview.Contains);
 
+    // During startup only additions are allowed. A previously seen instance
+    // disappearing or changing invalidates the whole attempt, even on PID reuse.
+    public static bool ExtendsBaseline(PreservedInstance[] previous, PreservedInstance[] current, int expected) =>
+        expected > 0 && current.Length <= expected && UniqueBackground(previous) && UniqueBackground(current) &&
+        previous.All(current.Contains);
+
     private static bool UniqueBackground(PreservedInstance[] items) =>
         items.All(x => x.CreatedUtcTicks > 0 && x.Instance is { Role: Role.Background, Pid: > 0 }) &&
         items.DistinctBy(x => x.Instance.Pid).Count() == items.Length &&

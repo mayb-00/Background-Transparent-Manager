@@ -32,7 +32,7 @@ internal sealed partial class MainForm
         if (dashboard.Session == SessionHint.Observing && scan.Activity == BTM.Core.Activity.Main)
             subtitle.Text = "BTM 正在观察本次使用。退出时只核对本次启动的组件。";
         count.Text = scan.Install.State == Installation.NotFound ? "—" : $"{scan.Enabled} 项";
-        countLabel.Text = scan.Uncertain > 0 ? $"启用 · {scan.Uncertain} 待核验" : "已启用自启入口";
+        countLabel.Text = scan.Uncertain > 0 ? $"启用 · {scan.Uncertain} 待核验" : "已启用的自启动项";
         running.Text = scan.Activity is BTM.Core.Activity.Uncertain or BTM.Core.Activity.NotInstalled ? "—" : $"{scan.Processes.Length} / {scan.ServicesRunning}";
     }
 
@@ -99,14 +99,14 @@ internal sealed partial class MainForm
         {
             var (caption, description) = dashboard.Shortcut switch
             {
-                ShortcutState.Owned => ("桌面入口已连接", "可从桌面直接启动并观察。"),
-                ShortcutState.StaleTarget => ("桌面入口指向另一份管家", "如需切换，从「快捷方式」移除旧链接后重新创建。"),
+                ShortcutState.Owned => ("桌面快捷方式已连接本版管家", "可从桌面直接启动并观察。"),
+                ShortcutState.StaleTarget => ("桌面快捷方式指向另一份管家", "要使用当前版本，请点左侧「启动应用」。不影响自启动限制。"),
                 ShortcutState.Missing => ("未创建受管快捷方式", "可从「快捷方式」添加，原图标保留。"),
-                ShortcutState.Conflict => ("桌面入口无法匹配", "已有文件或记录冲突，不会自动覆盖。"),
-                _ => ("无法核对桌面入口", "可从管家启动；不会改动桌面文件。")
+                ShortcutState.Conflict => ("桌面快捷方式无法匹配", "已有文件或记录冲突，不会自动覆盖。"),
+                _ => ("无法核对桌面快捷方式", "可从管家启动；不会改动桌面文件。")
             };
             bool issue = dashboard.Shortcut is not (ShortcutState.Owned or ShortcutState.Missing);
-            AddRow("入口", caption, description, issue ? "需留意" : "个人桌面", issue ? Amber : Muted, issue ? AmberSoft : NeutralSoft,
+            AddRow("桌面", caption, description, issue ? "需留意" : "个人桌面", issue ? Amber : Muted, issue ? AmberSoft : NeutralSoft,
                 description + "\n\n可在个人桌面或开始菜单额外创建链接。原快捷方式和任务栏固定项不变。移除受管链接不等同于解除管理。" +
                 "\n\n当前管家：" + Environment.ProcessPath);
             if (LabProfile.Current?.Host != null)

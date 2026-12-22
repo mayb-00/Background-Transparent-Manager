@@ -97,7 +97,7 @@ internal sealed partial class MainForm : Form
         if (!canChoose && selection != null) throw new InvalidOperationException("当前模式不支持外部规则。");
         selected = selection;
         this.example = example;
-        Text = "后台透明管家  ·  " + (example ? "演示模式" : LabProfile.Current?.Host != null ? "本机按需运行" : "本地检查");
+        Text = $"后台透明管家 {Application.ProductVersion.Split('+')[0]}  ·  " + (example ? "演示模式" : LabProfile.Current?.Host != null ? "本机按需运行" : "本地检查");
         AutoScaleMode = AutoScaleMode.None;
         BackColor = PureWhite;
         ForeColor = Ink;
@@ -123,7 +123,7 @@ internal sealed partial class MainForm : Form
 
         LabelStyle(count, 22, AccentInk, true);
         LabelStyle(countLabel, 12, Muted);
-        countLabel.Text = "已启用自启入口";
+        countLabel.Text = "已启用的自启动项";
 
         LabelStyle(running, 22, Ink, true);
         LabelStyle(runningLabel, 12, Muted);
