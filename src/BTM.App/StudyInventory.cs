@@ -148,9 +148,9 @@ internal static class StudyInventory
         });
         return new(DateTimeOffset.Now, [.. items], complete, Logins([.. files.Keys]), version);
     }
-    internal static StudyPoint Read(LabProfile profile)
+    internal static StudyPoint Read(LabProfile profile) => FromSnapshot(new WindowsInventory(profile.Rule).Scan());
+    internal static StudyPoint FromSnapshot(AppSnapshot scan)
     {
-        var scan = new WindowsInventory(profile.Rule).Scan();
         bool complete = scan.Install.State == Installation.Verified && scan.Uncertain == 0 && scan.Warnings.Length == 0;
         var items = new List<ObservedProcess>();
         foreach (var target in scan.Processes)

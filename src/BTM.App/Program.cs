@@ -54,6 +54,18 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         try
         {
+            if (args is [] or ["--home"] or ["--home", "--example"])
+            {
+                Application.Run(new HomeForm(example));
+                return 0;
+            }
+            if (args is ["--follow"])
+            {
+                using var watch = new StudyCenter();
+                watch.StartWatching();
+                Application.Run(watch);
+                return 0;
+            }
             if (args is ["--center"] or ["--center", "--example"]) { Application.Run(new StudyCenter(example)); return 0; }
             Rule? selected = null;
             if (!example && LabProfile.Current == null && !File.Exists(Path.Combine(AppContext.BaseDirectory, "rules", "app.json")))

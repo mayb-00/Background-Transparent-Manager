@@ -39,7 +39,7 @@ public enum ExitReview { NoResiduals, PreservedOnly, IncompleteSignal, Unexpecte
 
 // Explicitly retaining the components is not the same as denying an intentional exit.
 // Confirmed still requires the live owner's ticket and all per-instance checks.
-public enum ExitResponse { Unconfirmed, Keep, Confirmed, KeepByPreference }
+public enum ExitResponse { Unconfirmed, Keep, Confirmed, KeepByPreference, Quiet }
 
 public static class SessionPolicy
 {

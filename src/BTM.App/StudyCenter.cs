@@ -13,6 +13,7 @@ internal sealed class StudyCenter : Form
         internal bool Native => Card == null && Installed == null;
         internal readonly StudySeries Series = new();
         internal ActivationWindow? Arrival;
+        internal BehaviorFacts? Saved;
         internal ListViewItem Row = new(name);
     }
     private readonly List<Target> targets = [];
@@ -30,6 +31,7 @@ internal sealed class StudyCenter : Form
     private readonly Stopwatch elapsed = new();
     private bool busy;
     private LoginGuard? guard;
+    private Target? followOnce;
     private readonly Button cancelGuard = new() { Dock = DockStyle.Bottom, Text = "限时维护中 · 立即停止维护", Height = 44, Visible = false };
     private readonly LabProfile? profile;
     private readonly bool demo;
@@ -83,7 +85,7 @@ internal sealed class StudyCenter : Form
         void Command(ToolStripMenuItem group, string title, Action run) => group.DropDownItems.Add(title, null, (_, _) => Guard(run));
         if (demo)
         {
-            var cards = StudyExample.Cards();
+            var cards = StudyExample.Shelf();
             for (int i = 0; i < cards.Length; i++)
             {
                 var t = new Target(cards[i].Name, cards[i]);
@@ -100,7 +102,7 @@ internal sealed class StudyCenter : Form
             apps.CheckBoxes = false;
             bar.Items.Add("模拟数据 · 点击左侧应用查看用量、共享依赖与时间线");
             message.Text = "演示不读取本机安装记录、知识卡或运行状态。所有统计均为虚构示例。";
-            Shown += (_, _) => { apps.Items[0].Selected = true; Render(); };
+            Shown += (_, _) => { if (apps.SelectedItems.Count == 0) apps.Items[0].Selected = true; Render(); };
             FormClosed += (_, _) => timer.Dispose();
             return;
         }
@@ -183,6 +185,8 @@ internal sealed class StudyCenter : Form
         }
         follow.DropDownItems.Add(new ToolStripSeparator());
         Command(follow, "取消本次等待（继续抽样）", () => CancelArrival("已取消外部启动等待"));
+        Command(catalog, "保存本轮行为摘要…", () => SaveFacts(false));
+        Command(catalog, "清除当前卡的行为摘要…", () => SaveFacts(true));
         Command(catalog, "根据本地反馈复核知识卡…", ReviewFeedback);
         var feedback = MenuGroup("标注本次行为");
         for (int i = 0; i < labels.Length; i++)
@@ -306,6 +310,53 @@ internal sealed class StudyCenter : Form
         arrivalNotice.ForeColor = Color.FromArgb(25, 50, 86);
         arrivalNotice.Text = $"{target.Name} · {result}";
     }
+    internal void FocusCard(string key)
+    {
+        var target = targets.FirstOrDefault(t => t.Card?.Key == key);
+        if (target == null) { message.Text = "知识卡已变化，请刷新首页。"; return; }
+        target.Row.Selected = true;
+        target.Row.EnsureVisible();
+        Render();
+    }
+    internal void ChooseTarget(string? key, bool observe)
+    {
+        var selected = targets.FirstOrDefault(t => t.Card?.Key == key);
+        if (selected == null)
+        {
+            Shown += (_, _) => message.Text = "未找到当前知识卡，未开始观察。请刷新首页。";
+            return;
+        }
+        Shown += (_, _) => { selected.Row.Selected = true; selected.Row.EnsureVisible(); Render(); };
+        if (!observe || demo) return;
+        foreach (var t in targets) t.Row.Checked = t == selected;
+        followOnce = selected;
+        StartWatching();
+    }
+    internal void StartWatching()
+    {
+        if (demo) return;
+        Shown += async (_, _) => { elapsed.Restart(); timer.Start(); await Sample(); };
+    }
+    private void SaveFacts(bool clear)
+    {
+        var card = Card();
+        var target = Current!;
+        var book = target.Series.Behavior;
+        var prior = target.Saved ?? throw new InvalidOperationException("无法核对已保存的摘要。");
+        if (!clear && (target.Series.Last is not { Complete: true } point || point.Version != card.Version ||
+            string.IsNullOrWhiteSpace(point.Version) || point.Version == "未知" || book.Facts == new BehaviorFacts()))
+            throw new InvalidOperationException("请先取得与本卡版本一致的完整样本和行为记录。");
+        var next = clear ? new BehaviorFacts() : prior.Plus(book.Facts);
+        if (!Yes(clear ? "清除当前版本的行为摘要并重新统计？不删除知识卡或修改应用。" :
+            $"仅保存 {card.Name} 当前卡片版本的累计次数到本账户，不保存进程、时间线或路径。保存后重新开始统计。\n\n{next.Summary}\n\n仅供建议，不会授权管理或清理。")) return;
+        if (busy || !targets.Contains(target) || !clear && (target.Series.Last is not { Complete: true } live ||
+            live.Version != card.Version || prior.Plus(book.Facts) != next))
+            throw new InvalidOperationException("抽样期间数据发生变化，请重新核对。");
+        StudyLibrary.StoreFacts(card, prior, next);
+        target.Saved = next;
+        book.Reset();
+        Render();
+    }
     private void EndGuard()
     {
         guard?.Dispose();
@@ -317,12 +368,18 @@ internal sealed class StudyCenter : Form
         EndGuard();
         if (IsDisposed) return;
         CancelArrival("抽样已停止，外部启动观察已结束");
+        followOnce = null;
         timer.Stop(); elapsed.Stop(); message.Text = "已停止定时抽样与限时维护，不会关闭应用。";
     }
     private bool Matched(InstalledApp app) => targets.Any(t => t.Card != null && StudyInventory.Roots.Any(root =>
         string.Equals(app.Candidate, Path.Combine(root, t.Card.Folder, t.Card.Main), StringComparison.OrdinalIgnoreCase)));
     private void Add(Target t, bool check)
     {
+        if (!demo && t.Card != null)
+        {
+            try { t.Saved = StudyLibrary.Facts(t.Card); }
+            catch (Exception e) when (e is not OutOfMemoryException) { t.Saved = null; }
+        }
         t.Row.Tag = t;
         t.Row.SubItems.AddRange([t.Native ? "授权应用" : t.Card != null ? "只读卡" : "安装记录", "—", "—"]);
         t.Row.Checked = check;
@@ -397,6 +454,7 @@ internal sealed class StudyCenter : Form
     {
         var active = Checked;
         if (guard != null && (!active.Any(t => t.Native) || guard.Cancelled)) { Stop(); return; }
+        if (active.Length != 1 || active[0] != followOnce || guard != null || followOnce?.Arrival != null) followOnce = null;
         if (active.Length is 0 or > 16) { Stop(); message.Text = "请勾选 1 至 16 个授权应用或只读卡。"; return; }
         foreach (var t in active)
         {
@@ -433,7 +491,13 @@ internal sealed class StudyCenter : Form
             t.Row.SubItems[3].Text = SizeText(point.Bytes);
         }
         Render();
-        message.Text = $"{DateTime.Now:HH:mm:ss}  已检查 {active.Length} 项 · " + (timer.Enabled ? "抽样中，可随时停止" : "单次检查完成");
+        if (followOnce is { } target && target.Series.Behavior.Facts.Empty > 0 && target.Series.Last?.State == RuntimeState.Absent)
+        {
+            Stop();
+            message.Text = "本次跟随结束 · 连续两次未见登记进程，已停止抽样。可从「应用」保存行为摘要。";
+            return;
+        }
+        message.Text = $"{DateTime.Now:HH:mm:ss}  已检查 {active.Length} 项 · " + (followOnce != null ? "跟随使用中 · 请照常打开应用，确认归零后停止，最长 30 分钟" : timer.Enabled ? "抽样中，可随时停止" : "单次检查完成");
     });
     private static string SizeText(long? bytes) => bytes is long value ? $"{value / 1048576d:F1} MiB" : "—";
     private void Render()
@@ -457,6 +521,11 @@ internal sealed class StudyCenter : Form
         }
         if (s.Last is { } p)
         {
+            bool changed = !p.Complete || p.Version != (t.Card?.Version ?? profile?.Version) || string.IsNullOrWhiteSpace(p.Version) || p.Version == "未知";
+            bool shared = t.Card is { } activeCard && targets.Any(q => q != t && q.Card != null && q.Card.Shares(activeCard));
+            var facts = changed || t.Saved == null ? s.Behavior.Facts : t.Saved.Plus(s.Behavior.Facts);
+            lines.Add("\n行为建议 · " + facts.Advice(changed, shared));
+            lines.Add((t.Saved != null && !changed ? "已存与本轮 · " : "本轮 · ") + facts.Summary);
             if (p.Version != (t.Card?.Version ?? profile?.Version)) lines.Add("版本变化或未确认，需重新核对规则。");
             lines.Add($"\n{p.At.LocalDateTime:HH:mm:ss}  ·  启用入口 {p.Enabled?.ToString() ?? "未知"}  ·  私有内存 {SizeText(p.Bytes)}");
             lines.Add($"CPU {(s.Cpu is double cpu ? $"{cpu:F2}%" : "—")}  ·  仅后台累计 {s.Background:g}");

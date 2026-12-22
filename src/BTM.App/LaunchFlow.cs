@@ -97,7 +97,11 @@ internal static class LaunchFlow
             var store = launchScope == null ? null : new LaunchPreferenceStore(profile.LaunchId!,
                 preserving ? PreferenceKind.Preserved : PreferenceKind.Ordinary);
             if (scope != null && resume != null) session.Intent = intent;
-            bool quick = store?.Matches(launchScope) == true;
+            var quietScope = LaunchPreference.QuietScope(launchScope);
+            var quietStore = quietScope == null ? null : new LaunchPreferenceStore(profile.LaunchId!, PreferenceKind.Quiet);
+            bool Quiet() => quietStore?.Matches(quietScope) == true;
+            bool quiet = Quiet();
+            bool quick = quiet || store?.Matches(launchScope) == true;
             string surface = trayMode ? "可从 Windows 通知区域的 BTM 图标查看状态或停止观察。" : "请保留管家窗口，可以最小化。";
             if (session.Probe != null) surface += "本次实验在锁屏后最多等待解锁 60 秒，只读复核原主程序和托盘，不恢复清理。";
             string interruption = session.Resume == null ? "锁屏、断开会话或休眠将停止本次观察，解锁后不自动接管。" :
@@ -116,8 +120,8 @@ internal static class LaunchFlow
             var outcome = await Task.Run(() => session.Run(progress, token, preparation, slot,
                 (ticket, targets, gone, eligible) => ConfirmExit(preserving, ticket, targets, gone,
                     eligible ? LaunchPreference.KeepScope(scope, ticket, targets.Select(t => t.Path)) : null,
-                    keepStore), ConfirmRestart, queued,
-                quick ? () => store!.Matches(launchScope) : null), token);
+                    keepStore, quiet && ticket == 1 && eligible && Quiet()), ConfirmRestart, queued,
+                quick ? () => quiet ? Quiet() : store!.Matches(launchScope) : null), token);
             // A late click may have lost to a reopen, cancellation or all targets exiting.
             if (outcome.ExplicitKeep && saveKeep != null && !token.IsCancellationRequested && !slot.Reopened &&
                 keepStore?.Remember(saveKeep) != true)
@@ -171,8 +175,9 @@ internal static class LaunchFlow
         }
 
         Task<ExitResponse> ConfirmExit(bool preserving, int ticket, Instance[] targets, Func<bool> gone,
-            string? keepScope, LaunchPreferenceStore? keepStore)
+            string? keepScope, LaunchPreferenceStore? keepStore, bool quiet)
         {
+            if (quiet) return Task.FromResult(ExitResponse.Quiet);
             var expiry = System.Diagnostics.Stopwatch.StartNew();
             string limited = preserving ? "\n启动前已有的组件不会处理。" : "";
             string scope = ticket > 1 ? "连续观察的组件" : "本次启动的组件";
@@ -205,7 +210,8 @@ internal static class LaunchFlow
         bool reset = new LaunchPreferenceStore(appId, kind).Reset();
         var message = kind switch
         {
-            PreferenceKind.Ordinary => "下次普通启动将再次询问。",
+            PreferenceKind.Quiet => "已关闭安静模式。",
+            PreferenceKind.Ordinary => "已清除普通启动偏好。安静模式仍可独立生效。",
             PreferenceKind.Preserved => "下次保留已有组件启动时将再次询问。",
             PreferenceKind.Selection => "已清除退出时的组件预选。下次请核对勾选范围。",
             _ => "已取消自动保留。下次遇到可处理的组件时将再次询问。"

@@ -86,6 +86,7 @@ public sealed record StudyPoint(DateTimeOffset At, ObservedProcess[] Processes, 
 public sealed record UsageSample(DateTimeOffset At, long? Bytes, long? Background);
 public sealed class StudySeries
 {
+    public BehaviorBook Behavior { get; } = new();
     private readonly Queue<string> events = new();
     private readonly Queue<UsageSample> memory = new();
     public IReadOnlyCollection<UsageSample> Samples => memory;
@@ -117,6 +118,7 @@ public sealed class StudySeries
         var prior = Last;
         if (prior != null && next.At <= prior.At) return;
         Last = next;
+        Behavior.Add(next);
         if (memory.Count >= 45) memory.Dequeue();
         memory.Enqueue(new(next.At, next.Bytes, next.BackgroundBytes));
         Cpu = BackgroundCpu = null;

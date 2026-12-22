@@ -643,6 +643,16 @@ internal sealed class ManagedSession(LabProfile profile)
         {
             if (!confirmed || elapsed.Elapsed > TimeSpan.FromMinutes(2))
             {
+                if (response == ExitResponse.Quiet && keepEligible)
+                {
+                    Trace("quiet-exit observe");
+                    await ExitTiming.ObserveUntil(ct => Task.WhenAll(owned.Select(c => c.Process.WaitForExitAsync(ct))),
+                        grace, ExitTiming.Protection, token);
+                    EnsureNotReopened();
+                    if (!SessionPolicy.StillPending(pending, Check().Processes))
+                        throw new InvalidOperationException("等待自然退出时有组件变化，已停止观察。");
+                    EnsureNotReopened();
+                }
                 if (owned.All(c => c.Process.HasExited))
                 {
                     Trace("exit-prompt targets-gone");
@@ -657,7 +667,7 @@ internal sealed class ManagedSession(LabProfile profile)
                     Trace($"exit-prompt remaining={live.Processes.Length}");
                     return new("原候选已退出，仍有其他组件在运行，未处理。");
                 }
-                if (response == ExitResponse.KeepByPreference && keepEligible)
+                if (response is ExitResponse.KeepByPreference or ExitResponse.Quiet && keepEligible)
                 {
                     Trace("exit-preference keep");
                     return new("已按偏好保留组件。", CloseQuietly: true);

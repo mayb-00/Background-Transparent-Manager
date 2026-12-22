@@ -17,6 +17,7 @@ internal static class PreferenceMenu
             items.Add((item, kind, title));
             menu.Items.Add(item);
         }
+        Add(PreferenceKind.Quiet, "关闭安静模式");
         Add(PreferenceKind.Ordinary, "恢复普通启动询问");
         if (supportsPreserved) Add(PreferenceKind.Preserved, "恢复保留并启动询问");
         Add(PreferenceKind.Keep, "恢复退出询问（取消自动保留）");

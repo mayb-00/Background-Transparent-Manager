@@ -89,6 +89,8 @@ internal sealed partial class MainForm : Form
     private Rule? selected;
     private readonly bool canChoose;
 
+    internal void ShowHistory() { tab = 4; if (snapshot != null) RenderList(); }
+
     public MainForm(bool example) : this(example, null) { }
 
     internal MainForm(bool example, Rule? selection)

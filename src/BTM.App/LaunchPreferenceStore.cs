@@ -5,7 +5,7 @@ using System.Security;
 
 namespace BTM.App;
 
-internal enum PreferenceKind { Ordinary, Preserved, Keep, Selection }
+internal enum PreferenceKind { Ordinary, Preserved, Keep, Selection, Quiet }
 
 // One fixed value per registered application and purpose. Never touch Run, startup rules or the recovery journal.
 [SupportedOSPlatform("windows")]
@@ -20,6 +20,7 @@ internal sealed class LaunchPreferenceStore
             PreferenceKind.Ordinary => @"Software\BTM\LaunchPreferences",
             PreferenceKind.Preserved => @"Software\BTM\PreservedLaunchPreferences",
             PreferenceKind.Keep => @"Software\BTM\KeepPreferences",
+            PreferenceKind.Quiet => @"Software\BTM\QuietLaunch",
             PreferenceKind.Selection => @"Software\BTM\ExitCheckboxes",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };

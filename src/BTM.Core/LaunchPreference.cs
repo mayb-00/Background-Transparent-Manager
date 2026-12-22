@@ -51,6 +51,9 @@ public static class LaunchPreference
             new { purpose = "keep-only-v1", ordinary, files })));
     }
 
+    public static string? QuietScope(string? launchScope) => launchScope is { Length: 64 } && launchScope.All(Uri.IsHexDigit)
+        ? Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new { purpose = "launch-and-leave-v1", launchScope }))) : null;
+
     // A preselection can only narrow the default checkboxes. Never skip confirmation.
     public static string? Selection(string? scope, string[] paths, int mask)
     {
