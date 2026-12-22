@@ -9,7 +9,7 @@
 
 ![Multi-app home (--home --example, fictional data)](./docs/images/home.png)
 
-The new home screen groups registered apps and read-only inventory cards. The engraved leaf, ring and root index main, tray and background processes. Counts are snapshot data, not a risk indicator or authorization. `--follow` starts a bounded read-only observation of remembered selections and the built-in target, not a permanent watcher. Quiet mode is opt-in, bound to a verified startup context and leaves surviving components alone rather than silently forcing them closed. Knowledge cards can retain explicitly saved version-specific aggregate behavior counts, never an execution grant.
+The new home screen groups registered apps and read-only inventory cards. The engraved leaf, side bud and branching roots index main, tray and background processes. Counts are snapshot data, not a risk indicator or authorization. `--follow` starts a bounded read-only observation of remembered selections and the built-in target, not a permanent watcher. Quiet mode is opt-in, bound to a verified startup context and leaves surviving components alone rather than silently forcing them closed. Knowledge cards can retain explicitly saved version-specific aggregate behavior counts, never an execution grant.
 
 ---
 

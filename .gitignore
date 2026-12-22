@@ -56,6 +56,7 @@
 !/src/BTM.App/Ginkgo.png
 !/docs/folio.md
 !/docs/images/folio.png
+!/docs/images/roles.png
 !/tests/BTM.Core.Tests/*.cs
 !/tests/BTM.Core.Tests/*.csproj
 !/samples/

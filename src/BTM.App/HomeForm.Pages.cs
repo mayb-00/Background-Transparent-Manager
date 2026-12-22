@@ -52,7 +52,7 @@ internal sealed partial class HomeForm
         }
         RuleLine(body, x, y, w);
         string note = book ? "图注    /    只读知识卡按版本累计，建议不授予任何处置权限。" :
-            page == 0 ? "图注    /    叶、环、根分别标记主程序、托盘和后台。内存为已核验进程的私有内存。" :
+            page == 0 ? "图注    /    叶、侧芽、根系对应主程序、托盘和后台。内存为已核验进程的私有内存。" :
             "图注    /    斜线为运行中，疏线为仅后台，空圈为未运行，虚线为待核对。";
         Caption(body, note, x, y + 3, w, 34, 12, Muted);
     }
