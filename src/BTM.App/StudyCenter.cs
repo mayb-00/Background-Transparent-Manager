@@ -21,6 +21,9 @@ internal sealed class StudyCenter : Form
     private readonly TextBox detail = new() { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
         BackColor = Color.White, BorderStyle = BorderStyle.None };
     private readonly Label message = new() { Dock = DockStyle.Bottom, Height = 44, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
+    private readonly Label arrivalNotice = new() { Dock = DockStyle.Top, Height = 62, Visible = false,
+        Padding = new Padding(12, 0, 12, 0), TextAlign = ContentAlignment.MiddleLeft, UseMnemonic = false, AutoEllipsis = true };
+    private readonly System.Windows.Forms.Timer countdown = new() { Interval = 500 };
     private readonly MenuStrip bar = new() { Dock = DockStyle.Top };
     private readonly StudyChart chart = new() { Visible = false };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 5000 };
@@ -56,7 +59,9 @@ internal sealed class StudyCenter : Form
         chart.Height = LogicalToDeviceUnits(120);
         side.Controls.AddRange([detail, chart]);
         panels.Controls.Add(side, 1, 0);
-        Controls.AddRange([panels, cancelGuard, message, bar]);
+        Controls.AddRange([panels, cancelGuard, message, arrivalNotice, bar]);
+        countdown.Tick += (_, _) => RefreshArrival();
+        Disposed += (_, _) => countdown.Dispose();
         cancelGuard.Click += (_, _) => { guard?.Cancel(); if (!busy) Stop(); };
         apps.Columns.Add("应用 / 勾选观察", 202);
         apps.Columns.Add("来源", 100);
@@ -159,19 +164,25 @@ internal sealed class StudyCenter : Form
                 if (busy || Current is not { Installed: null } target) return;
                 try
                 {
+                    if (targets.Any(t => t.Arrival != null))
+                        throw new InvalidOperationException("正在等待外部启动，请按顶部提示打开应用，或先取消本次等待。");
                     if (source >= 3 && !CheckAssociation(source == 4)) return;
                     if (!Yes($"先检查 {target.Name} 是否已退出，再等待 90 秒。请在提示就绪后自行通过「{labels[source]}」打开。\n\n仅记录出现时间与指定入口的关联线索，不读取地址或文件内容，不接管进程。接着只读抽样最多 30 分钟，可随时停止。")) return;
+                    if (busy || IsDisposed) return;
+                    var previous = target.Series.Last;
                     target.Row.Checked = true;
                     await Sample();
-                    if (IsDisposed || !targets.Contains(target) || target.Series.Last is not { State: RuntimeState.Absent } before ||
+                    if (IsDisposed || !targets.Contains(target) || !target.Row.Checked || target.Series.Last is not { State: RuntimeState.Absent } before ||
+                        ReferenceEquals(previous, before) ||
                         DateTimeOffset.Now - before.At > TimeSpan.FromSeconds(10)) throw new InvalidOperationException("未能建立空闲基线，不能判定新的外部启动。");
-                    target.Arrival = new(before.At, labels[source]);
                     if (!timer.Enabled) { elapsed.Restart(); timer.Start(); }
-                    message.Text = "观察就绪：90 秒内从「" + labels[source] + "」打开应用。";
+                    BeginArrival(target, before.At, labels[source]);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { Failure(ex); }
             });
         }
+        follow.DropDownItems.Add(new ToolStripSeparator());
+        Command(follow, "取消本次等待（继续抽样）", () => CancelArrival("已取消外部启动等待"));
         Command(catalog, "根据本地反馈复核知识卡…", ReviewFeedback);
         var feedback = MenuGroup("标注本次行为");
         for (int i = 0; i < labels.Length; i++)
@@ -248,11 +259,52 @@ internal sealed class StudyCenter : Form
         base.WndProc(ref m);
         if (m.Msg != 0x218 || (int)m.WParam is not (6 or 7 or 18) || timer == null || !timer.Enabled || IsDisposed) return;
         if (elapsed.Elapsed >= TimeSpan.FromMinutes(30)) { Stop(); return; }
+        CancelArrival("电源状态变化，外部启动观察已中断");
         foreach (var t in Checked)
         {
             t.Series.Add(new(DateTimeOffset.Now, [], false, null, null));
             t.Series.Note(DateTimeOffset.Now, "电源恢复，下一轮重新只读核对");
         }
+    }
+    // Keep the requested source visible independently of the five-second sample footer.
+    private void BeginArrival(Target target, DateTimeOffset at, string source)
+    {
+        target.Arrival = new(at, source);
+        target.Series.Note(at, $"等待外部启动 · 预选「{source}」");
+        countdown.Start();
+        RefreshArrival();
+        Render();
+    }
+    private void RefreshArrival()
+    {
+        var target = targets.Find(t => t.Arrival != null);
+        if (target?.Arrival is not { } window) { countdown.Stop(); return; }
+        int seconds = window.Remaining(DateTimeOffset.Now);
+        if (!target.Row.Checked || seconds == 0)
+        {
+            CancelArrival(seconds == 0 ? "等待已结束，未在时限内确认启动。可重新选择入口。" : "取消勾选，已停止等待外部启动");
+            return;
+        }
+        arrivalNotice.BackColor = Color.FromArgb(0, 100, 94);
+        arrivalNotice.ForeColor = Color.White;
+        arrivalNotice.Text = $"观察就绪 · 请现在从「{window.Source}」打开 {target.Name}（剩余 {seconds} 秒）\n无需等待下一次抽样。入口是你的预选，管家只核对应用是否启动。";
+        arrivalNotice.Visible = true;
+        if (arrivalNotice.Top < bar.Bottom) bar.SendToBack();
+    }
+    private void CancelArrival(string reason)
+    {
+        if (targets.Find(t => t.Arrival != null) is not { } target) return;
+        FinishArrival(target, DateTimeOffset.Now, reason);
+        Render();
+    }
+    private void FinishArrival(Target target, DateTimeOffset at, string result)
+    {
+        countdown.Stop();
+        target.Arrival = null;
+        target.Series.Note(at, result);
+        arrivalNotice.BackColor = Color.FromArgb(228, 238, 250);
+        arrivalNotice.ForeColor = Color.FromArgb(25, 50, 86);
+        arrivalNotice.Text = $"{target.Name} · {result}";
     }
     private void EndGuard()
     {
@@ -264,7 +316,7 @@ internal sealed class StudyCenter : Form
     {
         EndGuard();
         if (IsDisposed) return;
-        foreach (var target in targets) target.Arrival = null;
+        CancelArrival("抽样已停止，外部启动观察已结束");
         timer.Stop(); elapsed.Stop(); message.Text = "已停止定时抽样与限时维护，不会关闭应用。";
     }
     private bool Matched(InstalledApp app) => targets.Any(t => t.Card != null && StudyInventory.Roots.Any(root =>
@@ -277,7 +329,11 @@ internal sealed class StudyCenter : Form
         targets.Add(t);
         apps.Items.Add(t.Row);
     }
-    private void Remove(Target t) { targets.Remove(t); t.Row.Remove(); }
+    private void Remove(Target t)
+    {
+        if (t.Arrival != null) CancelArrival("应用卡已变更，外部启动观察已结束");
+        targets.Remove(t); t.Row.Remove();
+    }
     private StudyRule Card() => Current?.Card ?? throw new InvalidOperationException("请先选中一张只读卡。");
     private bool Yes(string text) => MessageBox.Show(this, text, "应用中心", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
     private void Guard(Action run)
@@ -352,8 +408,7 @@ internal sealed class StudyCenter : Form
             t.Series.Add(point);
             if (t.Arrival?.Observe(point) is string evidence)
             {
-                t.Series.Note(point.At, evidence);
-                t.Arrival = null;
+                FinishArrival(t, point.At, evidence);
             }
             if (t.Native && guard is { } current)
             {
