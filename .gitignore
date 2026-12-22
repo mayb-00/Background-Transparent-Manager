@@ -25,6 +25,11 @@
 !/docs/images/demo.png
 !/docs/images/center.png
 !/docs/images/home.png
+!/docs/optics.md
+!/docs/images/optics-day.webp
+!/docs/images/optics-night.webp
+!/docs/images/optics-book.webp
+!/docs/lucide-notice.txt
 !/tools/
 /tools/*
 !/tools/snapshot_totals.py
