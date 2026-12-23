@@ -4,7 +4,67 @@ import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
 import {observeTransfers} from '../src/BTM.DownloadBridge/observer.mjs';
 
+import {connectTrial} from '../src/BTM.DownloadBridge/native-session.mjs';
+
 const challenge = 'a'.repeat(32);
+const trial = 'org.btm.trial_' + challenge;
+function nativeFixture() {
+    const api = fixture();
+    const listeners = new Map();
+    let calls = 0, disconnected = false;
+    const event = key => ({addListener: f => listeners.set(key, f), removeListener: f => {
+        assert.equal(listeners.get(key), f); listeners.delete(key);
+    }});
+    const port = {onMessage: event('message'), onDisconnect: event('lost'),
+        disconnect() { disconnected = true; }, postMessage() { throw Error('unexpected frame'); }};
+    api.runtime = {connectNative(name) { calls++; assert.equal(name, trial); return port; }};
+    function hello() {
+        listeners.get('message')({v: 1, challenge, finding: null, total: null, pending: null, completed: null, attention: null});
+    }
+    return {api, port, hello, listeners, check() {
+        assert.equal(calls, 1); assert.equal(disconnected, true);
+        assert.ok(api.detached()); assert.equal(listeners.size, 0);
+    }};
+}
+
+test('native disconnect before handshake or during a hung query never reconnects', {timeout: 1000}, async () => {
+    for (const hang of [false, true]) {
+        const f = nativeFixture();
+        assert.throws(() => connectTrial(f.api, 'other.host'));
+        const s = connectTrial(f.api, trial);
+        let started;
+        const running = new Promise(resolve => { started = resolve; });
+        f.api.downloads.search = () => { started(); return new Promise(() => {}); };
+        const result = s.sample();
+        if (hang) { f.hello(); await running; }
+        f.listeners.get('lost')();
+        await assert.rejects(result, /unverified/);
+        await assert.rejects(s.sample(), /unverified/);
+        assert.equal(s.connected(), false);
+        f.check();
+    }
+});
+
+test('native reply must match the frame and cannot smuggle additional fields', async () => {
+    for (const change of [null, {url: 'forbidden'}, {challenge}, {pending: 0, completed: 1},
+        {finding: 'TrackedDownloadsComplete'}, {finding: 'NoTrackedDownloads'}, {finding: 'Settling'}]) {
+        const f = nativeFixture();
+        f.api.put(52); f.api.windows.getAll = async () => [];
+        const s = connectTrial(f.api, trial);
+        f.hello();
+        f.port.postMessage = frame => {
+            assert.deepEqual(frame, {v: 1, reply: challenge, open: false, states: 'A'});
+            f.listeners.get('message')({v: 1, challenge: 'b'.repeat(32), finding: 'Receiving',
+                total: 1, pending: 1, completed: 0, attention: 0, ...change});
+        };
+        if (change) await assert.rejects(s.sample(), /unverified/);
+        else {
+            assert.deepEqual(await s.sample(), {finding: 'Receiving', total: 1, pending: 1, completed: 0, attention: 0});
+            s.stop();
+        }
+        f.check();
+    }
+});
 function fixture() {
     const hooks = [];
     function event() {

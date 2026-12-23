@@ -6,6 +6,26 @@ using Xunit;
 
 public class BridgeSessionTests
 {
+    [Fact]
+    public void TemporaryWorkerEntryIsExactAndExpires()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var id = new string('b', 32);
+        var origin = $"chrome-extension://{id}/";
+        const string parent = "--parent-window=0";
+        bool Check(string[] args, double seconds = 0) => NativeEntry.Allows(args, id, start.AddSeconds(seconds), start);
+        Assert.True(Check([origin, parent], 119.9));
+        Assert.False(Check([origin, parent], 120));
+        Assert.False(Check([origin, parent], -1));
+        Assert.False(Check([origin]));
+        Assert.False(Check([origin, parent, "--lab"]));
+        Assert.False(Check([origin.ToUpperInvariant(), parent]));
+        Assert.False(Check([origin + "page", parent]));
+        Assert.False(Check([origin, "--parent-window=1"]));
+        Assert.False(Check([origin.Replace('b', 'c'), parent]));
+        Assert.False(NativeEntry.Allows(["chrome-extension:///", parent], "", start, start));
+    }
+
     private static byte[] Frame(string? reply, bool open, string states) =>
         JsonSerializer.SerializeToUtf8Bytes(new { v = 1, reply, open, states });
     private static BridgeSession.Summary Send(BridgeSession s, double at, string states, bool open = false) =>

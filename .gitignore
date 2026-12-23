@@ -71,6 +71,7 @@
 !/src/*/*.cs
 !/src/*/*.csproj
 !/src/BTM.DownloadBridge/observer.mjs
+!/src/BTM.DownloadBridge/native-session.mjs
 !/tests/test_bridge.py
 !/tests/observer.test.mjs
 !/docs/optional-adapter.md
