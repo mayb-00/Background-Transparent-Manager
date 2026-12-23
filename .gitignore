@@ -79,6 +79,9 @@
 !/docs/execution.md
 !/docs/optional-behavior.md
 !/tools/acceptance.py
+!/tools/lab-pulse.ps1
+!/tests/test_lab_pulse.py
+!/docs/lab-reliability.md
 !/tests/test_acceptance.py
 !/src/BTM.App/btm.ico
 !/src/BTM.App/Seed.png
