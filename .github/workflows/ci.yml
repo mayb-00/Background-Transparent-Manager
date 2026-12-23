@@ -49,3 +49,11 @@ jobs:
       - name: Smoke test public portable release (no upload)
         shell: pwsh
         run: ./tools/publish.ps1 -DirectoryName BTM-Public-CI -PublicZip
+
+      - name: Verify side-by-side staging of the CI package
+        shell: pwsh
+        run: |
+          $root = (Resolve-Path artifacts).Path
+          $zip = Join-Path $root 'BTM-Public-CI.zip'
+          $manifest = Join-Path $root 'BTM-Public-CI.sha256'
+          ./tools/stage-portable.ps1 -Archive $zip -ZipSha256 (Get-FileHash $zip).Hash -ManifestSha256 (Get-FileHash $manifest).Hash -Destination (Join-Path $root 'Isolated-CI')

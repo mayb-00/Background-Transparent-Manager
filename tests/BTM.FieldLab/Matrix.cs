@@ -116,6 +116,27 @@ internal static class Matrix
     }
     internal static int Benchmark()
     {
+        var sessions = Enumerable.Range(0, 16).Select(i =>
+        {
+            var card = new StudyRule(1, "Fixture", $"Lab{i}", "Fixture", "1", [new("demo.exe", Role.Main, "app")], []);
+            return (card, series: new StudySeries { ExpectedVersion = "1" }, trace: new LifecycleTrace(card));
+        }).ToArray();
+        var clock = Stopwatch.StartNew();
+        for (int frame = 0; frame <= 360; frame++)
+        foreach (var (_, series, trace) in sessions)
+        {
+            var point = new StudyPoint(DateTimeOffset.UnixEpoch.AddSeconds(5 * frame), frame % 4 == 1 ?
+                [new(1, frame, 0, Role.Main, "app", 0, 0, true)] : [], true, 0, "1");
+            series.Add(point);
+            trace.Add(point);
+            series.Note(point.At, "fixture");
+        }
+        foreach (var (card, series, trace) in sessions)
+        {
+            if (series.Samples.Count != 45 || series.Events.Count != 200 || trace.CompletedCycles != 90 ||
+                StudyProtocol.Review(card, [], series.Last, trace).Cycles != 90) return 1;
+        }
+        Console.WriteLine($"Synthetic 16 cards x 361 frames: 90 cycles each, retained 45 samples / 200 events, elapsed_ms={clock.Elapsed.TotalMilliseconds:F1}");
         var cards = StudyExample.Shelf();
         foreach (int size in new[] { 1, 8, 32, 128 })
         {

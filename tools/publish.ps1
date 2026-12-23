@@ -78,6 +78,9 @@ try {
         [IO.Compression.ZipFile]::CreateFromDirectory($dest, $archive)
     }
     & (Join-Path $PSScriptRoot 'verify-package.ps1') -DirectoryName $DirectoryName -PublicZip:$PublicZip
-    if ($PublicZip) { Write-Host ('Public ZIP SHA256: ' + (Get-FileHash -LiteralPath $archive).Hash) }
+    if ($PublicZip) {
+        Write-Host ('Public ZIP SHA256: ' + (Get-FileHash -LiteralPath $archive).Hash)
+        Write-Host ('Public manifest SHA256: ' + (Get-FileHash -LiteralPath $manifest).Hash)
+    }
     Write-Host "Ready: $exe"
 } finally { Pop-Location }

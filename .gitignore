@@ -82,6 +82,11 @@
 !/samples/example.json
 !/tools/publish.ps1
 !/tools/verify-package.ps1
+!/tools/check-recovery.ps1
+!/tools/stage-portable.ps1
+!/tests/test_stage_portable.py
+!/tests/test_recovery_tool.py
+!/docs/portable.md
 !/tests/test_verify_package.py
 **/bin/
 **/obj/

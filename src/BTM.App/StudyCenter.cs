@@ -14,7 +14,8 @@ internal sealed partial class StudyCenter : Form
         internal readonly StudySeries Series = new() { ExpectedVersion = card?.Version };
         internal readonly LifecycleTrace? Trace = card == null ? null : new(card);
         internal bool NewSegment;
-        internal void Disconnect() { Series.BreakContinuity(); Trace?.Break(); NewSegment = false; }
+        internal bool Answered;
+        internal void Disconnect() { Series.BreakContinuity(); Trace?.Break(); NewSegment = Answered = false; }
         internal ActivationWindow? Arrival;
         internal BehaviorFacts? Saved;
         internal UsageGoal Goal;
@@ -163,7 +164,11 @@ internal sealed partial class StudyCenter : Form
         });
         catalog.DropDownItems.Add("查找安装目录中的同签名候选…", null, async (_, _) => await DiscoverNearby());
         Command(catalog, "从当前运行实例补充子组件…", () => Review(StudyDiscovery.Expand(Card())));
-        Command(catalog, "签名复核并预览版本更新…", () => Review(StudyInventory.RefreshVersion(Card())));
+        Command(catalog, "签名复核并预览版本更新…", () =>
+        {
+            var current = Card();
+            Review(StudyInventory.RefreshVersion(current), current);
+        });
         Command(catalog, "查看行为档案与待核实项…", ShowStudy);
         Command(catalog, "对照已勾选卡的观察进度…", CompareSamples);
         Command(catalog, "导入 / 更新只读知识卡…", Import);
@@ -247,6 +252,14 @@ internal sealed partial class StudyCenter : Form
         Command(catalog, "保存本轮行为摘要…", () => SaveFacts(false));
         Command(catalog, "清除当前卡的行为摘要…", () => SaveFacts(true));
         Command(catalog, "根据本地反馈复核知识卡…", ReviewFeedback);
+        var needs = new ToolStripMenuItem("本地需求建议");
+        watch.DropDownItems.Add(needs);
+        Command(needs, "查看依据与建议…", ShowNeeds);
+        foreach (var goal in Enum.GetValues<UsageGoal>())
+            Command(needs, "记录本段：" + Answer(goal) + "…", () => EditNeeds(NeedEdit.Append, goal));
+        Command(needs, "记录本段：不确定…", () => EditNeeds(NeedEdit.Append));
+        Command(needs, "撤回最近一条…", () => EditNeeds(NeedEdit.Undo));
+        Command(needs, "清空本版需求记录…", () => EditNeeds(NeedEdit.Clear));
         var tasks = new ToolStripMenuItem("标注样本任务（仅本窗口）");
         watch.DropDownItems.Add(tasks);
         foreach (string label in WorkPage.Labels)
@@ -570,16 +583,19 @@ internal sealed partial class StudyCenter : Form
             else { bar.Enabled = true; if (guard?.Cancelled == true) Stop(); }
         }
     }
-    private void Review(StudyRule card)
+    private void Review(StudyRule card, StudyRule? refreshFrom = null)
     {
         var old = targets.Find(t => t.Card?.Key == card.Key);
         string diff = old == null ? "新增" : "变更：" + string.Join("、", old.Card!.Diff(card)) + "\n" +
             ComponentPage.Delta(CardDelta.Compare(old.Card, card));
         var additions = card.Components.Where(c => old?.Card?.Components.Contains(c) != true).Select(c => "• " + c.File).ToArray();
         if (additions.Length > 0) diff += "\n" + string.Join("\n", additions.Take(8)) + (additions.Length > 8 ? "\n…" : "");
-        if (!Yes($"{card.Name} · {card.Version}\n{card.Folder}\\{card.Main}\n签名者要求：{card.Publisher}\n{card.Components.Length} 个程序 / {card.Services.Length} 项服务声明\n{diff}\n\n请核对来源及候选主程序。将知识卡保存在当前账户，可回退一版。卡片只用于观察，不会授权任何处置。")) return;
+        if (!Yes($"{card.Name} · {card.Version}\n{card.Folder}\\{card.Main}\n签名者要求：{card.Publisher}\n{card.Components.Length} 个程序 / {card.Services.Length} 项服务声明\n{diff}\n\n请核对来源及候选主程序。将知识卡保存在当前账户，可回退一版。观察目标、需求与摘要按卡片版本隔离。卡片只用于观察，不会授权任何处置。")) return;
         bool check = old?.Row.Checked ?? false;
         if (busy || paused != null || timer.Enabled) throw new InvalidOperationException("请先停止观察再更新知识卡。");
+        if (refreshFrom != null && (old?.Card != refreshFrom ||
+            !card.Encode().SequenceEqual(StudyInventory.RefreshVersion(refreshFrom).Encode())))
+            throw new InvalidOperationException("确认期间应用版本或知识卡已变化，未保存。请重新预览。");
         StudyLibrary.Save(card, check, old?.Card);
         if (old != null) Remove(old);
         var added = new Target(card.Name, card);

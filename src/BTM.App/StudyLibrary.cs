@@ -89,6 +89,7 @@ internal static class StudyLibrary
             key.DeleteValue(stale, false);
             key.DeleteValue("Facts-" + stale, false);
             key.DeleteValue("Goal-" + stale, false);
+            key.DeleteValue("Needs-" + stale, false);
         }
     }
     // A versioned aggregate; no executable paths, timestamps, session IDs or raw observations.
@@ -136,6 +137,27 @@ internal static class StudyLibrary
         if (next == UsageGoal.Observe) key.DeleteValue(field, false);
         else key.SetValue(field, (int)next);
         if (Goal(rule) != next) throw new IOException();
+    }
+    internal static NeedHistory Needs(StudyRule rule)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(Address(rule)) ?? throw new InvalidDataException();
+        RequireCurrent(key, rule);
+        return key.GetValue("Needs-" + BookName(rule)[6..]) switch
+        {
+            null => new(),
+            byte[] { Length: >= 1 and <= 5 } bytes => new(Encoding.Latin1.GetString(bytes)),
+            _ => throw new InvalidDataException()
+        };
+    }
+    internal static void StoreNeeds(StudyRule rule, NeedHistory expected, NeedHistory next)
+    {
+        using var guard = Lock();
+        using var key = Registry.CurrentUser.OpenSubKey(Address(rule), true) ?? throw new InvalidDataException();
+        if (Needs(rule) != expected) throw new InvalidOperationException("需求记录已变化，请重新核对。");
+        string field = "Needs-" + BookName(rule)[6..];
+        if (next.Answers.Length == 0) key.DeleteValue(field, false);
+        else key.SetValue(field, Encoding.Latin1.GetBytes(next.Answers), RegistryValueKind.Binary);
+        if (Needs(rule) != next) throw new IOException();
     }
     internal static void Forget(StudyRule rule)
     {
