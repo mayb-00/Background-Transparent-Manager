@@ -144,6 +144,7 @@ internal static class LiveSuite
             [new("driver.exe", Role.Main, "Main"), new("job.exe", Role.Background, "Background")], []);
         var trace = new LifecycleTrace(card);
         trace.Add(new(DateTimeOffset.UnixEpoch, [owner], true, 0, "1"));
+        await OptionalTrial.Run();
         await AfterUseTrial();
         using var main = await LabProcess.Open();
         using var helper = await LabProcess.Open();

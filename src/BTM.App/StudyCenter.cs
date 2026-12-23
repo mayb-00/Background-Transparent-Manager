@@ -116,6 +116,11 @@ internal sealed partial class StudyCenter : Form
             bar.Items.Add("模拟数据 · 点击左侧应用查看用量、共享依赖与时间线");
             bar.Items.Add("模拟动态档案", null, (_, _) => ShowStudy());
             bar.Items.Add("模拟多卡对照", null, (_, _) => CompareSamples());
+            bar.Items.Add("模拟非必要行为", null, (_, _) =>
+            {
+                using var view = new BehaviorDialog(cards[0], true, false, true);
+                view.ShowDialog(this);
+            });
             bar.Items.Add("模拟下载对照", null, (_, _) => StudyReport.Display(this, "浏览器下载 · 模拟", BrowserStudyPage.Describe()));
             message.Text = "演示不读取本机安装记录、知识卡或运行状态。所有统计均为虚构示例。";
             Shown += (_, _) => { if (apps.SelectedItems.Count == 0) apps.Items[0].Selected = true; Render(); };
@@ -171,6 +176,18 @@ internal sealed partial class StudyCenter : Form
         {
             var current = Card();
             Review(StudyInventory.RefreshVersion(current), current);
+        });
+        Command(catalog, "非必要行为治理（只读核对）…", () =>
+        {
+            if (timer.Enabled || paused != null || guard != null)
+                throw new InvalidOperationException("请先停止抽样或维护，再进入核对。");
+            var card = Card();
+            var library = StudyLibrary.Load(true).Select(x => x.Rule).ToArray();
+            bool same = library.Any(x => x.Encode().SequenceEqual(card.Encode())) && card.Version != "未知" &&
+                StudyInventory.CheckVersion(card) == card.Version;
+            bool shared = library.Any(x => x.Key != card.Key && x.Shares(card));
+            using var view = new BehaviorDialog(card, same, shared, false);
+            view.ShowDialog(this);
         });
         Command(catalog, "查看行为档案与待核实项…", ShowStudy);
         Command(catalog, "对照已勾选卡的观察进度…", CompareSamples);

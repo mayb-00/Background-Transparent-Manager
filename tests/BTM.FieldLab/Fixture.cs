@@ -37,10 +37,24 @@ internal static class Fixture
         using var data = new MemoryStream();
         var buffer = new byte[1024];
         bool login = false;
+        string features = "1111";
         while (Console.ReadLine() is { } command)
         {
             switch (command)
             {
+                case "feature-read": Console.WriteLine(features); continue;
+                case "feature-probe":
+                    if (features[0] == '1') window.Show();
+                    Application.DoEvents();
+                    // Recommendation, extra download and install are flags only, not actual actions.
+                    Console.WriteLine(features); continue;
+                case string setting when setting.StartsWith("feature-set:", StringComparison.Ordinal):
+                    if (setting.Split(':') is not [_, var prior, var next] || next.Length != 4 ||
+                        next.Any(c => c is not ('0' or '1'))) return 8;
+                    if (prior != features) { Console.WriteLine("conflict"); continue; }
+                    if (prior.Zip(next).Count(x => x.First != x.Second) != 1) return 9;
+                    features = next;
+                    Console.WriteLine("ok"); continue;
                 case "show": window.Show(); break;
                 case "hide": window.Hide(); break;
                 case "transfer":

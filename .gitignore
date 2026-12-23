@@ -76,6 +76,7 @@
 !/tests/observer.test.mjs
 !/docs/optional-adapter.md
 !/docs/after-use.md
+!/docs/optional-behavior.md
 !/tools/acceptance.py
 !/tests/test_acceptance.py
 !/src/BTM.App/btm.ico
