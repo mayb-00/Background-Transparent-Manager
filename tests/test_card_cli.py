@@ -36,12 +36,24 @@ class CardCommandTests(unittest.TestCase):
         self.assertEqual([1, 2], [r['index'] for r in result['results']])
         for row in result['results']:
             self.assertIsNone(row['processes'])
+            self.assertEqual('L0', row['Level'])
+            self.assertIsNone(row['candidates'])
+            self.assertIn('CheckIdentity', row['Steps'])
+            self.assertIn('ReviewSharing', row['Steps'])
             self.assertIn('SharedService', [e['Finding'] for e in row['Evidence']])
 
     def test_reject_duplicate_or_bad_set_before_sampling(self):
         self.assertEqual(self.invoke(1, '--study-cards', *self.cards, self.cards[0])['error'], 'invalid-card-set')
         self.cards[1].write_text('{}', encoding='utf-8')
         self.assertEqual(self.invoke(1, '--plan-cards', *self.cards)['error'], 'invalid-card-set')
+
+    def test_missing_install_is_not_zero_eligible_candidates(self):
+        result = self.invoke(1, '--discover-cards', *self.cards)
+        self.assertTrue(result['local'] and result['incomplete'])
+        for row in result['results']:
+            self.assertEqual('L0', row['Level'])
+            self.assertIsNone(row['candidates'])
+            self.assertIsNone(row['Components'][0]['Instances'])
 
     def test_limit_and_mixed_modes(self):
         self.assertEqual(self.invoke(2, '--plan-cards', *self.cards * 9)['error'], 'usage')

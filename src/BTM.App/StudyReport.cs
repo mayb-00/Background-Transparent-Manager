@@ -45,25 +45,54 @@ internal static class StudyReport
         return $"本轮 · {step} · {source}{gap}" + (run.StartedWithBackground ? " · 启动前已有后台" : "");
     }
     internal static string Describe(StudyRule card, IEnumerable<StudyRule> cards, StudyPoint? point, BehaviorFacts? saved,
-        BehaviorFacts? current, UsageGoal goal, bool demo)
+        BehaviorFacts? current, UsageGoal goal, bool demo, LifecycleTrace? trace = null)
     {
-        var report = ApplicationStudy.Describe(card, cards, point, saved, current);
+        var library = cards.ToArray();
+        var report = ApplicationStudy.Describe(card, library, point, saved, current);
+        var candidate = Adaptation.Assess(card, library, point, trace, saved);
         var plan = ObservationPlan.For(card, report, goal);
         var lines = new List<string> { $"{card.Name}    /    登记版本 {card.Version}" + (demo ? "    ·    虚构样本" : ""),
-            "只读档案 01    /    建议不是启动、配置或清理许可", "", "下一步　" + plan.Next,
+            "只读档案 02    /    建议不是启动、配置或清理许可", "",
+            $"当前证据 {candidate.Level}　" + (candidate.Level switch
+            {
+                Coverage.L0 => "身份或样本待核验", Coverage.L1 => "安装与版本匹配，尚未见完整主程序证据",
+                Coverage.L2 => "已见主程序与登记角色", _ => "本段见到空闲、使用与稳定归零"
+            }),
+            "仅评估本次证据，非软件总体评级。首页只用单次快照，连续轨迹请看应用中心。",
+            "候选方案　" + string.Join(" → ", candidate.Steps.Select(Step)),
+            "下一步　" + plan.Next,
             "参考问题（按声明文件名选取，不证明身份）", plan.Question, "", "跟随目标　" + GoalName(goal), plan.Boundary,
             "最长 30 分钟，随时可停止。不会替你判断消息、播放或传输是否完成。", "", "证据索引" };
+        if (candidate.Patterns.Length != 0) lines.Add("本次与历史线索　" + string.Join(" · ", candidate.Patterns.Select(p => p switch
+        {
+            Pattern.MultipleMain => "多主进程", Pattern.Hidden => "主窗未见", Pattern.Tray => "有托盘",
+            Pattern.Persistent => "曾稳定仅后台", Pattern.Cleared => "曾稳定归零", Pattern.Returned => "后台再现",
+            Pattern.LoginChanged => "登录项变化", Pattern.Shared => "共享声明", Pattern.Replacement => "更换或重开",
+            Pattern.Preexisting => "启动前已有后台", _ => "待核实"
+        })));
         foreach (var group in report.Evidence.GroupBy(e => e.Basis))
             lines.Add(Basis(group.Key) + "　" + string.Join(" · ", group.Select(e => Label(e.Finding) + " × " + e.Count)));
         if (saved != null && report.Advice == StudyAdvice.ValidateIdentity) lines.Add("已存次数仅属于登记卡片，不能套用到未核实版本。");
         lines.Add(""); lines.Add("声明结构（不等于已在运行）");
-        lines.AddRange(card.Components.Select(c => c.Label + "　/　" + c.File));
+        foreach (var node in candidate.Components)
+        {
+            var c = card.Components[node.Index - 1];
+            lines.Add($"{c.Label}　/　{c.File}　× {node.Instances?.ToString() ?? "—"}" +
+                (node.Shared ? "　重叠声明" : "") + (node.Ambiguous ? "　同角色标签重复" : ""));
+        }
         lines.AddRange(card.Services.Select(s => "声明服务　/　" + s));
-        foreach (var other in cards.Where(c => c.Key != card.Key && c.Shares(card))) lines.Add("可能共享　/　" + other.Name);
+        foreach (var other in library.Where(c => c.Key != card.Key && c.Shares(card))) lines.Add("可能共享　/　" + other.Name);
         if (report.Links.Length > 0) lines.Add("\n同快照关系线索（非所有权）");
         lines.AddRange(report.Links.Take(64).Select(l => $"{(l.ParentInSnapshot ? l.Parent : "未见父项")} → {l.Label}　× {l.Instances}"));
         return string.Join(Environment.NewLine, lines).ReplaceLineEndings(Environment.NewLine);
     }
+    private static string Step(ReviewStep step) => step switch
+    {
+        ReviewStep.CheckIdentity => "核对版本和身份", ReviewStep.CheckRoles => "核对角色与标签",
+        ReviewStep.ReviewSharing => "复核共享范围", ReviewStep.CheckActivation => "核对激活原因",
+        ReviewStep.PreserveTasks => "保留任务并核对用途", ReviewStep.CaptureUse => "从空闲跟随一次",
+        ReviewStep.RepeatCycle => "重复对照", ReviewStep.ObserveOnly => "继续只读观察", _ => "待核实"
+    };
     internal static void Display(Form owner, string title, string text)
     {
         using var form = new Form { Text = title, StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.Dpi,
@@ -89,7 +118,9 @@ internal static class StudyReport
         {
             var cards = args.Skip(1).Select(RulePicker.ReadCard).ToArray();
             if (cards.DistinctBy(c => c.Key).Count() != cards.Length) throw new InvalidDataException();
-            bool local = args[0] == "--study-cards";
+            bool discover = args[0] == "--discover-cards";
+            bool local = discover || args[0] == "--study-cards";
+            if (discover && cards.Length > 4) { output.WriteLine("{\"error\":\"usage\"}"); return 2; }
             var results = new List<object>();
             bool incomplete = false;
             foreach (var card in cards)
@@ -102,8 +133,20 @@ internal static class StudyReport
                     incomplete |= point is not { Complete: true } || point.Version != card.Version || point.Version == "未知";
                 }
                 var study = ApplicationStudy.Describe(card, cards, point);
+                var assessment = Adaptation.Assess(card, cards, point);
+                ComponentDraft? draft = null;
+                if (discover && assessment.Level != Coverage.L0)
+                {
+                    try { draft = StudyDiscovery.Nearby(card, cards, CancellationToken.None); }
+                    catch (Exception e) when (e is not OutOfMemoryException) { }
+                    incomplete |= draft is not { Partial: false };
+                }
                 results.Add(new { index = results.Count + 1, guide = ObservationPlan.Match(card), programs = card.Components.Length,
-                    study.Advice, study.Evidence, relationships = study.Links.Length, state = point?.State, processes = point?.Complete == true ? point.Processes.Length : (int?)null });
+                    assessment.Level, assessment.Patterns, assessment.Steps, assessment.Components,
+                    candidates = draft?.Options.Count, overlapping = draft?.Options.Count(x => x.Shared), partial = draft?.Partial,
+                    study.Advice, study.Evidence, relationships = study.Links.Length,
+                    state = assessment.Level == Coverage.L0 ? null : point?.State,
+                    processes = assessment.Level == Coverage.L0 ? (int?)null : point!.Processes.Length });
             }
             output.WriteLine(JsonSerializer.Serialize(new { schema = 1, local, incomplete, results },
                 new JsonSerializerOptions { Converters = { new JsonStringEnumConverter() } }));

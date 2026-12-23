@@ -1,6 +1,6 @@
 # 后台透明管家（BTM）项目方案 v0.2
 
-**当前交付：0.11 桌面预览版**。[通用应用理解、跟随与自检](field-guide.md)覆盖 P4～P9 的首轮只读与隔离实现，不代表多应用深度管理、系统级唤醒或正式安装卸载已验收。
+**当前交付：0.12 桌面预览版**。[Windows 行为实验室与适配分级](field-lab.md)新增私有桌面真实窗口、组合真值表、同签名候选发现和只读适配方案。[通用应用理解、跟随与自检](field-guide.md)覆盖 P4～P9 的首轮只读与隔离实现，不代表多应用深度管理、系统级唤醒或正式安装卸载已验收。
 
 多应用首页使用分层导航、按需快照与独立详情。安静模式只管理询问和自然退出复查，限时跟随无需预选来源，行为知识库按卡片版本保存用户确认的统计。原入口的系统级拦截、后台常驻部署和永久清理授权不在当前范围。界面设计参考 [Windows 导航](https://learn.microsoft.com/windows/apps/design/controls/navigationview)、[排版层次](https://learn.microsoft.com/windows/apps/design/style/typography) 和 [颜色原则](https://learn.microsoft.com/windows/apps/design/style/color)，当前[见微图版](folio.md)采用原创银杏叶、侧芽与根系。入口设计遵循 [Shell Links](https://learn.microsoft.com/windows/win32/shell/links) 与 [用户决定任务栏固定](https://learn.microsoft.com/windows/apps/design/shell/pin-to-taskbar) 的边界。[前五阶段 36 项实现与限制](first-five.md)以可执行入口、使用范围和验收边界分别记录。应用中心支持多应用抽样、知识卡迭代、依赖线索、行为标注和资源趋势。公开版可临时选择只读应用规则、切换检查目标。离线命令支持规则校验与变更分类；授权版只在核准的安装版本下提供管理入口。下一款应用仍需单独建立和验证规则，不以切换演示代替真实适配。优先打通「打开管家 → 看懂状态 → 按需使用 → 查看结果 → 按需恢复」。日常使用和公开演示见[使用说明](usage.md)。开发中使用自动化和隔离模拟，不逐项安排用户操作；交付时合并验收一次，真实反例再按影响定向修正。模拟通过不标为实机通过。
 

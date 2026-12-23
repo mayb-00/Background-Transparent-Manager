@@ -11,7 +11,9 @@ internal sealed class StudyCenter : Form
         internal StudyRule? Card => card;
         internal InstalledApp? Installed => installed;
         internal bool Native => Card == null && Installed == null;
-        internal readonly StudySeries Series = new();
+        internal readonly StudySeries Series = new() { ExpectedVersion = card?.Version };
+        internal readonly LifecycleTrace? Trace = card == null ? null : new(card);
+        internal void Disconnect() { Series.BreakContinuity(); Trace?.Break(); }
         internal ActivationWindow? Arrival;
         internal BehaviorFacts? Saved;
         internal UsageGoal Goal;
@@ -136,6 +138,7 @@ internal sealed class StudyCenter : Form
             using var pick = new OpenFileDialog { Filter = "Program Files 中的主程序|*.exe", AddToRecent = false, DereferenceLinks = false };
             if (pick.ShowDialog(this) == DialogResult.OK) Review(StudyInventory.Generate(pick.FileName, Path.GetFileNameWithoutExtension(pick.FileName)));
         });
+        catalog.DropDownItems.Add("查找安装目录中的同签名候选…", null, async (_, _) => await DiscoverNearby());
         Command(catalog, "从当前运行实例补充子组件…", () => Review(StudyDiscovery.Expand(Card())));
         Command(catalog, "签名复核并预览版本更新…", () => Review(StudyInventory.RefreshVersion(Card())));
         Command(catalog, "查看行为档案与待核实项…", () =>
@@ -143,7 +146,7 @@ internal sealed class StudyCenter : Form
             var card = Card();
             var target = Current!;
             StudyReport.Display(this, "行为档案 · 只读", StudyReport.Describe(card, targets.Select(t => t.Card).OfType<StudyRule>(),
-                target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, false));
+                target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, false, target.Trace));
         });
         Command(catalog, "导入 / 更新只读知识卡…", Import);
         Command(catalog, "导出选中知识卡…", Export);
@@ -165,7 +168,7 @@ internal sealed class StudyCenter : Form
             if (busy || paused != null || timer.Enabled || Current is not { Card: not null } target) return;
             foreach (var t in targets) t.Row.Checked = t == target;
             followOnce = target;
-            target.Series.BreakContinuity();
+            target.Disconnect();
             await Sample();
             if (IsDisposed) return;
             if (followOnce != target || target.Series.Last is not { State: RuntimeState.Absent } before ||
@@ -180,7 +183,7 @@ internal sealed class StudyCenter : Form
         watch.DropDownItems.Add("每 5 秒抽样，最多 30 分钟", null, async (_, _) =>
         {
             if (busy || paused != null || timer.Enabled || Checked.Length == 0) return;
-            foreach (var t in Checked) t.Series.BreakContinuity();
+            foreach (var t in Checked) t.Disconnect();
             elapsed.Restart(); timer.Start(); await Sample();
         });
         watch.DropDownItems.Add(pause);
@@ -424,7 +427,7 @@ internal sealed class StudyCenter : Form
             }
             paused = Checked;
             timer.Stop(); // The original 30-minute wall-time limit keeps running.
-            foreach (var t in targets) t.Series.BreakContinuity();
+            foreach (var t in targets) t.Disconnect();
             pause.Text = "继续只读抽样";
             message.Text = "已暂停 · F8 继续，原 30 分钟期限不延长。启动限制不变。";
             Render();
@@ -512,6 +515,42 @@ internal sealed class StudyCenter : Form
         added.Row.EnsureVisible();
         Render();
     }
+    private async Task DiscoverNearby()
+    {
+        if (busy || timer.Enabled || paused != null || Current?.Card is not { } card)
+        {
+            message.Text = "请先停止抽样并选中一张只读卡。"; return;
+        }
+        using var stop = new CancellationTokenSource();
+        void Cancel(object? sender, FormClosedEventArgs e) => stop.Cancel();
+        FormClosed += Cancel;
+        StudyRule? preview = null;
+        try
+        {
+            await Work(async () =>
+            {
+                message.Text = "正在核对安装目录中的候选程序；不会运行程序或自动保存。";
+                var draft = await Task.Run(() => StudyDiscovery.Nearby(card, StudyLibrary.Load(true).Select(x => x.Rule).ToArray(), stop.Token));
+                if (IsDisposed) return;
+                message.Text = $"发现 {draft.Options.Count} 个同签名候选。" + (draft.Partial ? "部分目录或文件未检查。" : "仅限本次搜索范围。");
+                if (draft.Options.Count == 0) return;
+                using var chooser = new Form { Text = "组件候选 · 仅供观察", StartPosition = FormStartPosition.CenterParent,
+                    ClientSize = new Size(620, 420), Font = Font };
+                var list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, HorizontalScrollbar = true };
+                foreach (var option in draft.Options) list.Items.Add((option.Shared ? "[重叠，不能添加] " : "") + option.File, false);
+                list.ItemCheck += (_, e) => { if (draft.Options[e.Index].Shared) e.NewValue = CheckState.Unchecked; };
+                var ok = new Button { Text = "预览所选项", Dock = DockStyle.Bottom, Height = 42, DialogResult = DialogResult.OK };
+                chooser.Controls.AddRange([list, ok, new Label { Dock = DockStyle.Top, Height = 78, Text = message.Text +
+                    "\n同目录和签名不能证明归属或用途。仅勾选已核实的辅助程序，将作为待核对的后台角色，不授予清理权。" }]);
+                if (chooser.ShowDialog(this) != DialogResult.OK || list.CheckedIndices.Count == 0) return;
+                var next = draft.Preview(card, list.CheckedIndices.Cast<int>().ToArray());
+                await Task.Run(() => StudyDiscovery.Recheck(card, next));
+                preview = next;
+            });
+        }
+        finally { FormClosed -= Cancel; }
+        if (!IsDisposed && preview != null) Guard(() => Review(preview));
+    }
     private void Import()
     {
         using var pick = new OpenFileDialog { Filter = "BTM 只读知识卡|*.btmcard", Multiselect = true, AddToRecent = false, DereferenceLinks = false };
@@ -544,8 +583,8 @@ internal sealed class StudyCenter : Form
             catch (Exception e) when (e is not OutOfMemoryException) { point = new(DateTimeOffset.Now, [], false, null, null); }
             if (IsDisposed) return;
             t.Series.Add(point);
-            if (followOnce == t && t.Card != null && (point.Version != t.Card.Version || point.Version == "未知"))
-                t.Series.Run.Interrupt();
+            if (t.Series.Run.Phase == RunPhase.Interrupted) t.Trace?.Break();
+            else t.Trace?.Add(point);
             if (t.Arrival?.Observe(point) is string evidence)
             {
                 FinishArrival(t, point.At, evidence);

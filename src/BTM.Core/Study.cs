@@ -88,6 +88,7 @@ public sealed record StudyPoint(DateTimeOffset At, ObservedProcess[] Processes, 
 public sealed record UsageSample(DateTimeOffset At, long? Bytes, long? Background);
 public sealed class StudySeries
 {
+    public string? ExpectedVersion { get; init; }
     public BehaviorBook Behavior { get; } = new();
     public ObservationRun Run { get; } = new();
     private readonly Queue<string> events = new();
@@ -131,8 +132,10 @@ public sealed class StudySeries
         if (prior != null && next.At <= prior.At) { BreakContinuity(); return; }
         disconnected = false;
         Last = next;
-        Run.Add(next);
-        Behavior.Add(next);
+        bool mismatch = ExpectedVersion != null && (next.Version != ExpectedVersion || next.Version == "未知");
+        bool gap = prior != null && (next.At - prior.At).TotalSeconds > 20;
+        if (mismatch || gap) Run.Interrupt(); else Run.Add(next);
+        if (mismatch) Behavior.BreakContinuity(); else Behavior.Add(next);
         if (memory.Count >= 45) memory.Dequeue();
         memory.Enqueue(new(next.At, next.Bytes, next.BackgroundBytes));
         Cpu = BackgroundCpu = null;
@@ -141,7 +144,13 @@ public sealed class StudySeries
             RuntimeState.Absent => "未见登记进程", RuntimeState.Visible => "发现主窗口", RuntimeState.MainHidden => "主程序无可见主窗",
             RuntimeState.Background => "仅后台角色", RuntimeState.Tray => "托盘角色仍在", _ => "采样不完整"
         });
-        if (prior?.Enabled is int before && next.Enabled is int after && before != after)
+        if (mismatch)
+        {
+            if (prior?.Version != next.Version) Note(next.At, "与登记版本不符，暂停本轮行为推断");
+            seen = false;
+            return;
+        }
+        if (prior?.Enabled is int before && next.Enabled is int after && before != after && !gap && prior.Version == next.Version)
             Note(next.At, after > before ? "自启入口增加，需复核来源" : "自启入口减少");
         if (prior?.Version != null && next.Version != null && prior.Version != next.Version) Note(next.At, "应用版本变化");
         if (next.Complete && prior is { Complete: true } && next.At - prior.At <= TimeSpan.FromSeconds(20) && prior.Version == next.Version)

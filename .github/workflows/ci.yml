@@ -32,8 +32,12 @@ jobs:
       - name: Test (.NET)
         run: dotnet test BTM.slnx -c Release --no-build
 
-      - name: Replay application lifecycles with self-owned workers
+      - name: Verify generated lifecycles and self-owned private desktop fixtures
+        timeout-minutes: 3
         run: dotnet run --project tests/BTM.FieldLab -c Release --no-build
+
+      - name: Measure dossier and adaptation costs (informational)
+        run: dotnet run --project tests/BTM.FieldLab -c Release --no-build -- --benchmark
 
       - name: Run Python Tests
         run: python -m unittest discover -s tests -v

@@ -40,7 +40,8 @@
 !/tests/test_exit_replay.py
 !/tests/BTM.FieldLab/
 /tests/BTM.FieldLab/*
-!/tests/BTM.FieldLab/Program.cs
+!/tests/BTM.FieldLab/*.cs
+!/docs/field-lab.md
 !/tests/BTM.FieldLab/BTM.FieldLab.csproj
 !/tests/test_workflow.py
 !/tests/test_card_cli.py

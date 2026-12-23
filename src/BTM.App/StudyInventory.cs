@@ -136,7 +136,7 @@ internal static class StudyInventory
         next.Validate();
         return next;
     }
-    private static string Locate(StudyRule card)
+    internal static string Locate(StudyRule card)
     {
         card.Validate();
         var matches = new List<string>();

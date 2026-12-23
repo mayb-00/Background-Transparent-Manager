@@ -26,11 +26,74 @@ internal static class StudyDiscovery
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool Process32NextW(SafeFileHandle snapshot, ref Entry entry);
 
+    // Explicit, bounded inventory. No execution or recursive traversal through links.
+    internal static ComponentDraft Nearby(StudyRule card, StudyRule[] library, CancellationToken cancel)
+    {
+        string root = StudyInventory.Locate(card);
+        string main = Path.Combine(root, card.Main);
+        using var pinned = File.OpenRead(main);
+        if (card.Version == "未知" || FileVersionInfo.GetVersionInfo(main).FileVersion != card.Version ||
+            !WindowsApi.SignedBy(main, card.Publisher)) throw new InvalidOperationException("请先复核当前版本。");
+        var pending = new Queue<(string Folder, int Depth)>();
+        pending.Enqueue((root, 0));
+        var files = new List<string>();
+        int dirs = 1, entries = 0, verified = 0;
+        bool partial = false;
+        var clock = Stopwatch.StartNew();
+        while (pending.TryDequeue(out var item))
+        {
+            try
+            {
+                StudyInventory.CheckPath(item.Folder);
+                foreach (var path in Directory.EnumerateFileSystemEntries(item.Folder))
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    if (++entries > 512 || clock.ElapsedMilliseconds > 4000) return new(card, library, files, true);
+                    var attr = File.GetAttributes(path);
+                    if ((attr & FileAttributes.ReparsePoint) != 0) { partial = true; continue; }
+                    if ((attr & FileAttributes.Directory) != 0)
+                    {
+                        if (item.Depth < 2 && dirs < 24) { pending.Enqueue((path, item.Depth + 1)); dirs++; }
+                        else partial = true;
+                        continue;
+                    }
+                    if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    string relative = Path.GetRelativePath(root, path);
+                    if (card.Components.Any(c => c.File.Equals(relative, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (++verified > 32) return new(card, library, files, true);
+                    StudyInventory.CheckPath(path);
+                    using var file = File.OpenRead(path);
+                    if (WindowsApi.SignedBy(path, card.Publisher)) files.Add(relative);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { partial = true; }
+        }
+        return new(card, library, files, partial);
+    }
+
+    internal static void Recheck(StudyRule old, StudyRule next)
+    {
+        string folder = StudyInventory.Locate(old);
+        if (StudyInventory.CheckVersion(old) != old.Version) throw new InvalidDataException();
+        var library = StudyLibrary.Load(true).Select(x => x.Rule).ToArray();
+        var added = next.Components.Skip(old.Components.Length).ToArray();
+        foreach (var component in added)
+        {
+            string path = Path.Combine(folder, component.File);
+            StudyInventory.CheckPath(path);
+            using var file = File.OpenRead(path);
+            if (!WindowsApi.SignedBy(path, old.Publisher)) throw new InvalidDataException();
+        }
+        var draft = new ComponentDraft(old, library, added.Select(x => x.File), false);
+        if (draft.Partial || draft.Options.Count != added.Length || draft.Options.Any(x => x.Shared))
+            throw new InvalidOperationException("候选范围或共享声明已变化，请重新检查。");
+    }
+
     internal static StudyRule Expand(StudyRule card)
     {
         var point = StudyInventory.Read(card);
         var parents = point.Processes.Where(p => p.Role == Role.Main).ToDictionary(p => p.Id);
-        if (!point.Complete || parents.Count == 0) throw new InvalidOperationException("需要原主程序仍在运行且身份核验完整。");
+        if (!point.Complete || parents.Count == 0 || point.Version != card.Version || point.Version == "未知") throw new InvalidOperationException("需要原主程序仍在运行且身份核验完整。");
         using var snapshot = CreateToolhelp32Snapshot(2, 0);
         var entry = new Entry { Size = (uint)Marshal.SizeOf<Entry>() };
         if (snapshot.IsInvalid || !Process32FirstW(snapshot, ref entry)) throw new IOException();
@@ -55,7 +118,7 @@ internal static class StudyDiscovery
                 if (programs.Any(c => c.File.Equals(relative, StringComparison.OrdinalIgnoreCase))) continue;
                 StudyInventory.CheckPath(file);
                 if (!WindowsApi.SignedBy(file, card.Publisher) || child.HasExited || parent.HasExited) continue;
-                var candidate = new ProgramRule(relative, Role.Background, "候选子组件（用途待核对）");
+                var candidate = new ProgramRule(relative, Role.Background, $"候选子组件 {programs.Count + 1}（用途待核对）");
                 (card with { Components = [.. programs, candidate] }).Validate();
                 programs.Add(candidate);
             }

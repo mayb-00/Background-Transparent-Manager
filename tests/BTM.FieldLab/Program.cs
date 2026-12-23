@@ -3,6 +3,10 @@ using BTM.Core;
 
 // Live, self-owned child processes; role, visibility and sampling time are synthetic.
 // No desktop interaction, process enumeration, system settings or forced shutdown.
+if (args is ["--fixture"]) return Fixture.Run();
+if (args is ["--benchmark"]) return Matrix.Benchmark();
+if (args is ["--matrix"]) return Matrix.Verify();
+if (args is ["--live"]) return await LiveSuite.Run();
 if (args is ["--worker"])
 {
     Console.WriteLine("ready");
@@ -61,7 +65,8 @@ foreach (var scenario in cases)
     }
     finally { foreach (var id in children.Keys.ToArray()) Stop(id); }
 }
-return 0;
+if (Matrix.Verify() != 0) return 1;
+return await LiveSuite.Run();
 
 void Stop(char id)
 {
