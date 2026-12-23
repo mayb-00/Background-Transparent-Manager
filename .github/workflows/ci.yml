@@ -39,6 +39,10 @@ jobs:
       - name: Measure dossier and adaptation costs (informational)
         run: dotnet run --project tests/BTM.FieldLab -c Release --no-build -- --benchmark
 
+      - name: Verify bounded launch routes and duplicate protection
+        timeout-minutes: 2
+        run: dotnet tests/BTM.RouteLab/bin/Release/net10.0-windows/BTM.RouteLab.dll --routes
+
       - name: Run Python Tests
         run: python -m unittest discover -s tests -v
 

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseAppHost>true</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/BTM.Core/BTM.Core.csproj" />
+    <Compile Include="../../src/BTM.App/EntryEvidence.cs" Link="EntryEvidence.cs" />
+    <Compile Include="../../src/BTM.App/ShellShortcut.cs" Link="ShellShortcut.cs" />
+    <Compile Include="../../src/BTM.App/ArrivalWatch.cs" Link="ArrivalWatch.cs" />
+    <Compile Include="../../src/BTM.App/LaunchSlot.cs" Link="LaunchSlot.cs" />
+  </ItemGroup>
+</Project>

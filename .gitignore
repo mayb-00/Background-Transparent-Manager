@@ -38,6 +38,11 @@
 /tests/*
 !/tests/test_snapshot_totals.py
 !/tests/test_exit_replay.py
+!/tests/BTM.RouteLab/
+/tests/BTM.RouteLab/*
+!/tests/BTM.RouteLab/*.cs
+!/tests/BTM.RouteLab/BTM.RouteLab.csproj
+!/docs/activation.md
 !/tests/BTM.FieldLab/
 /tests/BTM.FieldLab/*
 !/tests/BTM.FieldLab/*.cs

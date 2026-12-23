@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 namespace BTM.App;
 
-internal sealed class StudyCenter : Form
+internal sealed partial class StudyCenter : Form
 {
     private sealed class Target(string name, StudyRule? card = null, InstalledApp? installed = null)
     {
@@ -71,7 +71,8 @@ internal sealed class StudyCenter : Form
         panels.Controls.Add(side, 1, 0);
         Controls.AddRange([panels, cancelGuard, message, arrivalNotice, bar]);
         countdown.Tick += (_, _) => RefreshArrival();
-        Disposed += (_, _) => countdown.Dispose();
+        quick.Tick += async (_, _) => await ProbeName();
+        Disposed += (_, _) => { EndWatch(); quick.Dispose(); countdown.Dispose(); };
         cancelGuard.Click += (_, _) => { guard?.Cancel(); if (!busy) Stop(); };
         apps.Columns.Add("应用 / 勾选观察", 202);
         apps.Columns.Add("来源", 100);
@@ -84,6 +85,7 @@ internal sealed class StudyCenter : Form
             for (int i = 0; i < widths.Length; ++i) apps.Columns[i].Width = w * widths[i] / 100;
         };
         apps.SelectedIndexChanged += (_, _) => Render();
+        apps.ItemCheck += (_, _) => { if (watched != null) EndWatch(); };
         ToolStripMenuItem MenuGroup(string text)
         {
             var group = new ToolStripMenuItem(text);
@@ -174,7 +176,7 @@ internal sealed class StudyCenter : Form
                 Stop(); message.Text = "未建立版本一致的空闲基线，不跟随。可使用普通只读抽样。"; return;
             }
             elapsed.Restart(); timer.Start();
-            message.Text = "已就绪 · 现在请照常打开应用。只观察进程出现，不接管或推断具体打开方式。";
+            message.Text = "已就绪 · 请照常打开应用。前 90 秒加快检查，不接管应用或推断具体入口。";
         });
         watch.DropDownItems.Add("检查勾选应用", null, async (_, _) => await Sample());
         watch.DropDownItems.Add("每 5 秒抽样，最多 30 分钟", null, async (_, _) =>
@@ -194,27 +196,29 @@ internal sealed class StudyCenter : Form
         Command(watch, "将选中应用当前用量设为基线", () => { Current?.Series.Mark(); Render(); });
         Command(watch, "检查文件 / 协议关联…", () => CheckAssociation(null));
         var follow = MenuGroup("观察外部启动");
-        for (int i = 0; i < 5; i++)
+        string[] routes = [.. labels.Take(5), "Windows 搜索", "其他应用调用"];
+        for (int i = 0; i < routes.Length; i++)
         {
             int source = i;
-            follow.DropDownItems.Add(labels[i] + "…", null, async (_, _) =>
+            follow.DropDownItems.Add(routes[i] + "…", null, async (_, _) =>
             {
                 if (busy || paused != null || Current is not { Installed: null } target) return;
                 try
                 {
                     if (targets.Any(t => t.Arrival != null))
                         throw new InvalidOperationException("正在等待外部启动，请按顶部提示打开应用，或先取消本次等待。");
-                    if (source >= 3 && !CheckAssociation(source == 4)) return;
-                    if (!Yes($"先检查 {target.Name} 是否已退出，再等待 90 秒。请在提示就绪后自行通过「{labels[source]}」打开。\n\n仅记录出现时间与指定入口的关联线索，不读取地址或文件内容，不接管进程。接着只读抽样最多 30 分钟，可随时停止。")) return;
+                    if (source is 3 or 4 && !CheckAssociation(source == 4)) return;
+                    if (!Yes($"先检查 {target.Name} 是否已退出，再等待 90 秒。请在提示就绪后自行通过「{routes[source]}」打开。\n\n仅记录出现时间与指定入口的关联线索，不读取地址或文件内容，不接管进程。接着只读抽样最多 30 分钟，可随时停止。")) return;
                     if (busy || IsDisposed) return;
                     var previous = target.Series.Last;
                     target.Row.Checked = true;
                     await Sample();
                     if (IsDisposed || !targets.Contains(target) || !target.Row.Checked || target.Series.Last is not { State: RuntimeState.Absent } before ||
-                        ReferenceEquals(previous, before) ||
+                        ReferenceEquals(previous, before) || before.Version != (target.Card?.Version ?? profile?.Version) ||
+                        string.IsNullOrWhiteSpace(before.Version) || before.Version == "未知" ||
                         DateTimeOffset.Now - before.At > TimeSpan.FromSeconds(10)) throw new InvalidOperationException("未能建立空闲基线，不能判定新的外部启动。");
                     if (!timer.Enabled) { elapsed.Restart(); timer.Start(); }
-                    BeginArrival(target, before.At, labels[source]);
+                    BeginArrival(target, before.At, routes[source]);
                 }
                 catch (Exception ex) when (ex is not OutOfMemoryException) { Failure(ex); }
             });
@@ -244,6 +248,7 @@ internal sealed class StudyCenter : Form
             {
                 if (guard != null || paused != null) return;
                 if (!Yes($"仅限 {profile.Rule.DisplayName} 在本次管理事务内的当前用户登录项。\n\n未来最多 30 分钟内，若应用已退出，原登录项连续两次与备份精确匹配，将自动重新移除一次，不另弹窗。不能判断回写者，期间请勿自行恢复该项。\n\n不会修改任务、服务或其他应用。关闭窗口、停止抽样、中断或冲突即撤销。是否授权？")) return;
+                EndWatch();
                 guard = new LoginGuard(profile);
                 targets.Single(t => t.Native).Row.Checked = true;
                 cancelGuard.Visible = true;
@@ -300,6 +305,7 @@ internal sealed class StudyCenter : Form
         base.WndProc(ref m);
         if (m.Msg != 0x218 || (int)m.WParam is not (6 or 7 or 18) || timer == null || !timer.Enabled || IsDisposed) return;
         if (elapsed.Elapsed >= TimeSpan.FromMinutes(30)) { Stop(); return; }
+        EndWatch();
         CancelArrival("电源状态变化，外部启动观察已中断");
         foreach (var t in Checked)
         {
@@ -312,6 +318,11 @@ internal sealed class StudyCenter : Form
     private void BeginArrival(Target target, DateTimeOffset at, string source)
     {
         target.Arrival = new(at, source);
+        if (target.Series.Last is { } before && before.At == at && Eligible(target))
+        {
+            EndWatch();
+            WatchPoint(target, before);
+        }
         target.Series.Note(at, $"等待外部启动 · 预选「{source}」");
         countdown.Start();
         RefreshArrival();
@@ -343,6 +354,7 @@ internal sealed class StudyCenter : Form
     {
         countdown.Stop();
         target.Arrival = null;
+        if (watched == target && followOnce != target) EndWatch();
         target.Series.Note(at, result);
         arrivalNotice.BackColor = Color.FromArgb(228, 238, 250);
         arrivalNotice.ForeColor = Color.FromArgb(25, 50, 86);
@@ -431,6 +443,7 @@ internal sealed class StudyCenter : Form
                 message.Text = "仅可暂停普通只读抽样。维护和外部启动等待请直接停止。";
                 return;
             }
+            EndWatch();
             paused = Checked;
             timer.Stop(); // The original 30-minute wall-time limit keeps running.
             foreach (var t in targets) t.Disconnect();
@@ -448,6 +461,7 @@ internal sealed class StudyCenter : Form
     }
     private void Stop()
     {
+        EndWatch();
         EndGuard();
         paused = null;
         pause.Text = "暂停只读抽样";
@@ -476,6 +490,7 @@ internal sealed class StudyCenter : Form
     }
     private void Remove(Target t)
     {
+        if (watched == t) EndWatch();
         if (t.Arrival != null) CancelArrival("应用卡已变更，外部启动观察已结束");
         targets.Remove(t); t.Row.Remove();
     }
@@ -596,7 +611,10 @@ internal sealed class StudyCenter : Form
             t.Series.Add(point);
             if (t.Series.Run.Phase == RunPhase.Interrupted) t.Trace?.Break();
             else t.Trace?.Add(point);
-            if (t.Arrival?.Observe(point) is string evidence)
+            if (watched != null || Eligible(t)) WatchPoint(t, point);
+            if (t.Arrival != null && (point.Version != (t.Card?.Version ?? profile?.Version) || string.IsNullOrWhiteSpace(point.Version) || point.Version == "未知"))
+                FinishArrival(t, point.At, "版本变化或无法核实，未关联启动。");
+            else if (t.Arrival?.Observe(point) is string evidence)
             {
                 FinishArrival(t, point.At, evidence);
             }

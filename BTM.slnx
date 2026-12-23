@@ -7,5 +7,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/BTM.Core.Tests/BTM.Core.Tests.csproj" />
     <Project Path="tests/BTM.FieldLab/BTM.FieldLab.csproj" />
+    <Project Path="tests/BTM.RouteLab/BTM.RouteLab.csproj" />
   </Folder>
 </Solution>

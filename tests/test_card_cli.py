@@ -69,6 +69,12 @@ class CardCommandTests(unittest.TestCase):
         self.assertEqual('invalid-card-set', self.invoke(1, '--trace-cards', *self.cards, self.cards[0])['error'])
         self.assertIsNone(self.invoke(2, '--readiness', '--trace-cards'))
 
+    def test_await_never_launches_or_trusts_missing_install(self):
+        self.assertEqual('usage', self.invoke(2, '--await-card', *self.cards)['state'])
+        self.assertEqual('usage', self.invoke(2, '--launch', '--await-card')['state'])
+        result = self.invoke(1, '--await-card', self.cards[0])
+        self.assertEqual({'state': 'unavailable', 'source': 'unverified', 'creationToSampleMs': None}, result)
+
     def test_limit_and_mixed_modes(self):
         self.assertEqual(self.invoke(2, '--plan-cards', *self.cards * 9)['error'], 'usage')
         self.assertIsNone(self.invoke(2, '--readiness', '--plan-cards'))
