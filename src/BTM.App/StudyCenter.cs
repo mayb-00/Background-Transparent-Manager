@@ -113,6 +113,7 @@ internal sealed partial class StudyCenter : Form
             apps.CheckBoxes = false;
             bar.Items.Add("模拟数据 · 点击左侧应用查看用量、共享依赖与时间线");
             bar.Items.Add("模拟动态档案", null, (_, _) => ShowStudy());
+            bar.Items.Add("模拟多卡对照", null, (_, _) => CompareSamples());
             message.Text = "演示不读取本机安装记录、知识卡或运行状态。所有统计均为虚构示例。";
             Shown += (_, _) => { if (apps.SelectedItems.Count == 0) apps.Items[0].Selected = true; Render(); };
             FormClosed += (_, _) => timer.Dispose();
@@ -120,6 +121,23 @@ internal sealed partial class StudyCenter : Form
         }
         var catalog = MenuGroup("应用");
         Command(catalog, "查看离线演示…", () => { using var exampleForm = new StudyCenter(true); exampleForm.ShowDialog(this); });
+        catalog.DropDownItems.Add("对照 13 款应用的常见安装位置…", null, async (_, _) =>
+        {
+            if (busy || timer.Enabled || paused != null) { message.Text = "请先停止抽样再进行候选对照。"; return; }
+            await Work(async () =>
+            {
+                using var stop = new CancellationTokenSource();
+                void Cancel(object? sender, FormClosedEventArgs e) => stop.Cancel();
+                FormClosed += Cancel;
+                try
+                {
+                    var rows = await Task.Run(() => AppSurvey.Scan(stop.Token));
+                    if (!IsDisposed) StudyReport.Display(this, "常见安装位置对照 · 单次只读", AppSurvey.Describe(rows));
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+                finally { FormClosed -= Cancel; }
+            });
+        });
         catalog.DropDownItems.Add("发现已安装应用", null, async (_, _) => await Work(async () =>
         {
             var found = await Task.Run(StudyInventory.Discover);
@@ -147,6 +165,7 @@ internal sealed partial class StudyCenter : Form
         Command(catalog, "从当前运行实例补充子组件…", () => Review(StudyDiscovery.Expand(Card())));
         Command(catalog, "签名复核并预览版本更新…", () => Review(StudyInventory.RefreshVersion(Card())));
         Command(catalog, "查看行为档案与待核实项…", ShowStudy);
+        Command(catalog, "对照已勾选卡的观察进度…", CompareSamples);
         Command(catalog, "导入 / 更新只读知识卡…", Import);
         Command(catalog, "导出选中知识卡…", Export);
         Command(catalog, "回退到上一份知识卡…", () => Review(StudyLibrary.Previous(Card()) ?? throw new InvalidOperationException("没有可用的旧版本。")));
@@ -406,6 +425,26 @@ internal sealed partial class StudyCenter : Form
             .SelectMany(t => ComponentContext.CommonInstances(card, last, t.Card!, t.Series.Last!)).Distinct().ToArray() : [];
         StudyReport.Display(this, "行为档案 · 只读", StudyReport.Describe(card, targets.Select(t => t.Card).OfType<StudyRule>(),
             target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, demo, target.Trace, common, target.Series.Work.Current));
+    }
+    private void CompareSamples()
+    {
+        var selected = (demo ? targets.ToArray() : Checked).Where(t => t.Card != null).ToArray();
+        if (selected.Length is 0 or > 16) { message.Text = "请勾选 1 至 16 张只读卡。"; return; }
+        var cards = targets.Select(t => t.Card).OfType<StudyRule>().ToArray();
+        var lines = new List<string> { demo ? "模拟 · 虚构样本" : "仅对照只读卡各自最后的样本，不是实时同步快照。",
+            "周期指本段空闲 → 主程序 → 稳定归零。多次归零不代表任务完成，也不增加管理权限。" };
+        foreach (var target in selected)
+        {
+            var card = target.Card!;
+            var point = target.Series.Last;
+            var protocol = StudyProtocol.Review(card, cards, point, target.Trace);
+            var level = Adaptation.Assess(card, cards, point, target.Trace).Level;
+            lines.Add("");
+            lines.Add($"{card.Name} · {level} · {protocol.Cycles} 个完整周期 · " + (point?.At.LocalDateTime.ToString("MM-dd HH:mm:ss") ?? "无样本"));
+            lines.Add(ObservationPlan.For(card, ApplicationStudy.Describe(card, cards, point), target.Goal).Question);
+            lines.Add(StudyReport.NextSamples(protocol));
+        }
+        StudyReport.Display(this, "多卡对照 · 只读", string.Join("\r\n", lines));
     }
     private void ChangeGoal(UsageGoal goal)
     {

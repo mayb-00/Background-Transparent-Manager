@@ -9,10 +9,14 @@ TEXT = {'.cs', '.csproj', '.py', '.ps1', '.md', '.yml', '.json', '.slnx', '.prop
 REPEAT = re.compile(r'([\w\u2600-\u27ff]{1,24})(?:[ \t,，]*\1){11,}')
 
 
-def inspect(text):
+def inspect(text, name=''):
     prior = None
     run = 0
     for number, line in enumerate(text.splitlines(), 1):
+        if name == 'tests/BTM.FieldLab/ProtocolMatrix.cs':
+            for script in re.findall(r'\("([^"\n]*)",\s*\d+,\s*Coverage\.', line):
+                if not re.fullmatch(r'[MHNPBT?!-]+', script):
+                    yield number, 'invalid lifecycle script'
         clean = line.strip()
         run = run + 1 if clean == prior else 1
         prior = clean
@@ -52,7 +56,7 @@ def main():
             continue
         data = git('show', ':' + name) if options.staged else path.read_bytes()
         count += 1
-        for line, issue in inspect(data.decode('utf-8-sig')):
+        for line, issue in inspect(data.decode('utf-8-sig'), name):
             if errors < 12:
                 print(f'{name}:{line}: {issue}')
             errors += 1

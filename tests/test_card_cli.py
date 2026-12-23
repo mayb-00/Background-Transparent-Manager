@@ -44,6 +44,19 @@ class CardCommandTests(unittest.TestCase):
             self.assertIn('ReviewSharing', row['Steps'])
             self.assertIn('SharedService', [e['Finding'] for e in row['Evidence']])
 
+    def test_survey_does_not_accept_targets_or_launch_modes(self):
+        for extra in (str(self.cards[0]), '--launch', '--study-cards'):
+            self.assertIsNone(self.invoke(2, '--survey-apps', extra))
+
+    def test_protocol_names_only_select_questions(self):
+        card = json.loads(self.cards[0].read_text(encoding='utf-8'))
+        card['Components'][0]['File'] = 'steam.exe'
+        self.cards[0].write_text(json.dumps(card), encoding='utf-8')
+        row = self.invoke(0, '--plan-cards', self.cards[0])['results'][0]
+        self.assertEqual('L0', row['Level'])
+        self.assertEqual({'Comparison': 'GameCloud', 'Cycles': 0, 'Needs': ['Identity', 'VerifyTask']}, row['protocol'])
+        self.assertNotIn('steam', json.dumps(row).lower())
+
     def test_reject_duplicate_or_bad_set_before_sampling(self):
         self.assertEqual(self.invoke(1, '--study-cards', *self.cards, self.cards[0])['error'], 'invalid-card-set')
         self.cards[1].write_text('{}', encoding='utf-8')

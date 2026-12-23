@@ -76,13 +76,15 @@ public sealed class LifecycleTrace(StudyRule card)
     private bool fromIdle;
     internal bool HasTaskClue => timeline.TaskClue;
     public bool SawMain { get; private set; }
-    public bool CompletedCycle { get; private set; }
+    public int CompletedCycles { get; private set; }
+    public bool CompletedCycle => CompletedCycles != 0;
     internal IEnumerable<Pattern> Patterns => patterns;
     internal bool Matches(StudyRule candidate, StudyPoint point) => ReferenceEquals(previous, point) && identity.SequenceEqual(candidate.Encode());
     public void Break()
     {
         timeline.Clear(); run.Interrupt(); patterns.Clear(); previous = null;
-        fromIdle = SawMain = CompletedCycle = false;
+        fromIdle = SawMain = false;
+        CompletedCycles = 0;
     }
     public void Add(StudyPoint p)
     {
@@ -112,7 +114,8 @@ public sealed class LifecycleTrace(StudyRule card)
         if (run.Finished)
         {
             patterns.Add(Pattern.Cleared);
-            CompletedCycle |= fromIdle;
+            if (fromIdle && before != RunPhase.Empty) CompletedCycles++;
+            fromIdle = false;
         }
         previous = p;
     }

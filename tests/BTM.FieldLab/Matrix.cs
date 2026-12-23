@@ -15,6 +15,7 @@ internal static class Matrix
     // Independent truth table: two post-main snapshots. Never derive expectations from StudyPoint.State.
     internal static int Verify()
     {
+        ProtocolMatrix.Verify();
         WorkMatrix.Verify();
         int n = 0, clear = 0, background = 0, mismatch = 0;
         var failures = new Dictionary<string, int>();

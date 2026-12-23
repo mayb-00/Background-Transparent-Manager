@@ -63,6 +63,9 @@ internal static class StudyReport
             "下一步　" + plan.Next,
             "参考问题（按声明文件名选取，不证明身份）", plan.Question, "", "跟随目标　" + GoalName(goal), plan.Boundary,
             "最长 30 分钟，随时可停止。不会替你判断消息、播放或传输是否完成。", "", "证据索引" };
+        var protocol = StudyProtocol.Review(card, library, point, trace);
+        lines.Add($"本段完整观察周期 {protocol.Cycles} 次 · 空闲 → 主程序 → 稳定归零，不是启动次数");
+        lines.Add(NextSamples(protocol));
         if (work != null) lines.AddRange(WorkPage.Lines(work));
         if (candidate.Patterns.Length != 0) lines.Add("本次与历史线索　" + string.Join(" · ", candidate.Patterns.Select(p => p switch
         {
@@ -90,6 +93,12 @@ internal static class StudyReport
         lines.AddRange(report.Links.Take(64).Select(l => $"{(l.ParentInSnapshot ? l.Parent : "未见父项")} → {l.Label}　× {l.Instances}"));
         return string.Join(Environment.NewLine, lines).ReplaceLineEndings(Environment.NewLine);
     }
+    internal static string NextSamples(StudyProtocol protocol) => "对照待办 · " + string.Join("；", protocol.Needs.Select(n => n switch
+    {
+        SampleNeed.Identity => "复核身份和版本", SampleNeed.Roles => "厘清角色", SampleNeed.Sharing => "核对跨卡共享",
+        SampleNeed.BaselineAndUse => "从空闲开始观察使用", SampleNeed.ExitOrBackground => "补齐空闲、使用和退出后样本",
+        SampleNeed.Repeat => "在同段再次对照", SampleNeed.RecheckReturn => "核对重开或登录变化", _ => "回原应用核对任务"
+    }));
     private static string Step(ReviewStep step) => step switch
     {
         ReviewStep.CheckPurpose => "核实文件用途和当前任务", ReviewStep.CheckIdentity => "核对版本和身份", ReviewStep.CheckRoles => "核对角色与标签",
@@ -167,6 +176,7 @@ internal static class StudyReport
                 }
                 results.Add(new { index = results.Count + 1, guide = ObservationPlan.Match(card), programs = card.Components.Length,
                     assessment.Level, assessment.Patterns, assessment.Steps, assessment.Components,
+                    protocol = StudyProtocol.Review(card, cards, point, tracks[i]),
                     timeline, common, work, turns = work == null ? null : transitions[i], candidates = draft?.Options.Count, overlapping = draft?.Options.Count(x => x.Shared), partial = draft?.Partial,
                     candidateHints = draft?.Options.Select(x => x.Hints).ToArray(),
                     study.Advice, study.Evidence, relationships = study.Links.Length,
