@@ -7,6 +7,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/BTM.Core/BTM.Core.csproj" />
+    <Compile Include="../../src/BTM.App/ArrivalWatch.cs" Link="ArrivalWatch.cs" />
+    <Compile Include="../../src/BTM.App/ProcessIo.cs" Link="ProcessIo.cs" />
     <Compile Include="../../src/BTM.App/ObservedParent.cs" Link="ObservedParent.cs" />
   </ItemGroup>
 </Project>

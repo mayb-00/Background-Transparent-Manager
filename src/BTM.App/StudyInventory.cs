@@ -86,7 +86,8 @@ internal static class StudyInventory
         long created = p.StartTime.ToUniversalTime().Ticks;
         var item = new ObservedProcess(p.Id, created, parent, role, label,
             p.PrivateMemorySize64, p.TotalProcessorTime.Ticks, p.MainWindowHandle != 0,
-            role == Role.Main ? ParentKind(parent, created, p.SessionId) : ParentHint.Unknown);
+            role == Role.Main ? ParentKind(parent, created, p.SessionId) : ParentHint.Unknown)
+        { Io = ProcessIo.Read(p.SafeHandle) };
         if (p.HasExited) throw new InvalidDataException();
         return item;
     }

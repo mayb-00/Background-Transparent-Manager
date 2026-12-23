@@ -68,6 +68,12 @@ internal sealed partial class StudyCenter
             BeginInvoke((Action)(async () =>
             {
                 if (source != pin || watched == null || !CanWake(watched)) return;
+                watched.Series.Note(DateTimeOffset.Now, source.ReturnedZero() switch
+                {
+                    true => "已观察的主实例返回零，不代表用户主动退出或任务完成",
+                    false => "已观察的主实例返回非零，原因未知；请核对更新、异常或重启",
+                    _ => "收到主实例退出提示，返回状态未知"
+                });
                 if (track?.Request(watchAge.Elapsed, false, true) == WakeReason.InstanceExit) await Sample();
             }));
         }

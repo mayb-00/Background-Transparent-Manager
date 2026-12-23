@@ -45,7 +45,7 @@ internal static class StudyReport
         return $"本轮 · {step} · {source}{gap}" + (run.StartedWithBackground ? " · 启动前已有后台" : "");
     }
     internal static string Describe(StudyRule card, IEnumerable<StudyRule> cards, StudyPoint? point, BehaviorFacts? saved,
-        BehaviorFacts? current, UsageGoal goal, bool demo, LifecycleTrace? trace = null, int[]? common = null)
+        BehaviorFacts? current, UsageGoal goal, bool demo, LifecycleTrace? trace = null, int[]? common = null, WorkSnapshot? work = null)
     {
         var library = cards.ToArray();
         var report = ApplicationStudy.Describe(card, library, point, saved, current);
@@ -63,6 +63,7 @@ internal static class StudyReport
             "下一步　" + plan.Next,
             "参考问题（按声明文件名选取，不证明身份）", plan.Question, "", "跟随目标　" + GoalName(goal), plan.Boundary,
             "最长 30 分钟，随时可停止。不会替你判断消息、播放或传输是否完成。", "", "证据索引" };
+        if (work != null) lines.AddRange(WorkPage.Lines(work));
         if (candidate.Patterns.Length != 0) lines.Add("本次与历史线索　" + string.Join(" · ", candidate.Patterns.Select(p => p switch
         {
             Pattern.MultipleMain => "多主进程", Pattern.Hidden => "主窗未见", Pattern.Tray => "有托盘",
@@ -129,6 +130,8 @@ internal static class StudyReport
             bool incomplete = false;
             var samples = new StudyPoint?[cards.Length];
             var tracks = cards.Select(c => new LifecycleTrace(c)).ToArray();
+            var activity = cards.Select(_ => new WorkReview()).ToArray();
+            var transitions = cards.Select(_ => new Turn[3]).ToArray();
             if (local) for (int frame = 0; frame < (trace ? 3 : 1); frame++)
             {
                 if (frame > 0) Thread.Sleep(5000);
@@ -137,6 +140,10 @@ internal static class StudyReport
                     try { samples[i] = StudyInventory.Read(cards[i]); }
                     catch (Exception e) when (e is not OutOfMemoryException) { samples[i] = null; }
                     if (samples[i] is { } value) tracks[i].Add(value); else tracks[i].Break();
+                    if (trace && samples[i] is { Complete: true } framePoint && framePoint.Version == cards[i].Version)
+                        activity[i].Add(framePoint);
+                    else activity[i].Break();
+                    transitions[i][frame] = activity[i].Current.Transition;
                     incomplete |= samples[i] is not { Complete: true } read || read.Version != cards[i].Version || read.Version == "未知";
                 }
             }
@@ -147,7 +154,8 @@ internal static class StudyReport
                 var study = ApplicationStudy.Describe(card, cards, point);
                 var assessment = Adaptation.Assess(card, cards, point, tracks[i]);
                 var timeline = tracks[i].Inspect(card, cards, point);
-                if (trace && timeline?.Frames != 3) incomplete = true;
+                var work = trace && timeline?.Frames == 3 && activity[i].Frames == 3 ? activity[i].Current : null;
+                if (trace && work == null) incomplete = true;
                 int[] common = point == null ? [] : Enumerable.Range(0, cards.Length).Where(j => i != j && samples[j] != null)
                     .SelectMany(j => ComponentContext.CommonInstances(card, point, cards[j], samples[j]!)).Distinct().Order().ToArray();
                 ComponentDraft? draft = null;
@@ -159,7 +167,7 @@ internal static class StudyReport
                 }
                 results.Add(new { index = results.Count + 1, guide = ObservationPlan.Match(card), programs = card.Components.Length,
                     assessment.Level, assessment.Patterns, assessment.Steps, assessment.Components,
-                    timeline, common, candidates = draft?.Options.Count, overlapping = draft?.Options.Count(x => x.Shared), partial = draft?.Partial,
+                    timeline, common, work, turns = work == null ? null : transitions[i], candidates = draft?.Options.Count, overlapping = draft?.Options.Count(x => x.Shared), partial = draft?.Partial,
                     candidateHints = draft?.Options.Select(x => x.Hints).ToArray(),
                     study.Advice, study.Evidence, relationships = study.Links.Length,
                     state = assessment.Level == Coverage.L0 ? null : point?.State,

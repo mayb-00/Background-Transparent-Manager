@@ -64,7 +64,7 @@ internal sealed class LabProcess : IDisposable
         return visible.Value;
     }
     public ObservedProcess Sample(Role role) => new(child.Id, created, BTM.App.ObservedParent.Read(child), role, role.ToString(),
-        child.PrivateMemorySize64, child.TotalProcessorTime.Ticks, Visible());
+        child.PrivateMemorySize64, child.TotalProcessorTime.Ticks, Visible()) { Io = BTM.App.ProcessIo.Read(child.SafeHandle) };
     public async Task<string> Send(string request)
     {
         child.StandardInput.WriteLine(request);
@@ -123,6 +123,16 @@ internal static class LiveSuite
         trace.Add(repeat);
         Require(trace.Inspect(card, [], repeat)?.Edges.Single() == new Relationship(1, 2, 2, 2), "repeat must not inflate counts");
         Console.WriteLine("Live: independently checked two worker parent links and repeat counts");
+        // Pipe traffic is real I/O, not evidence of downloads or synchronization.
+        var io = new WorkReview();
+        for (int i = 0; i < 3; i++)
+        {
+            if (i > 0) Require(await helper.Send("sync") == "0:0:0", "empty payload");
+            var sample = helper.Sample(Role.Background);
+            io.Add(new(DateTimeOffset.UtcNow.AddSeconds(i), [sample], true, 0, "1"));
+        }
+        Require(io.Current.Writes == CounterTrend.Repeated && io.Current.Question == WorkQuestion.CheckActivity, "worker pipe activity");
+        Console.WriteLine("Live: repeated worker pipe writes are activity, not a task identification");
         Frame(RuntimeState.Absent, "1", 0);
         await main.Send("show");
         Frame(RuntimeState.Visible, "1", 0, main.Sample(Role.Main), tray.Sample(Role.Tray));
@@ -152,7 +162,10 @@ internal static class LiveSuite
         await replacement.Send("show");
         Frame(RuntimeState.Visible, "1", 0, replacement.Sample(Role.Main), shared);
         Require(series.Run.Clue == StartClue.Reopened, "reopen");
+        using var pin = BTM.App.ObservedExit.TryPin(replacement.Sample(Role.Main), [Environment.ProcessPath!], _ => { });
+        Require(pin != null && pin.ReturnedZero() == null, "live instance has no exit status");
         await replacement.End("abnormal");
+        Require(pin!.ReturnedZero() == false, "pinned nonzero result");
         Frame(RuntimeState.Background, "2", 0, helper.Sample(Role.Background));
         Require(series.Run.Phase == RunPhase.Interrupted, "version boundary");
         await helper.End();

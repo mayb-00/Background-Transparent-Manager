@@ -43,6 +43,7 @@
 !/tests/BTM.RouteLab/*.cs
 !/tests/BTM.RouteLab/BTM.RouteLab.csproj
 !/docs/activation.md
+!/docs/exit-work.md
 !/tests/BTM.FieldLab/
 /tests/BTM.FieldLab/*
 !/tests/BTM.FieldLab/*.cs

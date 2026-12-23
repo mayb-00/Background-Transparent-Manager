@@ -36,6 +36,8 @@ class CardCommandTests(unittest.TestCase):
         self.assertEqual([1, 2], [r['index'] for r in result['results']])
         for row in result['results']:
             self.assertIsNone(row['processes'])
+            self.assertIsNone(row['work'])
+            self.assertIsNone(row['turns'])
             self.assertEqual('L0', row['Level'])
             self.assertIsNone(row['candidates'])
             self.assertIn('CheckIdentity', row['Steps'])
@@ -64,6 +66,13 @@ class CardCommandTests(unittest.TestCase):
         self.assertEqual(1, delta['Added'])
         self.assertTrue(delta['VersionChanged'] and delta['RestartEvidence'])
         self.assertFalse(delta['IdentityChanged'])
+
+    def test_missing_install_never_reports_quiet_or_task_evidence(self):
+        result = self.invoke(1, '--study-cards', *self.cards)
+        for row in result['results']:
+            self.assertIsNone(row['work'])
+            self.assertIsNone(row['turns'])
+            self.assertIsNone(row['state'])
 
     def test_trace_rejects_before_sampling(self):
         self.assertEqual('invalid-card-set', self.invoke(1, '--trace-cards', *self.cards, self.cards[0])['error'])

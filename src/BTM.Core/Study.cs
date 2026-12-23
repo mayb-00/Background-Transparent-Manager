@@ -63,7 +63,11 @@ public sealed record StudyRule(int Schema, string Name, string Folder, string Pu
 
 public enum ParentHint { Unknown, Shell, Manager }
 public sealed record ObservedProcess(int Id, long Created, int Parent, Role Role, string Label, long PrivateBytes, long CpuTicks, bool Visible,
-    ParentHint Source = ParentHint.Unknown);
+    ParentHint Source = ParentHint.Unknown)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IoTotals? Io { get; init; }
+}
 public enum RuntimeState { Uncertain, Absent, Visible, MainHidden, Tray, Background }
 public sealed record StudyPoint(DateTimeOffset At, ObservedProcess[] Processes, bool Complete, int? Enabled, string? Version)
 {
@@ -92,6 +96,7 @@ public sealed class StudySeries
     public string? ExpectedVersion { get; init; }
     public BehaviorBook Behavior { get; } = new();
     public ObservationRun Run { get; } = new();
+    public WorkReview Work { get; } = new();
     private readonly Queue<string> events = new();
     private readonly Queue<UsageSample> memory = new();
     public IReadOnlyCollection<UsageSample> Samples => memory;
@@ -124,6 +129,7 @@ public sealed class StudySeries
         disconnected = true;
         seen = false;
         Run.Interrupt();
+        Work.Break();
         Behavior.BreakContinuity();
         Cpu = BackgroundCpu = null;
     }
@@ -136,6 +142,7 @@ public sealed class StudySeries
         bool mismatch = ExpectedVersion != null && (next.Version != ExpectedVersion || next.Version == "未知");
         bool gap = prior != null && (next.At - prior.At).TotalSeconds > 20;
         if (mismatch || gap) Run.Interrupt(); else Run.Add(next);
+        if (Run.Phase == RunPhase.Interrupted) Work.Break(); else Work.Add(next);
         if (mismatch) Behavior.BreakContinuity(); else Behavior.Add(next);
         if (memory.Count >= 45) memory.Dequeue();
         memory.Enqueue(new(next.At, next.Bytes, next.BackgroundBytes));

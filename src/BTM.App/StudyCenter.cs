@@ -228,6 +228,18 @@ internal sealed partial class StudyCenter : Form
         Command(catalog, "保存本轮行为摘要…", () => SaveFacts(false));
         Command(catalog, "清除当前卡的行为摘要…", () => SaveFacts(true));
         Command(catalog, "根据本地反馈复核知识卡…", ReviewFeedback);
+        var tasks = new ToolStripMenuItem("标注样本任务（仅本窗口）");
+        watch.DropDownItems.Add(tasks);
+        foreach (string label in WorkPage.Labels)
+            Command(tasks, label, () =>
+            {
+                if (Current is not { Card: not null } target || target.Series.Last is not { } point ||
+                    target.Series.Work.Current.Presence == Presence.Unknown)
+                    throw new InvalidOperationException("请先选中有完整同版样本的只读卡。");
+                var evidence = target.Series.Work.Current;
+                target.Series.Note(point.At, $"用户标注此样本：{label} · {WorkPage.State(evidence)} · {WorkPage.Counters(evidence)}");
+                Render();
+            });
         var feedback = MenuGroup("标注本次行为");
         for (int i = 0; i < labels.Length; i++)
         {
@@ -393,7 +405,7 @@ internal sealed partial class StudyCenter : Form
         var common = target.Series.Last is { } last ? targets.Where(t => t.Card != null && t.Series.Last != null)
             .SelectMany(t => ComponentContext.CommonInstances(card, last, t.Card!, t.Series.Last!)).Distinct().ToArray() : [];
         StudyReport.Display(this, "行为档案 · 只读", StudyReport.Describe(card, targets.Select(t => t.Card).OfType<StudyRule>(),
-            target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, demo, target.Trace, common));
+            target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, demo, target.Trace, common, target.Series.Work.Current));
     }
     private void ChangeGoal(UsageGoal goal)
     {
@@ -609,6 +621,8 @@ internal sealed partial class StudyCenter : Form
             catch (Exception e) when (e is not OutOfMemoryException) { point = new(DateTimeOffset.Now, [], false, null, null); }
             if (IsDisposed) return;
             t.Series.Add(point);
+            if (t.Card != null && t.Series.Work.Current.Transition is not Turn.None)
+                t.Series.Note(point.At, WorkPage.Transition(t.Series.Work.Current.Transition));
             if (t.Series.Run.Phase == RunPhase.Interrupted) t.Trace?.Break();
             else t.Trace?.Add(point);
             if (watched != null || Eligible(t)) WatchPoint(t, point);
@@ -669,6 +683,7 @@ internal sealed partial class StudyCenter : Form
         {
             var plan = ObservationPlan.For(card, ApplicationStudy.Describe(card, targets.Select(q => q.Card).OfType<StudyRule>(),
                 s.Last, t.Saved, s.Behavior.Facts), t.Goal);
+            if (s.Last != null) lines.AddRange(WorkPage.Lines(s.Work.Current));
             lines.Add(plan.Question);
             lines.Add(plan.Boundary);
             lines.Add(plan.Next);

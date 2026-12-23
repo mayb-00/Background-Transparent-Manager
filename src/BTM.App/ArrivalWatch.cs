@@ -26,6 +26,12 @@ internal sealed class ObservedExit : IDisposable
         this.process = process; this.notify = notify; Created = created;
     }
     private long Created { get; }
+    // Inspect only the pinned instance. Do not reopen a PID after receiving the notification.
+    internal bool? ReturnedZero()
+    {
+        try { return process.HasExited ? process.ExitCode == 0 : null; }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return null; }
+    }
     internal bool Matches(ObservedProcess p) => process.Id == p.Id && Created == p.Created;
     internal static ObservedExit? TryPin(ObservedProcess p, IEnumerable<string> expected, Action<ObservedExit> notify)
     {

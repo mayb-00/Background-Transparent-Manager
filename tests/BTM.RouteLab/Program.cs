@@ -157,7 +157,7 @@ internal static class Program
         if (bad != null || wrong != null || pin == null || exited.WaitOne(0)) throw new IOException();
         Console.WriteLine($"probe scheduled_ms={ArrivalHint.IntervalMs} check_ms={clock.Elapsed.TotalMilliseconds:F2}");
         clock.Restart(); release.Set();
-        if (!exited.WaitOne(TimeoutMs) || !child.HasExited) throw new IOException();
+        if (!exited.WaitOne(TimeoutMs) || !child.HasExited || pin.ReturnedZero() != true) throw new IOException();
         Console.WriteLine($"release_to_event_ms={clock.Elapsed.TotalMilliseconds:F2}");
     }
 }
