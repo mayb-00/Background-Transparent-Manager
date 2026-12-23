@@ -2,7 +2,6 @@ using BTM.Core;
 using Microsoft.Win32;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 
 namespace BTM.App;
 
@@ -46,21 +45,25 @@ internal sealed class LoginBatch(LabProfile profile) : ILoginStore
     private static LoginItem? Read(RegistryKey? key, string id)
     {
         if (key?.GetValue(id) is not { } raw) return null;
-        if (raw is not byte[] bytes || bytes.Length > 8192 || JsonSerializer.Deserialize<LoginItem>(bytes) is not { Valid: true } item || Id(item.Name) != id)
-            throw new InvalidDataException();
+        if (raw is not byte[] bytes) throw new InvalidDataException();
+        var item = LoginReceipt.Decode(bytes);
+        if (Id(item.Name) != id) throw new InvalidDataException();
         return item;
     }
     public void Save(LoginItem item)
     {
         using var key = Registry.CurrentUser.CreateSubKey(Ledger);
         if (Saved(item.Name) != null) throw new InvalidDataException();
-        key.SetValue(Id(item.Name), JsonSerializer.SerializeToUtf8Bytes(item), RegistryValueKind.Binary);
+        key.SetValue(Id(item.Name), LoginReceipt.Encode(item), RegistryValueKind.Binary);
         key.Flush();
     }
     public void Release(LoginItem item)
     {
+        Authorize();
         using var key = Registry.CurrentUser.OpenSubKey(Ledger, true) ?? throw new InvalidDataException();
-        if (Saved(item.Name) != item) throw new InvalidDataException();
+        using var pinned = File.OpenRead(item.File);
+        Check(item);
+        if (Saved(item.Name) != item || Current(item.Name) != item.Command) throw new InvalidDataException();
         key.DeleteValue(Id(item.Name));
         key.Flush();
     }
@@ -118,7 +121,9 @@ internal sealed class LoginBatch(LabProfile profile) : ILoginStore
         if (dialog.ShowDialog(owner) != DialogResult.OK || list.CheckedIndices.Count == 0) return;
         var chosen = list.CheckedIndices.Cast<int>().Select(i => items[i]).ToArray();
         if (chosen.Length > 8) throw new InvalidOperationException("每次最多选择 8 项。");
+        var plan = BatchLogin.Preview(store, chosen, restore);
         string summary = string.Join("\n", chosen.Select(i => i.Name + " → " + i.Command));
+        if (restore) summary += $"\n\n需写回 {plan.Writes} 项；原值已在、仅解除回执 {plan.ReleaseOnly} 项。";
         if (MessageBox.Show(owner, summary + "\n\n" + (restore ? "恢复后软件可能在登录时启动。" : "将备份并移除以上登录项，可能影响通知、同步等功能。请勿选择系统、安全或工作所需软件。") +
             "不会结束当前程序。逐项处理，中断时部分可能已完成；可从此菜单核对和恢复。确认？", dialog.Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
         using var slot = new LaunchSlot(profile.LaunchScope);
@@ -126,7 +131,7 @@ internal sealed class LoginBatch(LabProfile profile) : ILoginStore
         using var gate = new Mutex(false, @"Local\BTM.Batch." + profile.Sid);
         try { if (!gate.WaitOne(0)) throw new InvalidOperationException("另一批操作仍在进行。"); }
         catch (AbandonedMutexException) { }
-        try { BatchLogin.Apply(store, chosen, restore); }
+        try { store.Authorize(); plan.Commit(); }
         catch (Exception ex) when (ex is not OutOfMemoryException) { throw new InvalidOperationException("批量操作未完成。请检查原文件、用户启动偏好和已保存的恢复记录，不要覆盖外部变更。", ex); }
         finally { gate.ReleaseMutex(); }
         MessageBox.Show(owner, $"已逐项回读确认 {chosen.Length} 项。", dialog.Text);

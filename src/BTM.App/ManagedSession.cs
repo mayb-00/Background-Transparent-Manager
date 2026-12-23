@@ -680,9 +680,10 @@ internal sealed class ManagedSession(LabProfile profile)
                 Trace("exit-unconfirmed");
                 return new("未确认本次退出或确认已过期，未清理。", CloseQuietly: true);
             }
-            var approved = Selected ?? targets;
+            var approved = (Selected ?? targets).ToArray();
             if (approved.Length == 0 || approved.Distinct().Count() != approved.Length || !approved.All(targets.Contains))
                 throw new InvalidOperationException("组件选择已变化。");
+            var batch = new ResidualBatch(pending, kept, owned.Select(x => x.Identity).ToArray(), approved);
             Trace("exit-confirmed");
             if (approved.Length != targets.Length) Trace($"exit-subset count={approved.Length}");
             progress.Report("已确认退出 · 正在收尾，再次启动将排队等待");
@@ -707,13 +708,55 @@ internal sealed class ManagedSession(LabProfile profile)
             EnsureNotReopened();
             Trace("cleanup-grace-complete");
             if (cycle > 1 && natural == null) VerifyCycle(owned, Check());
-            var count = 0;
-            foreach (var candidate in owned)
+            var pins = owned.ToDictionary(x => x.Identity);
+            Instance[] final = [];
+            PreservedInstance[] RefreshScope()
             {
-                if (!approved.Contains(candidate.Target)) continue;
+                EnsureNotReopened();
+                final = Check().Processes;
+                if (!SessionPolicy.StillPending(pending, final))
+                    throw new InvalidOperationException("出现新组件，停止清理。");
+                var current = new List<PreservedInstance>();
+                foreach (var target in final)
+                {
+                    using var live = Process.GetProcessById(target.Pid);
+                    _ = live.SafeHandle;
+                    var created = live.StartTime.ToUniversalTime().Ticks;
+                    if (live.HasExited || !string.Equals(live.MainModule?.FileName, target.Path, StringComparison.OrdinalIgnoreCase) || live.HasExited)
+                        throw new InvalidOperationException("复查时组件已变化，停止处理。");
+                    current.Add(new(target, created));
+                }
+                EnsureNotReopened();
+                return [.. current];
+            }
+            bool Validate(PreservedInstance identity)
+            {
+                if (SharedConflict?.Invoke() == true) throw new InvalidOperationException("组件依赖已变化，已停止处理。");
+                bool matches = StillOwned(pins[identity]);
+                EnsureNotReopened();
+                return matches;
+            }
+            async Task<bool> Request(PreservedInstance identity, ResidualStep step)
+            {
+                var candidate = pins[identity];
                 var p = candidate.Process;
                 string role = candidate.Rule.File == profile.Rule.Task.Target ? "helper" : "widget";
-                if (!Ready()) continue;
+                if (step == ResidualStep.AdapterFallback)
+                {
+                    if (!slot.Cleanup(token, () =>
+                        {
+                            if (p.HasExited) return false;
+                            _ = WindowGate.Check(p);
+                            token.ThrowIfCancellationRequested();
+                            if (p.HasExited) return false;
+                            p.Kill(entireProcessTree: false);
+                            return true;
+                        })) { Trace($"residual {role} already-exited"); return false; }
+                    Trace($"residual {role} forced");
+                    if (!await ExitTiming.ObserveUntil(p.WaitForExitAsync, Stopwatch.StartNew(), TimeSpan.FromSeconds(3), token))
+                        throw new InvalidOperationException("组件未按时结束。");
+                    return true;
+                }
                 IntPtr originalWindow = IntPtr.Zero;
                 uint originalThread = 0;
                 bool requested = slot.Cleanup(token, () =>
@@ -727,66 +770,43 @@ internal sealed class ManagedSession(LabProfile profile)
                 else if (!p.HasExited) Trace($"residual {role} " + (originalWindow == IntPtr.Zero ? "no-window" : "close-not-sent"));
                 if (requested && await ExitTiming.ObserveUntil(p.WaitForExitAsync, Stopwatch.StartNew(), ExitTiming.NormalClose, token))
                     Trace($"residual {role} exited-after-request");
-                else
+                else if (requested && !p.HasExited)
                 {
-                    if (requested && !p.HasExited)
-                    {
-                        // Diagnose a surviving window without capturing titles, logging handles
-                        // or sending a second close message to an unreviewed surface.
-                        p.Refresh();
-                        var after = p.MainWindowHandle;
-                        string state = after == IntPtr.Zero ? "gone" : after == originalWindow ? "same" : "changed";
-                        string original = WindowGate.OriginalState(p, originalWindow, originalThread);
-                        Trace($"residual {role} window-after-wait={state} original={original}");
-                    }
-                    if (!Ready()) continue;
-                    if (!slot.Cleanup(token, () =>
-                        {
-                            if (p.HasExited) return false;
-                            _ = WindowGate.Check(p);
-                            token.ThrowIfCancellationRequested();
-                            if (p.HasExited) return false;
-                            p.Kill(entireProcessTree: false);
-                            return true;
-                        })) { Trace($"residual {role} already-exited"); continue; }
-                    Trace($"residual {role} forced");
-                    if (!await ExitTiming.ObserveUntil(p.WaitForExitAsync, Stopwatch.StartNew(), TimeSpan.FromSeconds(3), token))
-                        throw new InvalidOperationException("组件未按时结束。");
+                    p.Refresh();
+                    var after = p.MainWindowHandle;
+                    string state = after == IntPtr.Zero ? "gone" : after == originalWindow ? "same" : "changed";
+                    string original = WindowGate.OriginalState(p, originalWindow, originalThread);
+                    Trace($"residual {role} window-after-wait={state} original={original}");
                 }
-                count++;
-
-                bool Ready()
-                {
-                    EnsureNotReopened();
-                    if (SharedConflict?.Invoke() == true) throw new InvalidOperationException("组件依赖已变化，已停止处理。");
-                    if (p.HasExited) { Trace($"residual {role} already-exited"); return false; }
-                    if (!StillOwned(candidate)) { Trace($"residual {role} identity-mismatch"); return false; }
-                    if (Present(candidate.Target)) return true;
-                    Trace($"residual {role} no-longer-present");
-                    return false;
-                }
+                return requested;
             }
-            Trace("cleanup-actions-complete");
-            if (natural is TimeSpan exited)
-                await ExitTiming.DelayUntil(grace, ExitTiming.NaturalDeadline(exited), token);
-            else
-                await ExitTiming.DelayUntil(Stopwatch.StartNew(), ExitTiming.Settle, token);
+            async Task Settle()
+            {
+                Trace("cleanup-actions-complete");
+                if (natural is TimeSpan exited)
+                    await ExitTiming.DelayUntil(grace, ExitTiming.NaturalDeadline(exited), token);
+                else
+                    await ExitTiming.DelayUntil(Stopwatch.StartNew(), ExitTiming.Settle, token);
+            }
+            // This is the existing authorized adapter only. Generic adapters do not inherit this fallback.
+            var result = await batch.RunAsync(RefreshScope, id => pins[id].Process.HasExited, Validate,
+                Request, Settle, token, allowAdapterFallback: true);
+            var count = result.Finished;
             EnsureNotReopened();
-            var final = Check();
-            if (final.Processes.Length == 0)
+            if (result.Empty)
             {
                 RequirePinsExited();
                 slot.CompleteCleanup(token);
             }
-            Trace($"verified cleaned={count} remaining={final.Processes.Length}");
-            SelectionVerified = count > 0 && final.Processes.All(item => targets.Contains(item) && !approved.Contains(item));
-            if (final.Processes.Length == 0)
+            Trace($"verified cleaned={count} remaining={final.Length}");
+            SelectionVerified = count > 0 && result.SelectedRemaining == 0 && final.All(item => targets.Contains(item) && !approved.Contains(item));
+            if (result.Empty)
                 return new($"本次会话结束，处理 {count} 个残留。复查未见已知组件。", CloseQuietly: true);
-            if (approved.Length < targets.Length && final.Processes.All(p => owned.Any(c => c.Target == p && !approved.Contains(p) && !c.Process.HasExited)))
-                return new($"已处理 {count} 项，按选择保留 {final.Processes.Length} 项。", CloseQuietly: true);
-            if (final.Processes.All(p => PreservedStart.Excludes(kept, p)))
-                return new($"处理 {count} 个本次残留，另有 {final.Processes.Length} 个组件不在清理范围内，已保留。");
-            return new($"仍有 {final.Processes.Length} 个已知进程，不继续尝试，请检查详情。");
+            if (approved.Length < targets.Length && final.All(p => owned.Any(c => c.Target == p && !approved.Contains(p) && !c.Process.HasExited)))
+                return new($"已处理 {count} 项，按选择保留 {final.Length} 项。", CloseQuietly: true);
+            if (final.All(p => PreservedStart.Excludes(kept, p)))
+                return new($"处理 {count} 个本次残留，另有 {final.Length} 个组件不在清理范围内，已保留。");
+            return new($"仍有 {final.Length} 个已知进程，不继续尝试，请检查详情。");
         }
 
         void RequirePinsExited()
@@ -799,14 +819,6 @@ internal sealed class ManagedSession(LabProfile profile)
         {
             token.ThrowIfCancellationRequested();
             if (slot.Reopened) throw new OperationCanceledException();
-        }
-        bool Present(Instance target)
-        {
-            EnsureNotReopened();
-            var current = Check().Processes;
-            if (!SessionPolicy.StillPending(pending, current))
-                throw new InvalidOperationException("出现新组件，停止清理。");
-            return current.Contains(target);
         }
     }
 

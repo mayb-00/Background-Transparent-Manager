@@ -7,6 +7,7 @@ if (args is ["--fixture"]) return Fixture.Run();
 if (args is ["--benchmark"]) return Matrix.Benchmark();
 if (args is ["--matrix"]) return Matrix.Verify();
 if (args is ["--live"]) return await LiveSuite.Run();
+if (args is ["--batch-cycles"]) { await BatchTrial.Run(20); return 0; }
 if (args is ["--worker"])
 {
     Console.WriteLine("ready");

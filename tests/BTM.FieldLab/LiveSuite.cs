@@ -15,6 +15,7 @@ internal sealed class LabProcess : IDisposable
     [DllImport("user32.dll")]
     private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
     private readonly Process child;
+    public bool Exited => child.HasExited;
     private nint handle;
     private long created;
     private bool closed;
@@ -144,6 +145,7 @@ internal static class LiveSuite
             [new("driver.exe", Role.Main, "Main"), new("job.exe", Role.Background, "Background")], []);
         var trace = new LifecycleTrace(card);
         trace.Add(new(DateTimeOffset.UnixEpoch, [owner], true, 0, "1"));
+        await BatchTrial.Run(2);
         await OptionalTrial.Run();
         await AfterUseTrial();
         using var main = await LabProcess.Open();
