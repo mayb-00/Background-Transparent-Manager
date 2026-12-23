@@ -62,6 +62,7 @@
 !/src/
 /src/*
 !/src/BTM.Core/
+!/src/BTM.DownloadBridge/
 !/src/BTM.App/
 !/src/BTM.Trial/
 !/tests/BTM.Core.Tests/
@@ -69,6 +70,10 @@
 /tests/BTM.Core.Tests/*
 !/src/*/*.cs
 !/src/*/*.csproj
+!/src/BTM.DownloadBridge/observer.mjs
+!/tests/test_bridge.py
+!/tests/observer.test.mjs
+!/docs/optional-adapter.md
 !/src/BTM.App/btm.ico
 !/src/BTM.App/Seed.png
 !/src/BTM.App/Ginkgo.png

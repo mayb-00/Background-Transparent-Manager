@@ -5,6 +5,16 @@ namespace BTM.App;
 internal static class BrowserStudyPage
 {
     internal const string Boundary = "未接入浏览器下载状态。进程归零不证明下载完成；请在浏览器中核对。";
+    internal static readonly string Modules = string.Join("\r\n", new[]
+    {
+        "浏览器下载 · 研究中，此版本未随包安装", "",
+        "当前管家不接收真实下载状态。选择「本次等待任务」只会延长观察，不会让浏览器继续下载。",
+        "单独实验模块的范围", "• 本轮任务状态、是否仍有窗口。未覆盖其他账户、隐私窗口、上传、会议或后台扩展。",
+        "• 不向管家传递网址、文件名、下载目录、浏览器任务编号或网页内容。",
+        "• Chrome 的下载权限本身比这些数据更宽，能接触下载记录并控制下载。此版本不请求该权限。",
+        "• 失联或任务消失均不是完成。即便下载完成，也不授予关闭程序的权限。", "",
+        "本页只说明本版本能力，不扫描浏览器扩展或系统注册。可通过「查看离线演示 → 模拟下载对照」体验。"
+    });
     internal static string Describe()
     {
         var lines = new List<string>

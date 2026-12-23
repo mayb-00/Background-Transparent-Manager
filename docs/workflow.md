@@ -17,6 +17,6 @@
 
 ## 合入与交付
 
-1. 先跑针对性反例，再执行 Release 构建、`dotnet test BTM.slnx -c Release --no-build`、`dotnet run --project tests/BTM.FieldLab -c Release --no-build`、`dotnet tests/BTM.RouteLab/bin/Release/net10.0-windows/BTM.RouteLab.dll --routes`、`python -m unittest discover -s tests -v`。Windows CLI 测试需先构建。检查通过、失败、跳过数量及新增断言。隔离桌面测试与真实观察分开记。
+1. 先跑针对性反例，再执行 Release 构建、`dotnet test BTM.slnx -c Release --no-build`、`dotnet run --project tests/BTM.FieldLab -c Release --no-build`、`dotnet tests/BTM.RouteLab/bin/Release/net10.0-windows/BTM.RouteLab.dll --routes`、`node --test tests/observer.test.mjs`、`python -m unittest discover -s tests -v`。Node 测试需要已编译的 Release 实验宿主和可用的 .NET 10；若默认 dotnet 版本不对，设置 BTM_DOTNET 指向可信 SDK 的 dotnet.exe。Windows CLI 测试需先构建。检查通过、失败、跳过数量及新增断言。隔离桌面测试与真实观察分开记。
 2. 小批显式 `git add`，检查 `git diff --cached --stat`、`git diff --cached --check`、`python tools/workflow.py --staged`（读取索引，而非工作树）。检查未跟踪和被忽略的必需文件，禁止暂存私有资料、二进制交付包、本机卡与恢复材料。CI 用 `python tools/workflow.py --all` 扫描检出的受控文本。
 3. 从已核实提交创建全新目录。公开 ZIP 不带授权，私有包不打分发 ZIP；核对清单、版本、快捷方式和失败路径。推送后对比 HEAD 与远端哈希，核对同提交 CI。记录未覆盖项。禁止用包验证替代真实恢复验收，也不要替换活动部署。

@@ -43,6 +43,10 @@ jobs:
         timeout-minutes: 2
         run: dotnet tests/BTM.RouteLab/bin/Release/net10.0-windows/BTM.RouteLab.dll --routes
 
+      - name: Check optional adapter with synthetic browser data only
+        timeout-minutes: 2
+        run: node --test tests/observer.test.mjs
+
       - name: Run Python Tests
         run: python -m unittest discover -s tests -v
 

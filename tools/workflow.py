@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TEXT = {'.cs', '.csproj', '.py', '.ps1', '.md', '.yml', '.json', '.slnx', '.props', '.txt'}
+TEXT = {'.cs', '.csproj', '.mjs', '.py', '.ps1', '.md', '.yml', '.json', '.slnx', '.props', '.txt'}
 REPEAT = re.compile(r'([\w\u2600-\u27ff]{1,24})(?:[ \t,，]*\1){11,}')
 
 

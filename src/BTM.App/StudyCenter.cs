@@ -123,6 +123,7 @@ internal sealed partial class StudyCenter : Form
             return;
         }
         var catalog = MenuGroup("应用");
+        Command(catalog, "可选适配模块与权限…", () => StudyReport.Display(this, "可选适配模块 · 交付范围", BrowserStudyPage.Modules));
         Command(catalog, "查看离线演示…", () => { using var exampleForm = new StudyCenter(true); exampleForm.ShowDialog(this); });
         catalog.DropDownItems.Add("对照 13 款应用的常见安装位置…", null, async (_, _) =>
         {

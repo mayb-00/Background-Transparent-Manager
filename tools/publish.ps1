@@ -53,6 +53,9 @@ try {
     }
     Copy-Item -LiteralPath 'docs/usage.md' -Destination "$dest\README.txt"
     Copy-Item -LiteralPath 'LICENSE' -Destination $dest
+    if (Get-ChildItem -LiteralPath $dest -Recurse -File | Where-Object { $_.Name -like 'BTM.DownloadBridge*' -or $_.Name -in 'observer.mjs','manifest.json' }) {
+        throw 'Experimental adapter must not ship in the desktop package.'
+    }
     $exe = Join-Path $dest 'BTM.exe'
     # WinExe does not wait for its child unless PowerShell pipes its output.
     $sample = & $exe --report --example | Out-String

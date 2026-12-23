@@ -9,6 +9,7 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
     <ProjectReference Include="../../src/BTM.Core/BTM.Core.csproj" />
     <!-- Exercise Windows adapters without referencing WinForms or a private profile. -->
+    <Compile Include="../../src/BTM.DownloadBridge/BridgeSession.cs" Link="BridgeSession.cs" />
     <Compile Include="../../src/BTM.App/AppSurvey.cs" Link="AppSurvey.cs" />
     <Compile Include="../../src/BTM.App/LaunchSlot.cs" Link="LaunchSlot.cs" />
     <Compile Include="../../src/BTM.App/ObservationLifetime.cs" Link="ObservationLifetime.cs" />
