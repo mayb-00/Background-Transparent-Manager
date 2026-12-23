@@ -758,6 +758,7 @@ internal sealed partial class StudyCenter : Form
             {
                 lines.Add($"动态关系 · {report.Frames} 帧 · {report.Edges.Length} 组父子线索 · " +
                     (demo ? "查看「模拟动态档案」" : "详见「应用 → 查看行为档案与待核实项」"));
+                if (report.AfterUse is { } after) lines.Add("用后后台核对（只读） · " + ComponentPage.AfterUse(after));
                 foreach (var n in report.Nodes.Where(n => n.Behavior.Contains(ComponentBehavior.Outlasted)))
                     lines.Add($"{card.Components[n.Index - 1].Label}：主程序离开后原实例持续至少 5 秒，需保留并核对用途。");
             }

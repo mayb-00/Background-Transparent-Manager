@@ -97,6 +97,37 @@ internal static class LiveSuite
     {
         if (!value) throw new InvalidDataException(check);
     }
+    // Private desktop only. Shutdown is a cooperative command on the fixture's own pipe.
+    private static async Task AfterUseTrial()
+    {
+        var card = new StudyRule(1, "AfterUse", "Fixture", "Synthetic", "1",
+            [new("main.exe", Role.Main, "Main"), new("worker.exe", Role.Background, "Background")], []);
+        var trace = new LifecycleTrace(card);
+        int step = 0;
+        AfterUseReport Observe(params ObservedProcess[] items)
+        {
+            var point = new StudyPoint(DateTimeOffset.UtcNow.AddSeconds(5 * step++), items, true, 0, "1");
+            trace.Add(point);
+            return trace.Inspect(card, [], point)!.AfterUse!;
+        }
+        using var primary = await LabProcess.Open();
+        using var background = await LabProcess.Open();
+        await primary.Send("show");
+        Observe(primary.Sample(Role.Main), background.Sample(Role.Background));
+        await primary.End();
+        Observe(background.Sample(Role.Background));
+        await background.Send("show");
+        var hint = Observe(background.Sample(Role.Background));
+        Require(hint is { Phase: AfterUsePhase.Background, Original: 1, NewWindowHints: 1 }, "late fixture window");
+        await background.Send("hide");
+        Require(Observe(background.Sample(Role.Background)).WindowHints == 0, "hidden fixture");
+        await background.End();
+        Observe(); Require(Observe().Phase == AfterUsePhase.Clear, "cooperative release");
+        using var later = await LabProcess.Open();
+        Require(Observe(later.Sample(Role.Background)) is { Original: 0, Later: 1, Reappearances: 1 }, "independent later instance");
+        await later.End();
+        Console.WriteLine("Live: isolated post-use window, cooperative release and later instance passed (synthetic time)");
+    }
     public static async Task<int> Run()
     {
         var series = new StudySeries();
@@ -113,6 +144,7 @@ internal static class LiveSuite
             [new("driver.exe", Role.Main, "Main"), new("job.exe", Role.Background, "Background")], []);
         var trace = new LifecycleTrace(card);
         trace.Add(new(DateTimeOffset.UnixEpoch, [owner], true, 0, "1"));
+        await AfterUseTrial();
         using var main = await LabProcess.Open();
         using var helper = await LabProcess.Open();
         using var tray = await LabProcess.Open();

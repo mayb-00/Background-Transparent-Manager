@@ -5,7 +5,9 @@
 
 [中文](./README.md) · [English](./README.en.md) · [项目方案](./docs/roadmap.md) · [检修索引](./docs/maintenance.md) · [用户行为与验收](./docs/session-cases.md) · [M1 只读扫描](./docs/m1.md) · [M2 启动管理](./docs/m2.md) · [M3 按需运行](./docs/m3.md) · [新应用接入](./docs/onboarding.md)
 
-**0.22 桌面预览版 · [可选适配模块架构](docs/optional-adapter.md) · [浏览器任务对照](docs/browser-downloads.md) · [本地需求、恢复检查与便携部署](docs/portable.md) · [多应用适配对照](docs/cross-app.md) · [退出与后台任务](docs/exit-work.md) · [原生打开与限时观察](docs/activation.md) · [组件用途与动态关系](docs/component-evidence.md) · [行为实验室与适配分级](docs/field-lab.md) · [应用理解与适配验证](docs/field-guide.md) · [开发 SOP](docs/workflow.md)**
+**0.23 桌面预览版 · [用后后台核对与隔离验收](docs/after-use.md) · [浏览器历史实验](docs/optional-adapter.md) · [本地需求、恢复检查与便携部署](docs/portable.md) · [多应用适配对照](docs/cross-app.md) · [退出与后台任务](docs/exit-work.md) · [原生打开与限时观察](docs/activation.md) · [组件用途与动态关系](docs/component-evidence.md) · [行为实验室与适配分级](docs/field-lab.md) · [应用理解与适配验证](docs/field-guide.md) · [开发 SOP](docs/workflow.md)**
+
+见微不接管应用的关闭按钮、退出确认、下载和续传。用后后台核对区分延续实例、后来出现的实例、归零后再现与窗口线索，不将关窗等同于退出。高干扰应用的真实验收必须另用隔离环境，尚未实测。
 
 选择只读卡的「跟随使用」后，仍从原来的位置打开软件。单卡模式可短时加快启动和重开核对，监听已核实实例的退出，不替换入口、不部署常驻监听、不自动取得清理权。
 

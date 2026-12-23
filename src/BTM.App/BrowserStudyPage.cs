@@ -4,10 +4,10 @@ namespace BTM.App;
 
 internal static class BrowserStudyPage
 {
-    internal const string Boundary = "未接入浏览器下载状态。进程归零不证明下载完成；请在浏览器中核对。";
+    internal const string Boundary = "下载、退出提示和窗口关闭由浏览器处理。见微不接管下载或代答提示；仅核对登记后台。";
     internal static readonly string Modules = string.Join("\r\n", new[]
     {
-        "浏览器下载 · 研究中，此版本未随包安装", "",
+        "浏览器下载 · 历史实验，未随包安装", "",
         "当前管家不接收真实下载状态。选择「本次等待任务」只会延长观察，不会让浏览器继续下载。",
         "隔离实验已验证浏览器按需连接、断开和重新采样。尚未验证关掉最后一个窗口后仍能下载。", "",
         "单独实验模块的范围", "• 本轮任务状态、是否仍有窗口。未覆盖其他账户、隐私窗口、上传、会议或后台扩展。",

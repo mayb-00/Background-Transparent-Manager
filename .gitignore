@@ -75,6 +75,9 @@
 !/tests/test_bridge.py
 !/tests/observer.test.mjs
 !/docs/optional-adapter.md
+!/docs/after-use.md
+!/tools/acceptance.py
+!/tests/test_acceptance.py
 !/src/BTM.App/btm.ico
 !/src/BTM.App/Seed.png
 !/src/BTM.App/Ginkgo.png

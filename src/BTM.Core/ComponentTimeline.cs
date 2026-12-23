@@ -7,7 +7,10 @@ public sealed record ComponentSignal(int Index, int? EnabledLogin, PurposeHint[]
 public sealed record ComponentSummary(int Index, int Samples, int Arrivals, int WithMain, int AfterMain,
     int? EnabledLogin, bool LoginChanged, PurposeHint[] Hints, ComponentBehavior[] Behavior, ComponentReview[] Review);
 public sealed record Relationship(int Parent, int Child, int Frames, int DistinctStarts);
-public sealed record ComponentReport(int Frames, ComponentSummary[] Nodes, Relationship[] Edges);
+public sealed record ComponentReport(int Frames, ComponentSummary[] Nodes, Relationship[] Edges)
+{
+    public AfterUseReport? AfterUse { get; init; }
+}
 
 // State bounded by the card and the last complete snapshot. Only consecutive evidence counts.
 internal sealed class ComponentTimeline(StudyRule card)
@@ -25,12 +28,14 @@ internal sealed class ComponentTimeline(StudyRule card)
     private readonly Dictionary<(int, int), Relationship> edges = [];
     private readonly Dictionary<int, Node> nodes = [];
     private Dictionary<Instance, Seen> last = [];
+    private AfterUse afterUse = new();
     private bool sawMain, hadMain;
     private int frames;
     internal bool LoginChanged => nodes.Values.Any(n => n.LoginChanged);
     internal bool TaskClue => nodes.Values.Any(n => n.Hints.Count > 0 && n.Samples > 0);
     internal void Clear()
     {
+        afterUse = new();
         edges.Clear(); nodes.Clear(); last.Clear(); sawMain = hadMain = false; frames = 0;
     }
     // Caller already checks unique PID, time, version and role/label mapping.
@@ -97,6 +102,7 @@ internal sealed class ComponentTimeline(StudyRule card)
             if (main) node.WithMain++;
             else if (sawMain) node.AfterMain++;
         }
+        afterUse.Add(point);
         last = next; hadMain = main; sawMain |= main; frames++;
         return true;
     }
@@ -118,6 +124,6 @@ internal sealed class ComponentTimeline(StudyRule card)
             items.Add(new(item.Index, n.Samples, n.Arrivals, n.WithMain, n.AfterMain, n.Login, n.LoginChanged,
                 [.. n.Hints.Order()], n.Samples == 0 ? [ComponentBehavior.NotSeen] : [.. n.Behavior.Order()], [.. review]));
         }
-        return new(frames, [.. items], [.. edges.Values.OrderBy(x => x.Parent).ThenBy(x => x.Child)]);
+        return new(frames, [.. items], [.. edges.Values.OrderBy(x => x.Parent).ThenBy(x => x.Child)]) { AfterUse = afterUse.Current };
     }
 }

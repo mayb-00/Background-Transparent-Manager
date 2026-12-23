@@ -14,9 +14,28 @@ internal static class ComponentPage
         $"服务 +{d.AddedServices} / −{d.RemovedServices}" + (d.IdentityChanged ? "　安装身份不同，不沿用关联。" : "") +
         (d.RestartEvidence ? "\n卡片内容不同，请重新建立动态证据；不迁移管理权限。" : "");
 
+    internal static string AfterUse(AfterUseReport r) => r.Phase switch
+    {
+        AfterUsePhase.NoBaseline => "尚未观察到本轮主程序，不能判断残留。",
+        AfterUsePhase.InUse => "主程序仍在，隐藏或关窗不算退出。",
+        AfterUsePhase.TrayPresent => "托盘仍在，不按退出处理。",
+        _ => (r.Phase == AfterUsePhase.Recheck ? "正在复查" : r.Phase == AfterUsePhase.Clear ? "登记进程已连续归零" : "仍见后台") +
+            $" · 延续 {r.Original} 个 · 后见 {r.Later} 个 · 私有内存 {r.PrivateMiB?.ToString() ?? "—"} MiB" +
+            $" · 当前窗口线索 {r.WindowHints} · 新见 {r.NewWindowHints} 次 · 归零后再现 {r.Reappearances} 次"
+    };
+
     internal static IEnumerable<string> Lines(StudyRule card, ComponentReport report, int[] common)
     {
         yield return "";
+        if (report.AfterUse is { } after)
+        {
+            yield return "用后后台核对　/　仅观察";
+            yield return AfterUse(after);
+            yield return "主程序和托盘都未见才开始复查。延续指上一帧仍有主程序或托盘时就在、此后每帧都在的实例。";
+            yield return "后见不等于由应用启动。窗口线索按实例计，不代表广告；内存按整 MiB 向下取整，不代表可释放量。";
+            yield return "仅覆盖卡内登记角色；未证明退出意图、后台用途或独占性，不据此结束进程。";
+            yield return "";
+        }
         yield return $"动态关系　/　连续 {report.Frames} 次快照";
         yield return "按程序登记顺序编号。首次快照不记为新出现；仅有相邻样本，不能证明启动者、必要性或任务已完成。";
         yield return "用途来自已核验文件的版本资源关键词，不是功能鉴定。登录数仅为匹配的当前账户 Run 启用值。";
