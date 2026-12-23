@@ -36,7 +36,8 @@ internal sealed partial class StudyCenter : Form
     private readonly Stopwatch elapsed = new();
     private bool busy;
     private LoginGuard? guard;
-    private Target? followOnce;
+    private Target? followOnce, waitOnce;
+    private UsageGoal EffectiveGoal(Target t) => t == followOnce && t == waitOnce ? UsageGoal.FinishTasks : t.Goal;
     private Target[]? paused;
     private readonly ToolStripMenuItem pause = new("暂停只读抽样") { ShortcutKeys = Keys.F8 };
     private readonly Button cancelGuard = new() { Dock = DockStyle.Bottom, Text = "限时维护中 · 立即停止维护", Height = 44, Visible = false };
@@ -115,6 +116,7 @@ internal sealed partial class StudyCenter : Form
             bar.Items.Add("模拟数据 · 点击左侧应用查看用量、共享依赖与时间线");
             bar.Items.Add("模拟动态档案", null, (_, _) => ShowStudy());
             bar.Items.Add("模拟多卡对照", null, (_, _) => CompareSamples());
+            bar.Items.Add("模拟下载对照", null, (_, _) => StudyReport.Display(this, "浏览器下载 · 模拟", BrowserStudyPage.Describe()));
             message.Text = "演示不读取本机安装记录、知识卡或运行状态。所有统计均为虚构示例。";
             Shown += (_, _) => { if (apps.SelectedItems.Count == 0) apps.Items[0].Selected = true; Render(); };
             FormClosed += (_, _) => timer.Dispose();
@@ -186,9 +188,12 @@ internal sealed partial class StudyCenter : Form
         foreach (var goal in Enum.GetValues<UsageGoal>())
             Command(goals, StudyReport.GoalName(goal) + "…", () => ChangeGoal(goal));
         var watch = MenuGroup("观察");
-        watch.DropDownItems.Add("从空闲开始跟随选中卡（不限打开方式）", null, async (_, _) =>
+        watch.DropDownItems.Add("从空闲开始跟随选中卡（不限打开方式）", null, async (_, _) => await StartIdle(false));
+        watch.DropDownItems.Add("本次等待任务（仅观察，不保存目标）", null, async (_, _) => await StartIdle(true));
+        async Task StartIdle(bool wait)
         {
             if (busy || paused != null || timer.Enabled || Current is not { Card: not null } target) return;
+            waitOnce = wait ? target : null;
             foreach (var t in targets) t.Row.Checked = t == target;
             followOnce = target;
             target.Disconnect();
@@ -200,8 +205,9 @@ internal sealed partial class StudyCenter : Form
                 Stop(); message.Text = "未建立版本一致的空闲基线，不跟随。可使用普通只读抽样。"; return;
             }
             elapsed.Restart(); timer.Start();
-            message.Text = "已就绪 · 请照常打开应用。前 90 秒加快检查，不接管应用或推断具体入口。";
-        });
+            message.Text = wait ? "已就绪 · 本次等待任务，归零后继续观察，最长 30 分钟。请自行核对任务并停止抽样。" :
+                "已就绪 · 请照常打开应用。前 90 秒加快检查，不接管应用或推断具体入口。";
+        }
         watch.DropDownItems.Add("检查勾选应用", null, async (_, _) => await Sample());
         watch.DropDownItems.Add("每 5 秒抽样，最多 30 分钟", null, async (_, _) =>
         {
@@ -423,6 +429,7 @@ internal sealed partial class StudyCenter : Form
         Shown += (_, _) => { selected.Row.Selected = true; selected.Row.EnsureVisible(); Render(); };
         if (!observe || demo) return;
         foreach (var t in targets) t.Row.Checked = t == selected;
+        waitOnce = null;
         followOnce = selected;
         StartWatching();
     }
@@ -437,7 +444,7 @@ internal sealed partial class StudyCenter : Form
         var common = target.Series.Last is { } last ? targets.Where(t => t.Card != null && t.Series.Last != null)
             .SelectMany(t => ComponentContext.CommonInstances(card, last, t.Card!, t.Series.Last!)).Distinct().ToArray() : [];
         StudyReport.Display(this, "行为档案 · 只读", StudyReport.Describe(card, targets.Select(t => t.Card).OfType<StudyRule>(),
-            target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, demo, target.Trace, common, target.Series.Work.Current));
+            target.Series.Last, target.Saved, target.Series.Behavior.Facts, EffectiveGoal(target), demo, target.Trace, common, target.Series.Work.Current));
     }
     private void CompareSamples()
     {
@@ -531,8 +538,10 @@ internal sealed partial class StudyCenter : Form
         pause.Text = "暂停只读抽样";
         if (IsDisposed) return;
         CancelArrival("抽样已停止，外部启动观察已结束");
-        followOnce = null;
+        bool redraw = waitOnce != null;
+        followOnce = waitOnce = null;
         foreach (var t in targets) t.NewSegment = true;
+        if (redraw && !Disposing) Render();
         timer.Stop(); elapsed.Stop(); message.Text = "已停止定时抽样与限时维护，不会关闭应用。";
     }
     private bool Matched(InstalledApp app) => targets.Any(t => t.Card != null && StudyInventory.Roots.Any(root =>
@@ -664,7 +673,7 @@ internal sealed partial class StudyCenter : Form
         if (paused != null) { message.Text = "已暂停，请按 F8 继续或停止本轮。"; return; }
         var active = Checked;
         if (guard != null && (!active.Any(t => t.Native) || guard.Cancelled)) { Stop(); return; }
-        if (active.Length != 1 || active[0] != followOnce || guard != null || followOnce?.Arrival != null) followOnce = null;
+        if (active.Length != 1 || active[0] != followOnce || guard != null || followOnce?.Arrival != null) followOnce = waitOnce = null;
         if (active.Length is 0 or > 16) { Stop(); message.Text = "请勾选 1 至 16 个授权应用或只读卡。"; return; }
         foreach (var t in targets.Where(t => !active.Contains(t))) t.NewSegment = true;
         foreach (var t in active)
@@ -710,7 +719,7 @@ internal sealed partial class StudyCenter : Form
             t.Row.SubItems[3].Text = SizeText(point.Bytes);
         }
         Render();
-        if (followOnce is { } target && ObservationPlan.EndSingleFollow(target.Goal, target.Series.Run.Phase))
+        if (followOnce is { } target && ObservationPlan.EndSingleFollow(EffectiveGoal(target), target.Series.Run.Phase))
         {
             var empty = target.Series.Run.Finished;
             Stop();
@@ -718,7 +727,7 @@ internal sealed partial class StudyCenter : Form
                 "本次跟随结束 · 稳定仅后台，按目标停止抽样，没有关闭任何组件。";
             return;
         }
-        message.Text = $"{DateTime.Now:HH:mm:ss}  已检查 {active.Length} 项 · " + (followOnce != null ? $"跟随中 · {StudyReport.GoalName(followOnce.Goal)} · 请照常使用，最长 30 分钟" : timer.Enabled ? "抽样中，可随时停止" : "单次检查完成");
+        message.Text = $"{DateTime.Now:HH:mm:ss}  已检查 {active.Length} 项 · " + (followOnce != null ? $"跟随中 · {StudyReport.GoalName(EffectiveGoal(followOnce))} · 请照常使用，最长 30 分钟" : timer.Enabled ? "抽样中，可随时停止" : "单次检查完成");
     });
     private static string SizeText(long? bytes) => bytes is long value ? $"{value / 1048576d:F1} MiB" : "—";
     private void Render()
@@ -737,7 +746,9 @@ internal sealed partial class StudyCenter : Form
         if (t.Card is { } card)
         {
             var plan = ObservationPlan.For(card, ApplicationStudy.Describe(card, targets.Select(q => q.Card).OfType<StudyRule>(),
-                s.Last, t.Saved, s.Behavior.Facts), t.Goal);
+                s.Last, t.Saved, s.Behavior.Facts), EffectiveGoal(t));
+            if (t == waitOnce) lines.Add("仅本次等待任务 · 不改变已保存目标，完成后可停止抽样。");
+            if (plan.Guide == FieldGuide.Browser) lines.Add(BrowserStudyPage.Boundary);
             if (s.Last != null) lines.AddRange(WorkPage.Lines(s.Work.Current));
             lines.Add(plan.Question);
             lines.Add(plan.Boundary);

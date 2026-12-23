@@ -87,6 +87,7 @@
 !/tests/test_stage_portable.py
 !/tests/test_recovery_tool.py
 !/docs/portable.md
+!/docs/browser-downloads.md
 !/tests/test_verify_package.py
 **/bin/
 **/obj/

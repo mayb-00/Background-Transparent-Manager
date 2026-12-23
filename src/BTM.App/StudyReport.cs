@@ -63,6 +63,7 @@ internal static class StudyReport
             "下一步　" + plan.Next,
             "参考问题（按声明文件名选取，不证明身份）", plan.Question, "", "跟随目标　" + GoalName(goal), plan.Boundary,
             "最长 30 分钟，随时可停止。不会替你判断消息、播放或传输是否完成。", "", "证据索引" };
+        if (plan.Guide == FieldGuide.Browser) lines.Add(BrowserStudyPage.Boundary);
         var protocol = StudyProtocol.Review(card, library, point, trace);
         lines.Add($"本段完整观察周期 {protocol.Cycles} 次 · 空闲 → 主程序 → 稳定归零，不是启动次数");
         lines.Add(NextSamples(protocol));
