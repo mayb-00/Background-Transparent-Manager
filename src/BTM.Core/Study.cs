@@ -67,6 +67,7 @@ public sealed record ObservedProcess(int Id, long Created, int Parent, Role Role
 public enum RuntimeState { Uncertain, Absent, Visible, MainHidden, Tray, Background }
 public sealed record StudyPoint(DateTimeOffset At, ObservedProcess[] Processes, bool Complete, int? Enabled, string? Version)
 {
+    public ComponentSignal[] ComponentSignals { get; init; } = [];
     public RuntimeState State => !Complete ? RuntimeState.Uncertain : Processes.Any(p => p.Role == Role.Main && p.Visible) ? RuntimeState.Visible :
         Processes.Any(p => p.Role == Role.Main) ? RuntimeState.MainHidden : Processes.Any(p => p.Role == Role.Tray) ? RuntimeState.Tray :
         Processes.Length > 0 ? RuntimeState.Background : RuntimeState.Absent;

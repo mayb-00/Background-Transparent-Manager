@@ -1,14 +1,15 @@
 namespace BTM.Core;
 
 // A draft contains no launch or management fields. Unselected suggestions never enter a card.
-public sealed record ComponentOption(string File, bool Shared);
+public sealed record ComponentOption(string File, bool Shared, PurposeHint[] Hints);
 public sealed class ComponentDraft
 {
     private readonly byte[] source;
     private readonly ComponentOption[] options;
     public IReadOnlyList<ComponentOption> Options => Array.AsReadOnly(options);
     public bool Partial { get; }
-    public ComponentDraft(StudyRule card, IEnumerable<StudyRule> library, IEnumerable<string> signedRelativeFiles, bool partial)
+    public ComponentDraft(StudyRule card, IEnumerable<StudyRule> library, IEnumerable<string> signedRelativeFiles, bool partial,
+        IReadOnlyDictionary<string, PurposeHint[]>? hints = null)
     {
         source = card.Encode();
         var other = library.Where(c => c.Key != card.Key).SelectMany(c => c.Components.Select(p => c.Folder + "\\" + p.File))
@@ -22,7 +23,7 @@ public sealed class ComponentDraft
             if (!seen.Add(file)) continue;
             try { (card with { Components = [new(file, Role.Main, "候选")] }).Validate(); }
             catch (InvalidDataException) { partial = true; continue; }
-            result.Add(new(file, other.Contains(card.Folder + "\\" + file)));
+            result.Add(new(file, other.Contains(card.Folder + "\\" + file), hints?.GetValueOrDefault(file) ?? []));
         }
         options = [.. result.OrderBy(x => x.File, StringComparer.OrdinalIgnoreCase)];
         Partial = partial;

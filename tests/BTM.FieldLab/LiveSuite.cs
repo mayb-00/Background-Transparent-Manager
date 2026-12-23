@@ -63,7 +63,7 @@ internal sealed class LabProcess : IDisposable
             throw new InvalidDataException("Fixture identity lost");
         return visible.Value;
     }
-    public ObservedProcess Sample(Role role) => new(child.Id, created, 0, role, role.ToString(),
+    public ObservedProcess Sample(Role role) => new(child.Id, created, BTM.App.ObservedParent.Read(child), role, role.ToString(),
         child.PrivateMemorySize64, child.TotalProcessorTime.Ticks, Visible());
     public async Task<string> Send(string request)
     {
@@ -107,9 +107,22 @@ internal static class LiveSuite
             seconds += 5;
             Require(series.Last!.State == expected, "state: " + expected);
         }
+        using var driver = Process.GetCurrentProcess();
+        var owner = new ObservedProcess(driver.Id, driver.StartTime.ToUniversalTime().Ticks, 0, Role.Main, "Main", 0, 0, false);
+        var card = new StudyRule(1, "Fixture", "Fixture", "Synthetic", "1",
+            [new("driver.exe", Role.Main, "Main"), new("job.exe", Role.Background, "Background")], []);
+        var trace = new LifecycleTrace(card);
+        trace.Add(new(DateTimeOffset.UnixEpoch, [owner], true, 0, "1"));
         using var main = await LabProcess.Open();
         using var helper = await LabProcess.Open();
         using var tray = await LabProcess.Open();
+        var pair = new StudyPoint(DateTimeOffset.UnixEpoch.AddSeconds(5), [owner, helper.Sample(Role.Background), tray.Sample(Role.Background)], true, 0, "1");
+        trace.Add(pair);
+        Require(trace.Inspect(card, [], pair)?.Edges.Single() == new Relationship(1, 2, 1, 2), "native parent evidence");
+        var repeat = pair with { At = pair.At.AddSeconds(5), Processes = [owner, tray.Sample(Role.Background), helper.Sample(Role.Background)] };
+        trace.Add(repeat);
+        Require(trace.Inspect(card, [], repeat)?.Edges.Single() == new Relationship(1, 2, 2, 2), "repeat must not inflate counts");
+        Console.WriteLine("Live: independently checked two worker parent links and repeat counts");
         Frame(RuntimeState.Absent, "1", 0);
         await main.Send("show");
         Frame(RuntimeState.Visible, "1", 0, main.Sample(Role.Main), tray.Sample(Role.Tray));

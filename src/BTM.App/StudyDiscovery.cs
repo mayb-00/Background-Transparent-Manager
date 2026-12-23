@@ -36,7 +36,8 @@ internal static class StudyDiscovery
             !WindowsApi.SignedBy(main, card.Publisher)) throw new InvalidOperationException("请先复核当前版本。");
         var pending = new Queue<(string Folder, int Depth)>();
         pending.Enqueue((root, 0));
-        var files = new List<string>();
+        var hints = new Dictionary<string, PurposeHint[]>(StringComparer.OrdinalIgnoreCase);
+        ComponentDraft Draft(bool limited) => new(card, library, hints.Keys, limited, hints);
         int dirs = 1, entries = 0, verified = 0;
         bool partial = false;
         var clock = Stopwatch.StartNew();
@@ -48,7 +49,7 @@ internal static class StudyDiscovery
                 foreach (var path in Directory.EnumerateFileSystemEntries(item.Folder))
                 {
                     cancel.ThrowIfCancellationRequested();
-                    if (++entries > 512 || clock.ElapsedMilliseconds > 4000) return new(card, library, files, true);
+                    if (++entries > 512 || clock.ElapsedMilliseconds > 4000) return Draft(true);
                     var attr = File.GetAttributes(path);
                     if ((attr & FileAttributes.ReparsePoint) != 0) { partial = true; continue; }
                     if ((attr & FileAttributes.Directory) != 0)
@@ -60,15 +61,17 @@ internal static class StudyDiscovery
                     if (!path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) continue;
                     string relative = Path.GetRelativePath(root, path);
                     if (card.Components.Any(c => c.File.Equals(relative, StringComparison.OrdinalIgnoreCase))) continue;
-                    if (++verified > 32) return new(card, library, files, true);
+                    if (++verified > 32) return Draft(true);
                     StudyInventory.CheckPath(path);
                     using var file = File.OpenRead(path);
-                    if (WindowsApi.SignedBy(path, card.Publisher)) files.Add(relative);
+                    if (!WindowsApi.SignedBy(path, card.Publisher)) continue;
+                    var info = FileVersionInfo.GetVersionInfo(path);
+                    hints[relative] = ComponentContext.Hints(info.OriginalFilename, info.FileDescription);
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { partial = true; }
         }
-        return new(card, library, files, partial);
+        return Draft(partial);
     }
 
     internal static void Recheck(StudyRule old, StudyRule next)

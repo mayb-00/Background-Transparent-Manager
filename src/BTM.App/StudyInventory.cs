@@ -1,7 +1,6 @@
 using BTM.Core;
 using Microsoft.Win32;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 
 namespace BTM.App;
 
@@ -61,13 +60,7 @@ internal static class StudyInventory
         card.Validate();
         return card;
     }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Basic { public nint Exit, Peb, Affinity, Priority, Pid, Parent; }
-    [DllImport("ntdll.dll")]
-    private static extern int NtQueryInformationProcess(Microsoft.Win32.SafeHandles.SafeProcessHandle process, int info,
-        out Basic basic, int length, out int returned);
-    internal static int Parent(Process process) => NtQueryInformationProcess(process.SafeHandle, 0, out var b,
-        Marshal.SizeOf<Basic>(), out _) == 0 && b.Pid == process.Id ? (int)b.Parent : 0;
+    internal static int Parent(Process process) => ObservedParent.Read(process);
     private static ParentHint ParentKind(int id, long child, int session)
     {
         if (id <= 0) return ParentHint.Unknown;
@@ -97,22 +90,24 @@ internal static class StudyInventory
         if (p.HasExited) throw new InvalidDataException();
         return item;
     }
-    private static int? Logins(string[] files)
+    private static int[]? Logins(string[] files)
     {
-        int count = 0;
+        var counts = new int[files.Length];
         using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
         using var approval = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
         if (key != null) foreach (var name in key.GetValueNames())
         {
-            if (Field(key, name) is not string command || !files.Any(path => command.Equals(path, StringComparison.OrdinalIgnoreCase) ||
-                command.Equals($"\"{path}\"", StringComparison.OrdinalIgnoreCase) || command.StartsWith($"\"{path}\" ", StringComparison.OrdinalIgnoreCase))) continue;
+            if (Field(key, name) is not string command) continue;
+            int index = Array.FindIndex(files, path => command.Equals(path, StringComparison.OrdinalIgnoreCase) ||
+                command.Equals($"\"{path}\"", StringComparison.OrdinalIgnoreCase) || command.StartsWith($"\"{path}\" ", StringComparison.OrdinalIgnoreCase));
+            if (index < 0) continue;
             var raw = approval?.GetValue(name);
             if (raw != null && raw is not byte[]) return null;
             var state = Attribution.RunApproval(raw as byte[]);
             if (state == Startup.Unknown) return null;
-            if (state == Startup.Enabled) count++;
+            if (state == Startup.Enabled) counts[index]++;
         }
-        return count;
+        return counts;
     }
     // Refresh the identity of an existing read-only card, never infer a new
     // component list or migrate permissions from a matching display name.
@@ -154,25 +149,37 @@ internal static class StudyInventory
     {
         string folder = Locate(card);
         string? version = FileVersionInfo.GetVersionInfo(Path.Combine(folder, card.Main)).FileVersion;
-        var files = card.Components.ToDictionary(c => Path.Combine(folder, c.File), StringComparer.OrdinalIgnoreCase);
+        var paths = card.Components.Select(c => Path.Combine(folder, c.File)).ToArray();
+        var files = paths.Select((path, i) => (path, i)).ToDictionary(x => x.path, x => x.i, StringComparer.OrdinalIgnoreCase);
+        var hints = new Dictionary<int, PurposeHint[]>();
         bool complete = true;
         var items = new List<ObservedProcess>();
-        var checkedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        ProcessBatch.Visit(files.Keys, p =>
+        ProcessBatch.Visit(paths, p =>
         {
             try
             {
                 _ = p.SafeHandle;
                 if (p.MainModule?.FileName is not string path) { complete = false; return; }
-                if (!files.TryGetValue(path, out var component)) return;
+                if (!files.TryGetValue(path, out int index)) return;
+                var component = card.Components[index];
                 CheckPath(path);
-                if (!checkedPaths.Contains(path) && !WindowsApi.SignedBy(path, card.Publisher)) { complete = false; return; }
-                checkedPaths.Add(path);
+                if (!hints.ContainsKey(index))
+                {
+                    using var pin = File.OpenRead(path);
+                    if (!WindowsApi.SignedBy(path, card.Publisher)) { complete = false; return; }
+                    var info = FileVersionInfo.GetVersionInfo(path);
+                    hints[index] = ComponentContext.Hints(info.OriginalFilename, info.FileDescription);
+                }
                 items.Add(Observe(p, component.Role, component.Label, path));
             }
             catch (Exception ex) when (ex is not OutOfMemoryException) { complete = false; }
         });
-        return new(DateTimeOffset.Now, [.. items], complete, Logins([.. files.Keys]), version);
+        var logins = Logins(paths);
+        return new(DateTimeOffset.Now, [.. items], complete, logins?.Sum(), version)
+        {
+            ComponentSignals = [.. Enumerable.Range(0, paths.Length).Select(i =>
+                new ComponentSignal(i + 1, logins?[i], hints.GetValueOrDefault(i) ?? []))]
+        };
     }
     internal static StudyPoint Read(LabProfile profile) => FromSnapshot(new WindowsInventory(profile.Rule).Scan());
     internal static StudyPoint FromSnapshot(AppSnapshot scan)

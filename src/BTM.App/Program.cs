@@ -11,7 +11,7 @@ internal static class Program
     private static int Main(string[] args)
     {
         if (args.Contains("--readiness")) return args.Length == 1 ? Readiness.Check() : 2;
-        static bool CardReview(string arg) => arg is "--plan-cards" or "--study-cards" or "--discover-cards";
+        static bool CardReview(string arg) => arg is "--plan-cards" or "--study-cards" or "--discover-cards" or "--trace-cards";
         if (args.Any(CardReview)) return CardReview(args[0]) ? StudyReport.Review(args) : 2;
         if (args.Any(arg => arg is "--check-rule" or "--compare-rules" or "--check-card" or "--compare-cards")) return RulePicker.Review(args);
         if (args.Any(arg => arg.StartsWith("--launch", StringComparison.OrdinalIgnoreCase)))

@@ -55,6 +55,20 @@ class CardCommandTests(unittest.TestCase):
             self.assertIsNone(row['candidates'])
             self.assertIsNone(row['Components'][0]['Instances'])
 
+    def test_anonymous_version_drift(self):
+        card = json.loads(self.cards[0].read_text(encoding='utf-8'))
+        card['Version'] = 'PrivateNext'
+        card['Components'].append(dict(File='extra.exe', Role='Background', Label='PrivateHelper'))
+        self.cards[1].write_text(json.dumps(card), encoding='utf-8')
+        delta = self.invoke(0, '--compare-cards', *self.cards)['delta']
+        self.assertEqual(1, delta['Added'])
+        self.assertTrue(delta['VersionChanged'] and delta['RestartEvidence'])
+        self.assertFalse(delta['IdentityChanged'])
+
+    def test_trace_rejects_before_sampling(self):
+        self.assertEqual('invalid-card-set', self.invoke(1, '--trace-cards', *self.cards, self.cards[0])['error'])
+        self.assertIsNone(self.invoke(2, '--readiness', '--trace-cards'))
+
     def test_limit_and_mixed_modes(self):
         self.assertEqual(self.invoke(2, '--plan-cards', *self.cards * 9)['error'], 'usage')
         self.assertIsNone(self.invoke(2, '--readiness', '--plan-cards'))

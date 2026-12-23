@@ -3,7 +3,7 @@ namespace BTM.Core;
 // This rates evidence for the current card, not a product or its management permissions.
 public enum Coverage { L0, L1, L2, L3, L4, L5, L6, L7 }
 public enum Pattern { MultipleMain, Hidden, Tray, Persistent, Cleared, Returned, LoginChanged, Shared, Replacement, Preexisting }
-public enum ReviewStep { CheckIdentity, CheckRoles, ReviewSharing, CheckActivation, PreserveTasks, CaptureUse, RepeatCycle, ObserveOnly }
+public enum ReviewStep { CheckIdentity, CheckRoles, ReviewSharing, CheckActivation, PreserveTasks, CaptureUse, RepeatCycle, ObserveOnly, CheckPurpose }
 public sealed record ComponentEvidence(int Index, int? Instances, bool Shared, bool Ambiguous);
 public sealed record Adaptation(Coverage Level, Pattern[] Patterns, ReviewStep[] Steps, ComponentEvidence[] Components)
 {
@@ -39,6 +39,7 @@ public sealed record Adaptation(Coverage Level, Pattern[] Patterns, ReviewStep[]
                 patterns.UnionWith(trace.Patterns);
                 if (trace.SawMain) level = Coverage.L2;
                 if (trace.CompletedCycle) level = Coverage.L3;
+                if (trace.HasTaskClue) steps.Add(ReviewStep.CheckPurpose);
             }
             // Saved counts can add cautions but cannot establish a current observation level.
             if (saved is { Valid: true })
@@ -63,17 +64,24 @@ public sealed record Adaptation(Coverage Level, Pattern[] Patterns, ReviewStep[]
 public sealed class LifecycleTrace(StudyRule card)
 {
     private readonly byte[] identity = card.Encode();
+    private readonly ComponentTimeline timeline = new(card);
+    public ComponentReport? Inspect(StudyRule candidate, IEnumerable<StudyRule> library, StudyPoint? point)
+    {
+        if (point == null || !Matches(candidate, point)) return null;
+        return timeline.Report(Adaptation.Assess(candidate, library, point, this).Components);
+    }
     private readonly HashSet<Pattern> patterns = [];
     private readonly ObservationRun run = new();
     private StudyPoint? previous;
     private bool fromIdle;
+    internal bool HasTaskClue => timeline.TaskClue;
     public bool SawMain { get; private set; }
     public bool CompletedCycle { get; private set; }
     internal IEnumerable<Pattern> Patterns => patterns;
     internal bool Matches(StudyRule candidate, StudyPoint point) => ReferenceEquals(previous, point) && identity.SequenceEqual(candidate.Encode());
     public void Break()
     {
-        run.Interrupt(); patterns.Clear(); previous = null;
+        timeline.Clear(); run.Interrupt(); patterns.Clear(); previous = null;
         fromIdle = SawMain = CompletedCycle = false;
     }
     public void Add(StudyPoint p)
@@ -83,7 +91,8 @@ public sealed class LifecycleTrace(StudyRule card)
             p.Processes.DistinctBy(x => x.Id).Count() != p.Processes.Length ||
             previous != null && (p.At <= previous.At || (p.At - previous.At).TotalSeconds > 20))
         { Break(); return; }
-        if (previous?.Enabled is int prior && p.Enabled is int n && n != prior) patterns.Add(Pattern.LoginChanged);
+        if (!timeline.Add(p)) { Break(); return; }
+        if (timeline.LoginChanged || previous?.Enabled is int prior && p.Enabled is int n && n != prior) patterns.Add(Pattern.LoginChanged);
         if (CompletedCycle && previous?.State == RuntimeState.Absent && p.State == RuntimeState.Background) patterns.Add(Pattern.Returned);
         var before = run.Phase;
         run.Add(p);

@@ -13,7 +13,8 @@ internal sealed class StudyCenter : Form
         internal bool Native => Card == null && Installed == null;
         internal readonly StudySeries Series = new() { ExpectedVersion = card?.Version };
         internal readonly LifecycleTrace? Trace = card == null ? null : new(card);
-        internal void Disconnect() { Series.BreakContinuity(); Trace?.Break(); }
+        internal bool NewSegment;
+        internal void Disconnect() { Series.BreakContinuity(); Trace?.Break(); NewSegment = false; }
         internal ActivationWindow? Arrival;
         internal BehaviorFacts? Saved;
         internal UsageGoal Goal;
@@ -100,6 +101,7 @@ internal sealed class StudyCenter : Form
                 foreach (var p in StudyExample.Samples(i))
                 {
                     t.Series.Add(p);
+                    t.Trace?.Add(p);
                     if (t.Series.Baseline == null && p.Processes.Length > 0) t.Series.Mark();
                 }
                 t.Row.SubItems[1].Text = "模拟";
@@ -108,6 +110,7 @@ internal sealed class StudyCenter : Form
             }
             apps.CheckBoxes = false;
             bar.Items.Add("模拟数据 · 点击左侧应用查看用量、共享依赖与时间线");
+            bar.Items.Add("模拟动态档案", null, (_, _) => ShowStudy());
             message.Text = "演示不读取本机安装记录、知识卡或运行状态。所有统计均为虚构示例。";
             Shown += (_, _) => { if (apps.SelectedItems.Count == 0) apps.Items[0].Selected = true; Render(); };
             FormClosed += (_, _) => timer.Dispose();
@@ -141,13 +144,7 @@ internal sealed class StudyCenter : Form
         catalog.DropDownItems.Add("查找安装目录中的同签名候选…", null, async (_, _) => await DiscoverNearby());
         Command(catalog, "从当前运行实例补充子组件…", () => Review(StudyDiscovery.Expand(Card())));
         Command(catalog, "签名复核并预览版本更新…", () => Review(StudyInventory.RefreshVersion(Card())));
-        Command(catalog, "查看行为档案与待核实项…", () =>
-        {
-            var card = Card();
-            var target = Current!;
-            StudyReport.Display(this, "行为档案 · 只读", StudyReport.Describe(card, targets.Select(t => t.Card).OfType<StudyRule>(),
-                target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, false, target.Trace));
-        });
+        Command(catalog, "查看行为档案与待核实项…", ShowStudy);
         Command(catalog, "导入 / 更新只读知识卡…", Import);
         Command(catalog, "导出选中知识卡…", Export);
         Command(catalog, "回退到上一份知识卡…", () => Review(StudyLibrary.Previous(Card()) ?? throw new InvalidOperationException("没有可用的旧版本。")));
@@ -306,6 +303,7 @@ internal sealed class StudyCenter : Form
         CancelArrival("电源状态变化，外部启动观察已中断");
         foreach (var t in Checked)
         {
+            t.Disconnect();
             t.Series.Add(new(DateTimeOffset.Now, [], false, null, null));
             t.Series.Note(DateTimeOffset.Now, "电源恢复，下一轮重新只读核对");
         }
@@ -376,6 +374,14 @@ internal sealed class StudyCenter : Form
     {
         if (demo) return;
         Shown += async (_, _) => { elapsed.Restart(); timer.Start(); await Sample(); };
+    }
+    private void ShowStudy()
+    {
+        if (Current is not { Card: { } card } target) { message.Text = "请先选中一张只读知识卡。"; return; }
+        var common = target.Series.Last is { } last ? targets.Where(t => t.Card != null && t.Series.Last != null)
+            .SelectMany(t => ComponentContext.CommonInstances(card, last, t.Card!, t.Series.Last!)).Distinct().ToArray() : [];
+        StudyReport.Display(this, "行为档案 · 只读", StudyReport.Describe(card, targets.Select(t => t.Card).OfType<StudyRule>(),
+            target.Series.Last, target.Saved, target.Series.Behavior.Facts, target.Goal, demo, target.Trace, common));
     }
     private void ChangeGoal(UsageGoal goal)
     {
@@ -448,6 +454,7 @@ internal sealed class StudyCenter : Form
         if (IsDisposed) return;
         CancelArrival("抽样已停止，外部启动观察已结束");
         followOnce = null;
+        foreach (var t in targets) t.NewSegment = true;
         timer.Stop(); elapsed.Stop(); message.Text = "已停止定时抽样与限时维护，不会关闭应用。";
     }
     private bool Matched(InstalledApp app) => targets.Any(t => t.Card != null && StudyInventory.Roots.Any(root =>
@@ -500,7 +507,8 @@ internal sealed class StudyCenter : Form
     private void Review(StudyRule card)
     {
         var old = targets.Find(t => t.Card?.Key == card.Key);
-        string diff = old == null ? "新增" : "变更：" + string.Join("、", old.Card!.Diff(card));
+        string diff = old == null ? "新增" : "变更：" + string.Join("、", old.Card!.Diff(card)) + "\n" +
+            ComponentPage.Delta(CardDelta.Compare(old.Card, card));
         var additions = card.Components.Where(c => old?.Card?.Components.Contains(c) != true).Select(c => "• " + c.File).ToArray();
         if (additions.Length > 0) diff += "\n" + string.Join("\n", additions.Take(8)) + (additions.Length > 8 ? "\n…" : "");
         if (!Yes($"{card.Name} · {card.Version}\n{card.Folder}\\{card.Main}\n签名者要求：{card.Publisher}\n{card.Components.Length} 个程序 / {card.Services.Length} 项服务声明\n{diff}\n\n请核对来源及候选主程序。将知识卡保存在当前账户，可回退一版。卡片只用于观察，不会授权任何处置。")) return;
@@ -537,11 +545,12 @@ internal sealed class StudyCenter : Form
                 using var chooser = new Form { Text = "组件候选 · 仅供观察", StartPosition = FormStartPosition.CenterParent,
                     ClientSize = new Size(620, 420), Font = Font };
                 var list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, HorizontalScrollbar = true };
-                foreach (var option in draft.Options) list.Items.Add((option.Shared ? "[重叠，不能添加] " : "") + option.File, false);
+                foreach (var option in draft.Options) list.Items.Add((option.Shared ? "[重叠，不能添加] " : "") + option.File +
+                    "　/　" + ComponentPage.Purpose(option.Hints), false);
                 list.ItemCheck += (_, e) => { if (draft.Options[e.Index].Shared) e.NewValue = CheckState.Unchecked; };
                 var ok = new Button { Text = "预览所选项", Dock = DockStyle.Bottom, Height = 42, DialogResult = DialogResult.OK };
                 chooser.Controls.AddRange([list, ok, new Label { Dock = DockStyle.Top, Height = 78, Text = message.Text +
-                    "\n同目录和签名不能证明归属或用途。仅勾选已核实的辅助程序，将作为待核对的后台角色，不授予清理权。" }]);
+                    "\n用途仅为文件版本资源关键词线索，同签名不证明归属。仅勾选已核实的辅助程序，作为待核对的后台角色，不授予清理权。" }]);
                 if (chooser.ShowDialog(this) != DialogResult.OK || list.CheckedIndices.Count == 0) return;
                 var next = draft.Preview(card, list.CheckedIndices.Cast<int>().ToArray());
                 await Task.Run(() => StudyDiscovery.Recheck(card, next));
@@ -575,9 +584,11 @@ internal sealed class StudyCenter : Form
         if (guard != null && (!active.Any(t => t.Native) || guard.Cancelled)) { Stop(); return; }
         if (active.Length != 1 || active[0] != followOnce || guard != null || followOnce?.Arrival != null) followOnce = null;
         if (active.Length is 0 or > 16) { Stop(); message.Text = "请勾选 1 至 16 个授权应用或只读卡。"; return; }
+        foreach (var t in targets.Where(t => !active.Contains(t))) t.NewSegment = true;
         foreach (var t in active)
         {
             if (IsDisposed) return;
+            if (t.NewSegment) t.Disconnect();
             StudyPoint point;
             try { point = await Task.Run(() => t.Card != null ? StudyInventory.Read(t.Card) : StudyInventory.Read(profile!)); }
             catch (Exception e) when (e is not OutOfMemoryException) { point = new(DateTimeOffset.Now, [], false, null, null); }
@@ -643,6 +654,13 @@ internal sealed class StudyCenter : Form
             lines.Add(plan.Question);
             lines.Add(plan.Boundary);
             lines.Add(plan.Next);
+            if (t.Trace?.Inspect(card, targets.Select(q => q.Card).OfType<StudyRule>(), s.Last) is { } report)
+            {
+                lines.Add($"动态关系 · {report.Frames} 帧 · {report.Edges.Length} 组父子线索 · " +
+                    (demo ? "查看「模拟动态档案」" : "详见「应用 → 查看行为档案与待核实项」"));
+                foreach (var n in report.Nodes.Where(n => n.Behavior.Contains(ComponentBehavior.Outlasted)))
+                    lines.Add($"{card.Components[n.Index - 1].Label}：主程序离开后原实例持续至少 5 秒，需保留并核对用途。");
+            }
             lines.AddRange(card.Components.Select(c => $"应用 → {c.Label} · {c.File}"));
             lines.AddRange(card.Services.Select(v => "声明依赖 → " + v));
             foreach (var other in targets.Where(q => q != t && q.Card != null && q.Card.Shares(card))) lines.Add("⚠ 可能与 " + other.Name + " 共享组件，勿单独处置");

@@ -42,6 +42,7 @@
 /tests/BTM.FieldLab/*
 !/tests/BTM.FieldLab/*.cs
 !/docs/field-lab.md
+!/docs/component-evidence.md
 !/tests/BTM.FieldLab/BTM.FieldLab.csproj
 !/tests/test_workflow.py
 !/tests/test_card_cli.py

@@ -76,7 +76,7 @@ internal static class RulePicker
             {
                 var a = ReadCard(before);
                 var b = ReadCard(after);
-                output.WriteLine(JsonSerializer.Serialize(new { valid = true, changes = a.Diff(b), overlap = a.Shares(b) }));
+                output.WriteLine(JsonSerializer.Serialize(new { valid = true, changes = a.Diff(b), overlap = a.Shares(b), delta = CardDelta.Compare(a, b) }));
             }
             else if (args is ["--check-rule", var file])
                 output.WriteLine(JsonSerializer.Serialize(new { valid = true, inventory = RuleReview.Describe(Read(file)) }));

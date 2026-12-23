@@ -48,7 +48,41 @@ internal static class Matrix
         Console.WriteLine($"Matrix: cases={n} clear={clear} background={background} mismatch={mismatch}");
         foreach (var error in failures.Take(20)) Console.WriteLine(error);
         if (mismatch != 0 || clear != 6 || background != 12) return 1;
+        CheckComponents();
         return Profiles();
+    }
+    private static void CheckComponents()
+    {
+        var card = StudyExample.Cards()[0];
+        int cases = 0, survivors = 0;
+        foreach (int parent in new[] { 0, Main.Id, 999 })
+        foreach (int before in Enumerable.Range(0, 4))
+        foreach (int after in Enumerable.Range(0, 4))
+        foreach (int end in Enumerable.Range(0, 4))
+        foreach (int delay in new[] { 1, 4, 5, 10, 20 })
+        {
+            // Bits select two independent worker identities, not the engine's interpretation of a role.
+            StudyPoint Sample(int t, bool main, int mask)
+            {
+                var items = new List<ObservedProcess>();
+                if (main) items.Add(Main);
+                for (int bit = 0; bit < 2; bit++)
+                    if ((mask & 1 << bit) != 0) items.Add(Task with { Id = Task.Id + bit, Parent = parent });
+                return Point(t, 0) with { Processes = [.. items] };
+            }
+            var trace = new LifecycleTrace(card);
+            trace.Add(Sample(0, true, before)); trace.Add(Sample(5, false, after));
+            var tail = Sample(5 + delay, false, end);
+            trace.Add(tail);
+            var graph = trace.Inspect(card, [], tail)!;
+            bool stays = (before & after & end) != 0 && delay >= 5;
+            bool linked = parent == Main.Id && before != 0;
+            if (graph.Nodes[1].Behavior.Contains(ComponentBehavior.Outlasted) != stays ||
+                graph.Edges.Length != (linked ? 1 : 0) || graph.Edges.Any(e => e.Frames != 1 || e.DistinctStarts != 0))
+                throw new InvalidDataException("component identity or parent mismatch");
+            cases++; if (stays) survivors++;
+        }
+        Console.WriteLine($"Component matrix: cases={cases} survivors={survivors} mismatch=0");
     }
     private static int Profiles()
     {
@@ -102,6 +136,20 @@ internal static class Matrix
             long allocated = (GC.GetAllocatedBytesForCurrentThread() - bytes) / times.Length;
             Array.Sort(times);
             Console.WriteLine($"Dossier n={size} p50_us={times[127]:F1} p95_us={times[243]:F1} managed_B={allocated}");
+            var trace = new LifecycleTrace(cards[0]);
+            var frames = Enumerable.Range(0, 272).Select(i => point with { At = point.At.AddSeconds(5 * i) }).ToArray();
+            for (int i = 0; i < 16; i++) trace.Add(frames[i]);
+            bytes = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < times.Length; i++)
+            {
+                long begin = Stopwatch.GetTimestamp();
+                trace.Add(frames[i + 16]);
+                times[i] = Stopwatch.GetElapsedTime(begin).TotalMicroseconds;
+            }
+            allocated = (GC.GetAllocatedBytesForCurrentThread() - bytes) / times.Length;
+            if (trace.Inspect(cards[0], cards, frames[^1])?.Frames != 272) return 1;
+            Array.Sort(times);
+            Console.WriteLine($"Timeline n={size} p50_us={times[127]:F1} p95_us={times[243]:F1} managed_B={allocated}");
         }
         return 0;
     }

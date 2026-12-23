@@ -45,14 +45,14 @@ internal static class StudyReport
         return $"本轮 · {step} · {source}{gap}" + (run.StartedWithBackground ? " · 启动前已有后台" : "");
     }
     internal static string Describe(StudyRule card, IEnumerable<StudyRule> cards, StudyPoint? point, BehaviorFacts? saved,
-        BehaviorFacts? current, UsageGoal goal, bool demo, LifecycleTrace? trace = null)
+        BehaviorFacts? current, UsageGoal goal, bool demo, LifecycleTrace? trace = null, int[]? common = null)
     {
         var library = cards.ToArray();
         var report = ApplicationStudy.Describe(card, library, point, saved, current);
         var candidate = Adaptation.Assess(card, library, point, trace, saved);
         var plan = ObservationPlan.For(card, report, goal);
         var lines = new List<string> { $"{card.Name}    /    登记版本 {card.Version}" + (demo ? "    ·    虚构样本" : ""),
-            "只读档案 02    /    建议不是启动、配置或清理许可", "",
+            "只读档案 03    /    建议不是启动、配置或清理许可", "",
             $"当前证据 {candidate.Level}　" + (candidate.Level switch
             {
                 Coverage.L0 => "身份或样本待核验", Coverage.L1 => "安装与版本匹配，尚未见完整主程序证据",
@@ -67,7 +67,7 @@ internal static class StudyReport
         {
             Pattern.MultipleMain => "多主进程", Pattern.Hidden => "主窗未见", Pattern.Tray => "有托盘",
             Pattern.Persistent => "曾稳定仅后台", Pattern.Cleared => "曾稳定归零", Pattern.Returned => "后台再现",
-            Pattern.LoginChanged => "登录项变化", Pattern.Shared => "共享声明", Pattern.Replacement => "更换或重开",
+            Pattern.LoginChanged => "登录项匹配变化", Pattern.Shared => "共享声明", Pattern.Replacement => "更换或重开",
             Pattern.Preexisting => "启动前已有后台", _ => "待核实"
         })));
         foreach (var group in report.Evidence.GroupBy(e => e.Basis))
@@ -82,13 +82,16 @@ internal static class StudyReport
         }
         lines.AddRange(card.Services.Select(s => "声明服务　/　" + s));
         foreach (var other in library.Where(c => c.Key != card.Key && c.Shares(card))) lines.Add("可能共享　/　" + other.Name);
+        if (trace?.Inspect(card, library, point) is { } timeline)
+            lines.AddRange(ComponentPage.Lines(card, timeline, common ?? []));
+        else if (trace != null) lines.Add("动态关系待核实：需要完整、版本匹配且标签唯一的样本。");
         if (report.Links.Length > 0) lines.Add("\n同快照关系线索（非所有权）");
         lines.AddRange(report.Links.Take(64).Select(l => $"{(l.ParentInSnapshot ? l.Parent : "未见父项")} → {l.Label}　× {l.Instances}"));
         return string.Join(Environment.NewLine, lines).ReplaceLineEndings(Environment.NewLine);
     }
     private static string Step(ReviewStep step) => step switch
     {
-        ReviewStep.CheckIdentity => "核对版本和身份", ReviewStep.CheckRoles => "核对角色与标签",
+        ReviewStep.CheckPurpose => "核实文件用途和当前任务", ReviewStep.CheckIdentity => "核对版本和身份", ReviewStep.CheckRoles => "核对角色与标签",
         ReviewStep.ReviewSharing => "复核共享范围", ReviewStep.CheckActivation => "核对激活原因",
         ReviewStep.PreserveTasks => "保留任务并核对用途", ReviewStep.CaptureUse => "从空闲跟随一次",
         ReviewStep.RepeatCycle => "重复对照", ReviewStep.ObserveOnly => "继续只读观察", _ => "待核实"
@@ -119,21 +122,34 @@ internal static class StudyReport
             var cards = args.Skip(1).Select(RulePicker.ReadCard).ToArray();
             if (cards.DistinctBy(c => c.Key).Count() != cards.Length) throw new InvalidDataException();
             bool discover = args[0] == "--discover-cards";
-            bool local = discover || args[0] == "--study-cards";
-            if (discover && cards.Length > 4) { output.WriteLine("{\"error\":\"usage\"}"); return 2; }
+            bool trace = args[0] == "--trace-cards";
+            bool local = trace || discover || args[0] == "--study-cards";
+            if ((trace || discover) && cards.Length > 4) { output.WriteLine("{\"error\":\"usage\"}"); return 2; }
             var results = new List<object>();
             bool incomplete = false;
-            foreach (var card in cards)
+            var samples = new StudyPoint?[cards.Length];
+            var tracks = cards.Select(c => new LifecycleTrace(c)).ToArray();
+            if (local) for (int frame = 0; frame < (trace ? 3 : 1); frame++)
             {
-                StudyPoint? point = null;
-                if (local)
+                if (frame > 0) Thread.Sleep(5000);
+                for (int i = 0; i < cards.Length; i++)
                 {
-                    try { point = StudyInventory.Read(card); }
-                    catch (Exception e) when (e is not OutOfMemoryException) { }
-                    incomplete |= point is not { Complete: true } || point.Version != card.Version || point.Version == "未知";
+                    try { samples[i] = StudyInventory.Read(cards[i]); }
+                    catch (Exception e) when (e is not OutOfMemoryException) { samples[i] = null; }
+                    if (samples[i] is { } value) tracks[i].Add(value); else tracks[i].Break();
+                    incomplete |= samples[i] is not { Complete: true } read || read.Version != cards[i].Version || read.Version == "未知";
                 }
+            }
+            for (int i = 0; i < cards.Length; i++)
+            {
+                var card = cards[i];
+                var point = samples[i];
                 var study = ApplicationStudy.Describe(card, cards, point);
-                var assessment = Adaptation.Assess(card, cards, point);
+                var assessment = Adaptation.Assess(card, cards, point, tracks[i]);
+                var timeline = tracks[i].Inspect(card, cards, point);
+                if (trace && timeline?.Frames != 3) incomplete = true;
+                int[] common = point == null ? [] : Enumerable.Range(0, cards.Length).Where(j => i != j && samples[j] != null)
+                    .SelectMany(j => ComponentContext.CommonInstances(card, point, cards[j], samples[j]!)).Distinct().Order().ToArray();
                 ComponentDraft? draft = null;
                 if (discover && assessment.Level != Coverage.L0)
                 {
@@ -143,7 +159,8 @@ internal static class StudyReport
                 }
                 results.Add(new { index = results.Count + 1, guide = ObservationPlan.Match(card), programs = card.Components.Length,
                     assessment.Level, assessment.Patterns, assessment.Steps, assessment.Components,
-                    candidates = draft?.Options.Count, overlapping = draft?.Options.Count(x => x.Shared), partial = draft?.Partial,
+                    timeline, common, candidates = draft?.Options.Count, overlapping = draft?.Options.Count(x => x.Shared), partial = draft?.Partial,
+                    candidateHints = draft?.Options.Select(x => x.Hints).ToArray(),
                     study.Advice, study.Evidence, relationships = study.Links.Length,
                     state = assessment.Level == Coverage.L0 ? null : point?.State,
                     processes = assessment.Level == Coverage.L0 ? (int?)null : point!.Processes.Length });
