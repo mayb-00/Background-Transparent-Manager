@@ -1,9 +1,10 @@
 # Local-only lab heartbeat. No guest commands, networking, scheduled tasks, or automatic retries.
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Run','Review')][string]$Mode,
+    [Parameter(Mandatory)][ValidateSet('Run','Review','Pair')][string]$Mode,
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9_-]{1,48}$')][string]$Trial,
-    [ValidateRange(2,266400)][int]$Seconds = 900
+    [ValidateRange(2,266400)][int]$Seconds = 900,
+    [ValidateRange(2,266400)][int]$OverlapSeconds = 900
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -43,6 +44,7 @@ function Number([string]$raw) {
     if ($raw -cnotmatch '^(0|[1-9][0-9]{0,13})$') { throw 'Invalid number.' }
     return [long]::Parse($raw, $ci)
 }
+function Read-Pulse([string]$file) {
 $info = [IO.FileInfo]::new($file)
 if (!$info.Exists -or ($info.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $info.Length -gt 16MB) { throw 'Invalid trial file.' }
 $reader = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
@@ -70,6 +72,8 @@ $maxDrift = 0L
 $last = 0L
 $wall = 0L
 $anchor = 0L
+$firstStamp = 0L
+$firstElapsed = 0L
 for ($i = 1; $i -lt $lines.Length - 1; $i++) {
     $row = $lines[$i]
     if ($sealed -or $row.Length -gt 48) { throw 'Invalid trial boundary.' }
@@ -83,6 +87,8 @@ for ($i = 1; $i -lt $lines.Length - 1; $i++) {
     $now = Number $fields[1]
     $stamp = Number $fields[2]
     if (!$count) {
+        $firstStamp = $stamp
+        $firstElapsed = $now
         $anchor = $stamp - $now
         if ($now -ge 1000) { $gaps++ }
     } else {
@@ -99,5 +105,33 @@ for ($i = 1; $i -lt $lines.Length - 1; $i++) {
 }
 if ($lines[-1] -ne '') { $sealed = $false }
 $status = if (!$sealed) { 'incomplete' } elseif ($gaps -gt 0) { 'interrupted' } else { 'continuous' }
-[pscustomobject]@{schema=1;status=$status;plannedSeconds=$duration;samples=$count;elapsedMs=$last;maxGapMs=$maxGap;maxDriftMs=$maxDrift;flaggedSamples=$gaps} | ConvertTo-Json -Compress
-if ($status -ne 'continuous') { exit 1 }
+$report = [pscustomobject]@{schema=1;status=$status;plannedSeconds=$duration;samples=$count;elapsedMs=$last;maxGapMs=$maxGap;maxDriftMs=$maxDrift;flaggedSamples=$gaps}
+[pscustomobject]@{Report=$report;First=$firstStamp;Last=$wall;Span=($last-$firstElapsed);Raw=$data}
+}
+if ($Mode -ne 'Pair') {
+    $single = Read-Pulse $file
+    $single.Report | ConvertTo-Json -Compress
+    if ($single.Report.status -ne 'continuous') { exit 1 }
+    exit 0
+}
+# Review two collected files, never load or execute scripts from either evidence directory.
+function Read-Side([string]$side) {
+    $folder = [IO.DirectoryInfo]::new([IO.Path]::Combine($dir.FullName, $side))
+    if (!$folder.Exists -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Invalid evidence directory.' }
+    Read-Pulse ([IO.Path]::Combine($folder.FullName, [IO.Path]::GetFileName($file)))
+}
+$left = Read-Side 'host'
+$right = Read-Side 'guest'
+$overlap = 0L
+if ($left.Report.status -ne 'continuous' -or $right.Report.status -ne 'continuous') {
+    $result = 'invalid-side'
+} elseif ([Collections.StructuralComparisons]::StructuralEqualityComparer.Equals($left.Raw, $right.Raw)) {
+    $result = 'duplicate'
+} else {
+    $start = [Math]::Max([long]$left.First, [long]$right.First)
+    $finish = [Math]::Min([long]$left.Last, [long]$right.Last)
+    $overlap = [Math]::Max(0L, [Math]::Min(($finish-$start), [Math]::Min([long]$left.Span, [long]$right.Span)))
+    $result = if ($overlap -ge 1000L * $OverlapSeconds) { 'window-covered' } else { 'short-window' }
+}
+[pscustomobject]@{schema=1;status=$result;overlapMs=$overlap;requiredSeconds=$OverlapSeconds;host=$left.Report;guest=$right.Report} | ConvertTo-Json -Compress -Depth 3
+if ($result -ne 'window-covered') { exit 1 }

@@ -80,6 +80,9 @@
 !/docs/optional-behavior.md
 !/tools/acceptance.py
 !/tools/dependency_probe.py
+!/tools/store_routes.py
+!/tests/test_store_routes.py
+!/docs/store-routes.md
 !/tests/test_dependency_probe.py
 !/docs/dependency-probe.md
 !/tools/lab-pulse.ps1
