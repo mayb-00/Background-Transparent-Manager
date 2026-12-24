@@ -17,9 +17,10 @@ class LabPulseTests(unittest.TestCase):
         shutil.copyfile(Path(__file__).resolve().parents[1] / 'tools' / self.tool.name, self.tool)
         self.log = folder / 'BTM-Pulse-test.csv'
 
-    def invoke(self, mode='Review', expected=0):
+    def invoke(self, mode='Review', expected=0, profile=None):
         proc = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                               self.tool, '-Mode', mode, '-Trial', 'test', '-Seconds', '2'],
+                               self.tool, '-Mode', mode, '-Trial', 'test', '-Seconds', '2',
+                               *(['-Profile', profile] if profile else [])],
                               capture_output=True, timeout=20)
         self.assertEqual(proc.returncode, expected, proc.stderr[:250])
         return json.loads(proc.stdout) if proc.stdout else None
@@ -73,6 +74,46 @@ class LabPulseTests(unittest.TestCase):
         b = b'pulse1,2\n0,0,100000\n1,2000,102000\nend,2\n'
         result = self.pair(a, b)
         self.assertEqual(('short-window', 1500), (result['status'], result['overlapMs']))
+
+    @staticmethod
+    def window(tag, normal, middle, offset=0):
+        lines = [f'pulse2,120,{tag}' if tag else 'pulse1,120']
+        for i in range(121):
+            row = f'{i},{i*1000},{4321000+offset+i*1000}'
+            lines.append(row + (f',{middle if i == 60 else normal}' if tag else ''))
+        return ('\n'.join(lines) + '\nend,121\n').encode()
+
+    def test_memory_live_short_sample_cannot_pass(self):
+        result = self.invoke('Run', 1, 'BeforeBoot')
+        self.assertEqual(2, result['schema'])
+        self.assertEqual('continuous', result['status'])
+        self.assertEqual('insufficient', result['memory']['decision'])
+        self.assertGreater(result['memory']['maxMiB'], 0)
+        self.assertEqual(result, self.invoke(expected=1))
+        self.assertIsNone(self.invoke(expected=1, profile='WhileRunning'))
+
+    def test_memory_low_point_veto_and_role_thresholds(self):
+        for tag, threshold in [('before', 8192), ('during', 3072)]:
+            self.log.write_bytes(self.window(tag, threshold + 10, threshold))
+            self.assertEqual('headroom-observed', self.invoke()['memory']['decision'])
+            self.log.write_bytes(self.window(tag, threshold + 10, threshold - 1))
+            result = self.invoke(expected=1)['memory']
+            self.assertEqual((threshold - 1, 1, 'defer'), (result['minMiB'], result['below'], result['decision']))
+
+    def test_memory_fields_cannot_be_silently_dropped(self):
+        for content in [self.window('before', 9999, 9999).replace(b',9999\n', b'\n', 1),
+                        self.window('unknown', 9999, 9999), self.window('during', 9999, 100000000),
+                        self.window('during', 9999, 9999).replace(b'pulse2,120,during', b'pulse1,120')]:
+            self.log.write_bytes(content)
+            self.assertIsNone(self.invoke(expected=1))
+
+    def test_pair_validates_host_resource_context(self):
+        guest = self.window('', 0, 0, 200)
+        during = self.window('during', 4000, 3072)
+        self.assertEqual('window-covered', self.pair(during, guest, 0)['status'])
+        self.assertEqual('profile-mismatch', self.pair(guest, during)['status'])
+        self.assertEqual('profile-mismatch', self.pair(self.window('before', 9999, 9999), guest)['status'])
+        self.assertEqual('review-memory', self.pair(self.window('during', 4000, 3071), guest)['status'])
 
     def test_reject_bad_evidence(self):
         for tail in [b'2,2000,102000\nend,2\n', b'1,1000,101000\nend,2\n',

@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('Run','Review','Pair')][string]$Mode,
     [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9_-]{1,48}$')][string]$Trial,
     [ValidateRange(2,266400)][int]$Seconds = 900,
-    [ValidateRange(2,266400)][int]$OverlapSeconds = 900
+    [ValidateRange(2,266400)][int]$OverlapSeconds = 900,
+    [ValidateSet('Timing','BeforeBoot','WhileRunning')][string]$Profile = 'Timing'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -21,17 +22,30 @@ function Emit([string]$line) {
     $stream.Write($bytes, 0, $bytes.Length)
     $stream.Flush($true)
 }
+if ($Mode -ne 'Run' -and $PSBoundParameters.ContainsKey('Profile')) { throw 'Profile comes from the evidence.' }
 if ($Mode -eq 'Run') {
+    $recordMemory = $Profile -ne 'Timing'
+    if ($recordMemory) {
+        Add-Type -AssemblyName Microsoft.VisualBasic
+        $computer = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+        $tag = if ($Profile -eq 'BeforeBoot') { 'before' } else { 'during' }
+    }
     # The create-new file is also the single-use marker. Truncation never requests a replay.
     $stream = [IO.File]::Open($file, 'CreateNew', 'Write', 'Read')
     try {
-        Emit ('pulse1,' + $Seconds.ToString($ci))
+        if ($recordMemory) { Emit ('pulse2,' + $Seconds.ToString($ci) + ',' + $tag) }
+        else { Emit ('pulse1,' + $Seconds.ToString($ci)) }
         $watch = [Diagnostics.Stopwatch]::StartNew()
         $index = 0
         do {
             $ms = $watch.ElapsedMilliseconds
             $utc = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-            Emit ($index.ToString($ci) + ',' + $ms.ToString($ci) + ',' + $utc.ToString($ci))
+            $row = $index.ToString($ci) + ',' + $ms.ToString($ci) + ',' + $utc.ToString($ci)
+            if ($recordMemory) {
+                $available = [long][Math]::Floor($computer.AvailablePhysicalMemory / 1MB)
+                $row += ',' + $available.ToString($ci)
+            }
+            Emit $row
             $index++
             if ($ms -ge $Seconds * 1000L) { break }
             # No catch-up bursts after a pause. A late sample must stay visible.
@@ -60,8 +74,19 @@ try {
     }
 } finally { $reader.Dispose() }
 $text = $enc.GetString($data)
-if ($text -cmatch '[^0-9a-z,\n]' -or $text -notmatch '^pulse1,([0-9]{1,6})\n') { throw 'Invalid trial header.' }
-$duration = Number $Matches[1]
+if ($text -cmatch '[^0-9a-z,\n]') { throw 'Invalid trial header.' }
+$tag = 'timing'
+if ($text -cmatch '^pulse2,([0-9]{1,6}),(before|during)\n') {
+    $tag = $Matches[2]
+    $duration = Number $Matches[1]
+} elseif ($text -cmatch '^pulse1,([0-9]{1,6})\n') {
+    $duration = Number $Matches[1]
+} else { throw 'Invalid trial header.' }
+$width = if ($tag -eq 'timing') { 3 } else { 4 }
+$threshold = if ($tag -eq 'before') { 8192L } else { 3072L }
+$minimum = [long]::MaxValue
+$maximum = 0L
+$below = 0
 if ($duration -lt 2 -or $duration -gt 266400) { throw 'Duration out of range.' }
 $lines = $text.Split("`n")
 $sealed = $false
@@ -83,7 +108,14 @@ for ($i = 1; $i -lt $lines.Length - 1; $i++) {
         continue
     }
     $fields = $row.Split(',')
-    if ($fields.Length -ne 3 -or (Number $fields[0]) -ne $count -or $count -gt $duration + 2) { throw 'Invalid sample sequence.' }
+    if ($fields.Length -ne $width -or (Number $fields[0]) -ne $count -or $count -gt $duration + 2) { throw 'Invalid sample sequence.' }
+    if ($width -eq 4) {
+        $available = Number $fields[3]
+        if ($available -gt 99999999) { throw 'Invalid memory sample.' }
+        $minimum = [Math]::Min($minimum, $available)
+        $maximum = [Math]::Max($maximum, $available)
+        if ($available -lt $threshold) { $below++ }
+    }
     $now = Number $fields[1]
     $stamp = Number $fields[2]
     if (!$count) {
@@ -106,12 +138,22 @@ for ($i = 1; $i -lt $lines.Length - 1; $i++) {
 if ($lines[-1] -ne '') { $sealed = $false }
 $status = if (!$sealed) { 'incomplete' } elseif ($gaps -gt 0) { 'interrupted' } else { 'continuous' }
 $report = [pscustomobject]@{schema=1;status=$status;plannedSeconds=$duration;samples=$count;elapsedMs=$last;maxGapMs=$maxGap;maxDriftMs=$maxDrift;flaggedSamples=$gaps}
-[pscustomobject]@{Report=$report;First=$firstStamp;Last=$wall;Span=($last-$firstElapsed);Raw=$data}
+if ($width -eq 4) {
+    $decision = if ($status -ne 'continuous' -or ($last-$firstElapsed) -lt 120000) { 'insufficient' }
+                elseif ($below) { 'defer' } else { 'headroom-observed' }
+    if (!$count) { $minimum = $null; $maximum = $null }
+    $report.schema = 2
+    $report | Add-Member -NotePropertyName memory -NotePropertyValue ([pscustomobject]@{
+        role=$tag;decision=$decision;thresholdMiB=$threshold;minMiB=$minimum;maxMiB=$maximum;below=$below
+    })
+}
+[pscustomobject]@{Report=$report;First=$firstStamp;Last=$wall;Span=($last-$firstElapsed);Raw=$data;Tag=$tag}
 }
 if ($Mode -ne 'Pair') {
     $single = Read-Pulse $file
     $single.Report | ConvertTo-Json -Compress
-    if ($single.Report.status -ne 'continuous') { exit 1 }
+    if ($single.Report.status -ne 'continuous' -or
+        ($single.Tag -ne 'timing' -and $single.Report.memory.decision -ne 'headroom-observed')) { exit 1 }
     exit 0
 }
 # Review two collected files, never load or execute scripts from either evidence directory.
@@ -125,6 +167,10 @@ $right = Read-Side 'guest'
 $overlap = 0L
 if ($left.Report.status -ne 'continuous' -or $right.Report.status -ne 'continuous') {
     $result = 'invalid-side'
+} elseif ($left.Tag -eq 'before' -or $right.Tag -ne 'timing') {
+    $result = 'profile-mismatch'
+} elseif ($left.Tag -eq 'during' -and $left.Report.memory.decision -ne 'headroom-observed') {
+    $result = 'review-memory'
 } elseif ([Collections.StructuralComparisons]::StructuralEqualityComparer.Equals($left.Raw, $right.Raw)) {
     $result = 'duplicate'
 } else {
