@@ -81,6 +81,10 @@
 !/tools/acceptance.py
 !/tools/dependency_probe.py
 !/tools/store_routes.py
+!/tools/install_diff.py
+!/tools/install-sample.ps1
+!/tests/test_install_diff.py
+!/docs/install-diff.md
 !/tests/test_store_routes.py
 !/docs/store-routes.md
 !/tests/test_dependency_probe.py
