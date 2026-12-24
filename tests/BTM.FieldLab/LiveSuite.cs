@@ -147,6 +147,7 @@ internal static class LiveSuite
         trace.Add(new(DateTimeOffset.UnixEpoch, [owner], true, 0, "1"));
         await BatchTrial.Run(2);
         await OptionalTrial.Run();
+        await SettingTrial.Run();
         await AfterUseTrial();
         using var main = await LabProcess.Open();
         using var helper = await LabProcess.Open();

@@ -23,11 +23,11 @@ internal sealed class BehaviorDialog : Form
     private readonly CheckBox matched = Check("两次版本、操作、观察时长和环境相同");
     private readonly ComboBox normal = Choices("正常功能尚未核验", "正常功能和安全提醒均保留", "正常功能或安全提醒受影响");
     private readonly TextBox result = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical };
-    private readonly bool same, shared, showEditorExample;
+    private readonly bool same, shared, showEditorExample, simulation;
 
     internal BehaviorDialog(StudyRule card, bool same, bool shared, bool demo)
     {
-        this.same = same; this.shared = shared;
+        this.same = same; this.shared = shared; simulation = demo;
         showEditorExample = demo || string.Equals(card.Main, "Code.exe", StringComparison.OrdinalIgnoreCase);
         Text = demo ? "非必要行为治理 · 虚构示例" : "非必要行为治理 · 只读核对";
         StartPosition = FormStartPosition.CenterParent;
@@ -114,10 +114,24 @@ internal sealed class BehaviorDialog : Form
             review.Stage == BehaviorStage.InUse && comparison != ComparisonOutcome.Regression &&
             review.Outcome is ReviewOutcome.CheckSetting or ReviewOutcome.Compare
             ? "\r\n\r\n厂商示例（仅 VS Code 扩展推荐通知，不是当前应用识别结果）：在设置中搜索 @id:extensions.ignoreRecommendations。" +
-              "先核对配置范围及原值。若选项受策略控制或不可用，保持原状。勾选后仍可主动查看推荐。" +
+              "先核对普通窗口、当前配置及原值。若有设置同步、工作区覆盖、只读限制或策略控制，先保留。勾选后仍可主动查看推荐。" +
               "恢复时在原范围还原原值；原先未设置才用重置。此项不控制更新或附带下载。"
             : "";
+        if (simulation && guide.Length != 0 && review.Outcome == ReviewOutcome.Compare)
+            guide += "\r\n\r\n" + SimulateReturn();
         result.Text = next + "\r\n\r\n" + outcome + "\r\n" + (review.Stage == BehaviorStage.AfterExit ?
             "退出后再现可结合用后后台核对；时间关联不证明归属。" : "事后清理不能阻止安装或使用期间已发生的行为。") + guide;
+    }
+
+    private static string SimulateReturn()
+    {
+        var binding = System.Security.Cryptography.SHA256.HashData("BTM/demo/optional"u8);
+        var before = "{ /* example */ \"editor.fontSize\": 14, }"u8;
+        var plan = RecommendationSetting.Preview(before, binding);
+        var (after, receipt) = plan.Prepare(before, binding);
+        var state = RecommendationSetting.Recover(after, binding, receipt, out var restored);
+        return state == SettingReturn.Changed && before.SequenceEqual(restored)
+            ? "内存演练：未设置 → 忽略扩展推荐通知 → 恢复为未设置。虚构配置逐字节还原，未读写你的配置。"
+            : "内存演练未通过，未读写你的配置。";
     }
 }
