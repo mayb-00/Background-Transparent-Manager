@@ -14,8 +14,46 @@ internal static class BatchTrial
         return new(new(sample.Id, name, Role.Background, "Fixture", "Fixture/" + name), sample.Created);
     }
 
+    private static async Task SameImage()
+    {
+        static PreservedInstance Pin(LabProcess child)
+        {
+            var sample = child.Sample(Role.Background);
+            string path = Environment.ProcessPath!;
+            return new(new(sample.Id, Path.GetFileName(path), Role.Background, "Worker", path), sample.Created);
+        }
+        using var original = await LabProcess.Open();
+        var old = Pin(original);
+        using var main = await LabProcess.Open();
+        await main.Send("show");
+        var start = main.Sample(Role.Main);
+        Require(start.Visible);
+        using var helper = await LabProcess.Open();
+        using var concurrent = await LabProcess.Open();
+        var target = Pin(helper);
+        var other = Pin(concurrent);
+        await main.End();
+        var handles = new Dictionary<PreservedInstance, LabProcess>
+            { [old] = original, [target] = helper, [other] = concurrent };
+        PreservedInstance[] Current() => handles.Values.Where(child => !child.Exited).Select(Pin).ToArray();
+        var batch = ResidualBatch.ForPinnedCohort(start.Created, [old], Current(), [target], [target]);
+        var result = await batch.RunAsync(Current, p => handles[p].Exited,
+            p => main.Exited && p == target && Pin(helper) == p,
+            async (p, step) =>
+            {
+                Require(p == target && step == ResidualStep.RequestClose && Pin(helper) == target);
+                await helper.End();
+                return true;
+            }, () => Task.CompletedTask, default);
+        Require(result == new ResidualResult(1, 1, 0, 2) && Pin(original) == old && Pin(concurrent) == other);
+        await concurrent.End();
+        await original.End();
+        Console.WriteLine("Live: same executable, prior and concurrent workers retained, only approved pipe closed");
+    }
+
     internal static async Task Run(int rounds)
     {
+        await SameImage();
         using var other = await LabProcess.Open();
         var keep = Identity(other, "preexisting");
         for (int round = 0; round < rounds; round++)

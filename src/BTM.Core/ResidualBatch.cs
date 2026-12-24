@@ -12,7 +12,39 @@ public sealed class ResidualBatch
 {
     private readonly PreservedInstance[] selected, pinned;
     private readonly HashSet<PreservedInstance> remaining;
+    private readonly bool cooperativeOnly;
     private int consumed;
+
+    // All handles, including exclusions, must remain pinned by the adapter. Neither a matching
+    // executable nor a parent relationship grants ownership. Unclaimed peers are protected.
+    public static ResidualBatch ForPinnedCohort(long startedUtcTicks, PreservedInstance[] baseline,
+        PreservedInstance[] scope, PreservedInstance[] owned, PreservedInstance[] approved)
+    {
+        if (startedUtcTicks <= 0 || baseline.Length > 32 || scope.Length is < 1 or > 32 ||
+            owned.Length is < 1 or > 8 || approved.Length is < 1 or > 8) throw Changed();
+        return new(startedUtcTicks, [.. baseline], [.. scope], [.. owned], [.. approved]);
+    }
+
+    private ResidualBatch(long start, PreservedInstance[] baseline, PreservedInstance[] scope,
+        PreservedInstance[] owned, PreservedInstance[] approved)
+    {
+        static bool Valid(PreservedInstance[] items) => items.All(p => p is
+            { CreatedUtcTicks: > 0, Instance: { Pid: > 0, Role: Role.Background } } &&
+            !string.IsNullOrWhiteSpace(p.Instance.Path) && !string.IsNullOrWhiteSpace(p.Instance.File)) &&
+            items.DistinctBy(p => p.Instance.Pid).Count() == items.Length;
+        if (!Valid(baseline) || !Valid(scope) || !Valid(owned) || !Valid(approved) ||
+            baseline.Any(p => p.CreatedUtcTicks >= start) ||
+            scope.Any(p => p.CreatedUtcTicks == start || (p.CreatedUtcTicks < start
+                ? !baseline.Contains(p) : PreservedStart.Excludes(baseline, p.Instance))) ||
+            owned.Any(p => p.CreatedUtcTicks <= start || !scope.Contains(p)) ||
+            approved.Any(p => !owned.Contains(p))) throw Changed();
+        // All pre-start pins are required, even when already absent from the approval snapshot.
+        // An absent pin that is still alive aborts at the very first refresh.
+        pinned = [.. baseline, .. scope.Where(p => p.CreatedUtcTicks > start)];
+        selected = owned.Where(approved.Contains).ToArray();
+        remaining = [.. scope];
+        cooperativeOnly = true;
+    }
 
     public ResidualBatch(Instance[] pending, PreservedInstance[] excluded, PreservedInstance[] owned, Instance[] approved)
     {
@@ -37,7 +69,7 @@ public sealed class ResidualBatch
         Func<PreservedInstance, bool> validate, Func<PreservedInstance, ResidualStep, Task<bool>> request,
         Func<Task> settle, CancellationToken token, bool allowAdapterFallback = false)
     {
-        if (Interlocked.Exchange(ref consumed, 1) != 0) throw Changed();
+        if (Interlocked.Exchange(ref consumed, 1) != 0 || (cooperativeOnly && allowAdapterFallback)) throw Changed();
         var requested = new HashSet<PreservedInstance>();
         void Check()
         {
