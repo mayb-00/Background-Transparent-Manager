@@ -79,6 +79,9 @@
 !/docs/execution.md
 !/docs/optional-behavior.md
 !/tools/acceptance.py
+!/tools/dependency_probe.py
+!/tests/test_dependency_probe.py
+!/docs/dependency-probe.md
 !/tools/lab-pulse.ps1
 !/tests/test_lab_pulse.py
 !/docs/lab-reliability.md
