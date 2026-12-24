@@ -107,6 +107,16 @@ internal static class StudyReport
         ReviewStep.PreserveTasks => "保留任务并核对用途", ReviewStep.CaptureUse => "从空闲跟随一次",
         ReviewStep.RepeatCycle => "重复对照", ReviewStep.ObserveOnly => "继续只读观察", _ => "待核实"
     };
+    internal static string BackgroundLibrary()
+    {
+        using var source = typeof(StudyReport).Assembly.GetManifestResourceStream("BTM.BackgroundLibrary.md")
+            ?? throw new InvalidDataException();
+        using var reader = new StreamReader(source, new System.Text.UTF8Encoding(false, true));
+        return string.Join("\r\n", reader.ReadToEnd().ReplaceLineEndings("\n").Split('\n')
+            .Select(line => line.StartsWith("## ", StringComparison.Ordinal) ? line[3..] :
+                line.StartsWith("# ", StringComparison.Ordinal) ? line[2..] : line));
+    }
+
     internal static void Display(Form owner, string title, string text)
     {
         using var form = new Form { Text = title, StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.Dpi,
