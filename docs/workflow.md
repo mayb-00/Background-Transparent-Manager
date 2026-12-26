@@ -2,6 +2,8 @@
 
 适用范围：一次开发任务内的每个可独立验证的改动。普通检查自动推进，不要求操作员确认。工作区不是可随时清空的临时目录。
 
+软件界面研究按[低开销界面研究工作流](ui-research.md)执行：接口优先，视觉按需补充，验证后再复用。
+
 ## 接手与压缩恢复
 
 1. 用短命令确认 `pwd`、`git status -sb`、`git rev-parse HEAD`、`git diff --stat`、`git diff --cached --stat` 和 `git ls-files --others --exclude-standard`。记录基线、用户已有改动、本轮文件、版本、当前授权和禁止事项。上下文摘要不是执行授权，也不是命令已成功的证据。

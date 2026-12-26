@@ -55,6 +55,7 @@
 !/tests/test_card_cli.py
 !/tools/workflow.py
 !/docs/workflow.md
+!/docs/ui-research.md
 !/docs/field-guide.md
 !/BTM.slnx
 !/global.json
