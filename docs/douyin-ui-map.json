@@ -1,0 +1,108 @@
+{
+  "schema": "btm-ui-map-1",
+  "scope": {
+    "product": "抖音",
+    "platform": "windows-desktop",
+    "publisher": "Douyin Vision Co., Ltd.",
+    "version": "8.8.1",
+    "locale": "zh-CN",
+    "dpi": 144
+  },
+  "authority": "observation-only",
+  "entry": "main",
+  "pages": {
+    "main": {
+      "recognize": "新建且已核验的主实例及前台主窗；Chrome_WidgetWin_1 不能单独判定身份。",
+      "routes": {
+        "menu": {
+          "kind": "hover",
+          "locator": "左下侧栏末端，同父相邻的两个 Image，左侧六边形设置图标，右侧问号。此布局需先有会话校准，不能只按图标序号操作。",
+          "expect": "menu",
+          "evidence": "revisited"
+        },
+        "close": {
+          "kind": "native-close",
+          "locator": "主窗标题栏右端 Image，先确认是 × 而非置顶、最小化或最大化。核对关闭设置与在用任务，不从 × 推定退出。",
+          "expect": "post-close",
+          "evidence": "observed"
+        }
+      }
+    },
+    "menu": {
+      "recognize": "同一菜单下依次为默认首页设置、深浅模式、通用设置，UIA 类型为 Hyperlink。",
+      "routes": {
+        "theme": {
+          "kind": "inspect",
+          "siblings": ["默认首页设置", "深浅模式", "通用设置"],
+          "label": "深浅模式",
+          "role": "Hyperlink",
+          "locator": "两个同层 Group 各含一个 Image。左太阳、右月亮。分别悬停核对 ToolTip 浅色模式、深色模式；无提示不能按顺序猜。",
+          "expect": "theme",
+          "evidence": "revisited"
+        },
+        "general": {
+          "kind": "hover",
+          "siblings": ["默认首页设置", "深浅模式", "通用设置"],
+          "label": "通用设置",
+          "role": "Hyperlink",
+          "locator": "悬停展开二级菜单；验证四个相邻入口后再离开父项。",
+          "expect": "general",
+          "evidence": "revisited"
+        }
+      }
+    },
+    "theme": {
+      "recognize": "观察非悬停状态的选中底纹及整体明暗，不能以悬停高亮代替原值。",
+      "routes": {
+        "appearance": {
+          "kind": "reversible-choice",
+          "locator": "只在独立批准下选择与原值相反的模式。菜单可能自动消失，先重新悬停并读回，不再次点击。",
+          "expect": "main",
+          "restore": "用原模式的 ToolTip 重新定位，单次恢复，移开指针并重开菜单核对完整选中行。出现第三种状态或外部变化则停。",
+          "evidence": "roundtrip"
+        }
+      }
+    },
+    "general": {
+      "recognize": "二级菜单包含基本设置、通知设置、挂件设置、关于抖音。只验证了基本设置的进入路径。",
+      "routes": {
+        "basic": {
+          "kind": "open",
+          "siblings": ["基本设置", "通知设置", "挂件设置", "关于抖音"],
+          "label": "基本设置",
+          "role": "Hyperlink",
+          "locator": "精确匹配基本设置，不是基础设置。",
+          "expect": "basic",
+          "evidence": "revisited"
+        }
+      }
+    },
+    "basic": {
+      "recognize": "同主进程新顶层窗，标题设置；侧栏和内容区均有基本设置。可见自启动设置、最小化设置和关闭设置。不能把同名文本当按钮。",
+      "routes": {
+        "close-policy": {
+          "kind": "inspect",
+          "locator": "关闭设置：最小化到托盘或退出应用。与最小化设置中的显示在任务栏、显示在托盘不同。本次标签旁圆点被 UIA 标为 Edit，不读取值、不输入，按局部选中图形辨别。",
+          "expect": "basic",
+          "evidence": "observed"
+        },
+        "dismiss": {
+          "kind": "native-close",
+          "locator": "仅关闭设置子窗标题行与设置文本同父的唯一 × 图标；核验子窗消失、原主窗仍在且回到前台。",
+          "expect": "main",
+          "evidence": "revisited"
+        }
+      }
+    },
+    "post-close": {
+      "recognize": "区分窗口隐藏、主实例退出与辅助组件全部结束。按实例和启动时间独立复核，不以名称批量结束进程。",
+      "routes": {}
+    }
+  },
+  "observations": {
+    "appearance": "同一次启动中，深色→浅色→深色；恢复后原选中行与最初一致。未验证跨启动持久化。",
+    "navigation": "基本设置开关窗各两次，第二次使用结构及本次已知布局重定位，无新增截图；非跨版本验证。",
+    "exit": "关闭设置为退出应用时，主窗 × 后约 1、5、15 秒均无主窗及主进程，仍观察到守护与挂件组件。约 189 秒再次观察到这两类组件；约 316 秒按进程身份及启动时间核对，确认为关闭前的两个实例。这些是采样点，不能据此判断必要性。",
+    "limits": "单版本、单布局、单会话；不附图，不含固定坐标、实例标识或执行授权。"
+  }
+}
