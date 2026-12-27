@@ -1,0 +1,236 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Security.Cryptography;
+using Microsoft.Win32.SafeHandles;
+using BTM.Core;
+
+namespace BTM.App;
+
+internal sealed record DeskRow(OfflineProfile Profile, string? Root, DeskPin[] Pins, string State, bool Verified)
+{
+    internal bool Current => Verified && Profile.Current;
+    internal DeskPin? Window => Current && Pins.Count(p => p.Window != 0) == 1 && Pins.Any(p => p.Window != 0 && p.File == Profile.Images[0].File)
+        ? Pins.Single(p => p.Window != 0) : null;
+    internal bool CanFinish => Current && DeskApproval.CanFinish(Profile, Pins);
+}
+
+internal static class CatalogRuntime
+{
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int id);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool QueryFullProcessImageName(SafeProcessHandle process, int flags, System.Text.StringBuilder name, ref int size);
+    private static string? Image(Process p)
+    {
+        using var handle = OpenProcess(0x1000, false, p.Id);
+        int size = 1024;
+        var path = new System.Text.StringBuilder(size);
+        return !handle.IsInvalid && QueryFullProcessImageName(handle, 0, path, ref size) ? path.ToString() : null;
+    }
+    private static readonly StringComparison Eq = StringComparison.OrdinalIgnoreCase;
+    internal static OfflineCatalog Load()
+    {
+        using var pin = typeof(CatalogRuntime).Assembly.GetManifestResourceStream("BTM.Edition.pin") ??
+            throw new InvalidOperationException("此构建未绑定离线适配包。公开版不加载外部治理知识。");
+        byte[] trust = new byte[123];
+        pin.ReadExactly(trust);
+        if (pin.ReadByte() != -1) throw new InvalidDataException();
+        static byte[] Read(string name, int limit)
+        {
+            using var f = File.OpenRead(Path.Combine(AppContext.BaseDirectory, name));
+            if (f.Length > limit) throw new InvalidDataException();
+            byte[] bytes = new byte[f.Length];
+            f.ReadExactly(bytes);
+            return bytes;
+        }
+        return OfflineCatalog.Verify(Read("edition.json", 262144), Read("edition.sig", 64), trust);
+    }
+    private static void Verify(string root, ImageStamp stamp)
+    {
+        var path = Path.Combine(root, stamp.File);
+        var current = Path.GetPathRoot(path)!;
+        foreach (var part in path[current.Length..].Split('\\'))
+        {
+            current = Path.Combine(current, part);
+            if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
+        }
+        using var input = File.OpenRead(path);
+        if (!Convert.ToHexString(SHA256.HashData(input)).Equals(stamp.Digest, Eq) || !WindowsApi.SignedBy(path, stamp.Signer))
+            throw new InvalidDataException();
+    }
+    private static bool Owner(Process p)
+    {
+        using var self = Process.GetCurrentProcess();
+        if (p.SessionId == 0 || p.SessionId != self.SessionId || !OpenProcessToken(p.SafeHandle, 8, out var token)) return false;
+        using (token)
+        using (var owner = new WindowsIdentity(token.DangerousGetHandle()))
+        using (var user = WindowsIdentity.GetCurrent()) return owner.User != null && owner.User == user.User;
+    }
+    private static DeskPin Pin(Process p, string path, ImageStamp stamp)
+    {
+        if (p.HasExited || !Owner(p) || !path.Equals(p.MainModule?.FileName, Eq)) throw new InvalidDataException();
+        var pin = new DeskPin(p.Id, p.StartTime.ToUniversalTime().Ticks, stamp.File, WindowGate.Check(p).ToInt64());
+        if (p.HasExited) throw new InvalidDataException();
+        return pin;
+    }
+    internal static DeskRow Inspect(OfflineProfile profile)
+    {
+        string? root = null;
+        try
+        {
+            var roots = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
+                .Select(d => Path.Combine(d.Name, profile.Folder)).Where(Directory.Exists).ToArray();
+            if (roots.Length != 1) return new(profile, null, [], roots.Length == 0 ? "未找到已知安装位置" : "多个候选，保留", false);
+            root = roots[0];
+            var entry = profile.Images[0];
+            Verify(root, entry);
+            if (FileVersionInfo.GetVersionInfo(Path.Combine(root, entry.File)).FileVersion != profile.Version) throw new InvalidDataException();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entry.File };
+            var pins = new List<DeskPin>();
+            var all = Process.GetProcesses();
+            try
+            {
+                foreach (var p in all)
+                {
+                    var path = Image(p);
+                    if (path == null)
+                    {
+                        if (profile.Images.Any(i => Path.GetFileNameWithoutExtension(i.File).Equals(p.ProcessName, Eq)))
+                            return new(profile, root, [], "同名进程路径未知，保留", false);
+                        continue;
+                    }
+                    if (!path.StartsWith(root + "\\", Eq)) continue;
+                    var image = profile.Images.Single(i => Path.Combine(root, i.File).Equals(path, Eq));
+                    if (seen.Add(image.File)) Verify(root, image);
+                    pins.Add(Pin(p, path, image));
+                }
+            }
+            finally { foreach (var p in all) p.Dispose(); }
+            string state = pins.Count == 0 ? "本次未见组件" : pins.Any(p => p.Window != 0) ? "有窗口，先正常退出" :
+                pins.Any(p => p.File == entry.File) ? "主程序仍在，核对托盘" : "仅见后台，需核对";
+            var row = new DeskRow(profile, root, [.. pins], state, true);
+            return !row.Current ? row with { State = "行为版本待复验 · " + state } : row.CanFinish ? row with { State = "独立残留候选，需确认" } : row;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return new(profile, root, [], "版本、签名、实例或范围待复核", false); }
+    }
+    internal static DeskRow[] Scan() => Load().Profiles.Select(Inspect).ToArray();
+    internal static DeskRow Refresh(DeskRow old)
+    {
+        var next = Inspect(old.Profile);
+        if (!next.Current || next.Root != old.Root) throw new InvalidOperationException("安装或进程身份无法复核。");
+        return next;
+    }
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int pid);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32.dll", EntryPoint = "PostMessageW")] private static extern bool PostMessage(nint window, uint message, nint w, nint l);
+    private delegate bool EnumProc(nint window, nint data);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc callback, nint data);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
+    private static bool HasOnlyExpectedWindows(int id, nint expected)
+    {
+        bool found = expected == 0;
+        bool complete = EnumWindows((window, _) =>
+        {
+            if (!IsWindowVisible(window)) return true;
+            if (GetWindowThreadProcessId(window, out int owner) == 0) return false;
+            if (owner != id) return true;
+            if (window != expected) return false;
+            found = true;
+            return true;
+        }, 0);
+        return complete && found;
+    }
+    private static void CheckIndependent(Process target)
+    {
+        // Verify no service registration currently owns this PID and no direct children are live.
+        dynamic locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator", true)!)!;
+        dynamic services = locator.ConnectServer(".", @"root\cimv2");
+        foreach (var query in new[] { $"SELECT ProcessId FROM Win32_Service WHERE ProcessId={target.Id}",
+            $"SELECT ProcessId FROM Win32_Process WHERE ParentProcessId={target.Id}" })
+        {
+            dynamic result = services.ExecQuery(query);
+            if (result.Count != 0) throw new InvalidOperationException("检测到服务或子进程，保留。");
+        }
+    }
+    internal static async Task<string> Execute(DeskRow row, DeskAction action, DeskApproval approval)
+    {
+        approval.Claim(row.Profile, row.Root, action);
+        using var user = WindowsIdentity.GetCurrent();
+        if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) throw new InvalidOperationException("请使用普通权限。");
+        using var lease = new Mutex(false, @"Local\BTM.OfflineDesk", out bool first);
+        if (!first) throw new InvalidOperationException("另一项操作未结束。");
+        if (!row.Current || row.Root == null) throw new InvalidDataException();
+        if (action == DeskAction.RequestExit)
+        {
+            try { await NativeExit.WaitForMenu(row, approval); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                await Task.Delay(1200);
+                return "菜单回执不明，勿重复。" + await Recheck(row);
+            }
+        }
+        else
+        {
+            var pin = action switch { DeskAction.CloseWindow => row.Window, DeskAction.FinishResidual when row.CanFinish => row.Pins.Single(),
+                _ => null } ?? throw new InvalidDataException();
+            using var p = Process.GetProcessById(pin.Id);
+            _ = p.SafeHandle;
+            var image = row.Profile.Images.Single(i => i.File == pin.File);
+            var path = Path.Combine(row.Root, pin.File);
+            using var stableFile = File.OpenRead(path);
+            bool Valid() => Pin(p, path, image) == pin;
+            if (!Valid()) throw new InvalidDataException();
+            if (action == DeskAction.CloseWindow)
+            {
+                approval.Consume(Refresh(row).Pins);
+                var window = (nint)pin.Window;
+                if (!Valid() || !HasOnlyExpectedWindows(pin.Id, window) || !IsWindowEnabled(window) || GetWindowThreadProcessId(window, out int pid) == 0 ||
+                    pid != pin.Id || !PostMessage(window, 0x0010, 0, 0)) throw new InvalidOperationException("关闭请求未确认。请核查原窗口。");
+            }
+            else
+            {
+                // A signed recommendation is not an authorization. Only the one confirmed singleton may be dispatched.
+                var instance = new Instance(pin.Id, Path.GetFileName(path), Role.Background, row.Profile.Name, path);
+                var owned = new PreservedInstance(instance, pin.Created);
+                PreservedInstance[] Scope() => Refresh(row).Pins switch
+                {
+                    [] => [], [var only] when only == pin => [owned], _ => throw new InvalidOperationException("出现新实例，已停止。")
+                };
+                var batch = new ResidualBatch([instance], [], [owned], [instance]);
+                await batch.RunAsync(Scope, _ => p.HasExited, _ => Valid(), async (_, step) =>
+                {
+                    if (step == ResidualStep.RequestClose) return false; // no visible main window
+                    if (StudyLibrary.Load(true).Any(pair => pair.Rule.Components.Any(c =>
+                        Path.GetFileName(c.File).Equals(instance.File, Eq)))) throw new InvalidDataException();
+                    CheckIndependent(p);
+                    var live = Refresh(row);
+                    // Not atomic with Windows service changes. Fail on either side of the slow full scan.
+                    approval.ConsumeResidual(live.Pins, () =>
+                    {
+                        CheckIndependent(p);
+                        return Valid() && HasOnlyExpectedWindows(pin.Id, 0);
+                    });
+                    p.Kill(false);
+                    await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
+                    return true;
+                }, () => Task.Delay(500), CancellationToken.None, allowAdapterFallback: true);
+            }
+        }
+        // Never dispatch twice. Process teardown may race the first read; settle before reobserving.
+        await Task.Delay(1200);
+        return await Recheck(row);
+    }
+    internal static async Task<string> Recheck(DeskRow row)
+    {
+        var first = Inspect(row.Profile);
+        await Task.Delay(5200);
+        var last = Refresh(row);
+        if (!first.Current || first.Root != row.Root) return "首次采样不完整，请重新复查。";
+        if (first.Pins.Concat(last.Pins).Any(p => !row.Pins.Any(old => old.Id == p.Id && old.Created == p.Created))) return "出现新实例，已保留，未追清。";
+        return last.Pins.Length != 0 ? $"仍有 {last.Pins.Length} 项，核对托盘或提示。" :
+            first.Pins.Length == 0 ? "间隔复查均未见已知组件。" : "稍后已退出，建议再次复查。";
+    }
+}

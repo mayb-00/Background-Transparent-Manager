@@ -128,6 +128,12 @@ internal sealed partial class StudyCenter : Form
             return;
         }
         var catalog = MenuGroup("应用");
+        Command(catalog, "离线适配与现存后台…", () =>
+        {
+            if (busy || timer.Enabled || paused != null) { message.Text = "请先停止抽样。"; return; }
+            using var panel = new CatalogDesk();
+            panel.ShowDialog(this);
+        });
         Command(catalog, "见微知识库：登录、后台与内存…", () =>
             StudyReport.Display(this, "见微知识库 · 离线参考", StudyReport.BackgroundLibrary()));
         Command(catalog, "可选适配模块与权限…", () => StudyReport.Display(this, "可选适配模块 · 交付范围", BrowserStudyPage.Modules));

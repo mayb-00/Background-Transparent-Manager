@@ -110,6 +110,12 @@
 !/samples/example.json
 !/samples/ui-map.json
 !/tools/publish.ps1
+!/tools/catalog/
+!/tools/catalog/Seal.csproj
+!/tools/catalog/Program.cs
+!/tools/lumen.py
+!/tests/test_lumen.py
+!/docs/offline-catalog.md
 !/tools/verify-package.ps1
 !/tools/check-recovery.ps1
 !/tools/stage-portable.ps1

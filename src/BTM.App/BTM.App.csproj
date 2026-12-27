@@ -12,6 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../BTM.Core/BTM.Core.csproj" />
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
+    <EmbeddedResource Condition="'$(EditionPin)' != ''" Include="$(EditionPin)" LogicalName="BTM.Edition.pin" />
     <EmbeddedResource Include="../../docs/background-library.md" LogicalName="BTM.BackgroundLibrary.md" />
     <EmbeddedResource Include="Seed.png" LogicalName="BTM.Seed.png" />
     <EmbeddedResource Include="Ginkgo.png" LogicalName="BTM.Ginkgo.png" />

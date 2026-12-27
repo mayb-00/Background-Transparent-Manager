@@ -1,0 +1,100 @@
+using BTM.Core;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Xunit;
+
+namespace BTM.Core.Tests;
+
+public class OfflineCatalogTests
+{
+    private static readonly string Hash = new('A', 64);
+    private static readonly OfflineProfile Card = new("player", "player", @"Example\Player", "1.0", "1.0", "close", "退出播放器", "helper.exe",
+        [new("main.exe", "Example Co", Hash), new("helper.exe", "Example Co", Hash)], Hash, Hash, "1.0");
+    private static readonly DeskPin Only = new(12, 25, "helper.exe", 0);
+    private static byte[] Encode(params OfflineProfile[] profiles) => JsonSerializer.SerializeToUtf8Bytes(new OfflineCatalog(1, profiles));
+
+    [Fact] public void BoundToBuild()
+    {
+        var bytes = Encode(Card);
+        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        byte[] trust = [.. SHA256.HashData(bytes), .. key.ExportSubjectPublicKeyInfo()];
+        var signature = key.SignData(bytes, HashAlgorithmName.SHA256);
+        Assert.True(OfflineCatalog.Verify(bytes, signature, trust).Profiles.Single().Current);
+        signature[0] ^= 1;
+        Assert.Throws<InvalidDataException>(() => OfflineCatalog.Verify(bytes, signature, trust));
+        signature[0] ^= 1;
+        bytes[1] ^= 1;
+        Assert.Throws<InvalidDataException>(() => OfflineCatalog.Verify(bytes, signature, trust));
+    }
+    [Fact] public void RejectsScopeCollisionAndMainAsFallback()
+    {
+        Assert.Throws<InvalidDataException>(() => OfflineCatalog.Decode(Encode(Card, Card with { Id = "other" })));
+        Assert.Throws<InvalidDataException>(() => OfflineCatalog.Decode(Encode(Card with { Residual = "main.exe" })));
+        Assert.Throws<InvalidDataException>(() => OfflineCatalog.Decode(Encode(Card with { MenuExit = "退出登录" })));
+        Assert.False((Card with { Version = "1.0.1" }).Current);
+    }
+    [Fact] public void InvalidatesOnAnyChange()
+    {
+        foreach (var other in new[] { Only with { Created = 26 }, Only with { Id = 13 }, Only with { Window = 1 }, Only with { File = "main.exe" } })
+        {
+            var grant = New();
+            grant.Claim(Card, "root", DeskAction.FinishResidual);
+            Assert.Throws<InvalidOperationException>(() => grant.ConsumeResidual([other], () => true));
+            Assert.Throws<InvalidOperationException>(() => grant.Consume([Only]));
+            Assert.False(DeskApproval.CanFinish(Card, [Only, other]));
+        }
+        Assert.False(DeskApproval.CanFinish(Card, [Only with { Window = 1 }]));
+    }
+    private static DeskApproval New() => new(Card, "root", DeskAction.FinishResidual, [Only]);
+    [Fact] public void MenuIdentityIncludesContainer()
+    {
+        Assert.True(DeskApproval.SameElement([1, 2], [3], [1, 2], [3]));
+        Assert.False(DeskApproval.SameElement([1, 2], [3], [1, 4], [3]));
+        Assert.False(DeskApproval.SameElement([1, 2], [3], [1, 2], [5]));
+        Assert.False(DeskApproval.SameElement([], [], [], []));
+        Assert.False(DeskApproval.SameElement([1], null, [1], null));
+    }
+    [Fact] public void MenuCannotReplaceAnExistingWindow()
+    {
+        static DeskApproval Grant(long old)
+        {
+            var ticket = new DeskApproval(Card, "root", DeskAction.RequestExit, [Only with { Window = old }]);
+            ticket.Claim(Card, "root", DeskAction.RequestExit);
+            return ticket;
+        }
+        DeskPin[] menu = [Only with { Window = 90 }];
+        Grant(0).ConsumeMenu(menu, Only.Id, 90);
+        Grant(90).ConsumeMenu(menu, Only.Id, 90);
+        Assert.Throws<InvalidOperationException>(() => Grant(80).ConsumeMenu(menu, Only.Id, 90));
+        Assert.Throws<InvalidOperationException>(() => Grant(0).ConsumeMenu(menu, Only.Id, 91));
+        Assert.Throws<InvalidOperationException>(() => Grant(0).ConsumeMenu(menu, 99, 90));
+    }
+    [Fact] public void ServiceOrChildAppearingAtFinalCheckBurnsGrant()
+    {
+        var ticket = New();
+        ticket.Claim(Card, "root", DeskAction.FinishResidual);
+        Assert.Throws<InvalidOperationException>(() => ticket.ConsumeResidual([Only], () => false));
+        Assert.Throws<InvalidOperationException>(() => ticket.ConsumeResidual([Only], () => true));
+    }
+    [Fact] public void OnlyOneClaimAndDispatch()
+    {
+        var grant = New();
+        Assert.Throws<InvalidOperationException>(() => grant.Claim(Card, "root", DeskAction.CloseWindow));
+        Assert.Throws<InvalidOperationException>(() => grant.Claim(Card, "root", DeskAction.FinishResidual));
+        Assert.Throws<InvalidOperationException>(() => New().Claim(Card, "elsewhere", DeskAction.FinishResidual));
+        Assert.Throws<InvalidOperationException>(() => New().Claim(Card with { Id = "other" }, "root", DeskAction.FinishResidual));
+        grant = New();
+        grant.Claim(Card, "root", DeskAction.FinishResidual);
+        grant.ConsumeResidual([Only], () => true);
+        Assert.Throws<InvalidOperationException>(() => grant.ConsumeResidual([Only], () => true));
+    }
+    [Fact] public void CannotBypassFinalChecksOrUseExpiredApproval()
+    {
+        var grant = New();
+        grant.Claim(Card, "root", DeskAction.FinishResidual);
+        Assert.Throws<InvalidOperationException>(() => grant.Consume([Only]));
+        Assert.False(DeskApproval.InTime(-1));
+        Assert.True(DeskApproval.InTime(59999));
+        Assert.False(DeskApproval.InTime(60000));
+    }
+}

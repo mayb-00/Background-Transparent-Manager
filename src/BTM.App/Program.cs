@@ -10,6 +10,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--catalog-check"]) return CatalogDesk.Report();
+        if (args is ["--catalog"])
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new CatalogDesk());
+            return 0;
+        }
         if (args.Contains("--survey-apps")) return AppSurvey.Run(args);
         if (args.Contains("--await-card")) return ArrivalCommand.Run(args);
         if (args.Contains("--readiness")) return args.Length == 1 ? Readiness.Check() : 2;

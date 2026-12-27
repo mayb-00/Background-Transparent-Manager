@@ -1,0 +1,187 @@
+"""Offline research ledger. No capture, network, model or desktop authority."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import time
+
+TOOLS = set('app.identify app.launch process.snapshot process.compare process.relationship window.list window.inspect ui.find ui.children ui.capture ui.hover ui.invoke tray.find tray.menu setting.read app.request_exit residual.inspect knowledge.propose research.stop catalog.check'.split())
+SOURCES = {'real_experiment', 'retrospective', 'synthetic', 'counterfactual'}
+RESULTS = {'verified', 'declined', 'failed', 'unknown', 'timeout', 'observed', 'pending'}
+SCOPES = {'read', 'navigate', 'native', 'confirmed', 'none'}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def token(value):
+    if not isinstance(value, str) or not re.fullmatch('[a-z][a-z0-9_.-]{0,55}', value):
+        raise ValueError('use public semantic labels, not raw text')
+    return value
+
+
+def pack(row):
+    return json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(',', ':')).encode()
+
+
+def validate(row):
+    if set(row) != set('schema episode group version source evidence step recorded_ns tool target observed options basis scope result next count asset previous'.split()):
+        raise ValueError('fields')
+    if row['schema'] != 'lumen-event-1' or row['source'] not in SOURCES or row['scope'] not in SCOPES or row['result'] not in RESULTS:
+        raise ValueError('protocol')
+    for k in ('episode', 'group', 'evidence', 'target', 'observed', 'basis'):
+        token(row[k])
+    if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){0,5}|unknown', row['version']):
+        raise ValueError('version')
+    # Descriptive only. Even a historical 'confirmed' label is not a reusable grant.
+    allowed = {'native': {'app.request_exit'}, 'navigate': {'app.launch', 'ui.hover', 'ui.invoke', 'tray.menu'},
+               'confirmed': {'residual.inspect'}, 'read': TOOLS - {'app.launch', 'ui.invoke', 'app.request_exit'}, 'none': TOOLS}
+    if row['tool'] not in allowed[row['scope']] or (row['asset'] and row['tool'] != 'ui.capture'):
+        raise ValueError('scope')
+    if not isinstance(row['options'], list) or not set(row['options']) <= TOOLS or row['tool'] not in row['options'] or row['next'] not in TOOLS:
+        raise ValueError('tool')
+    for k in ['asset', 'previous']:
+        if row[k] is not None and not re.fullmatch('[a-f0-9]{64}', row[k]):
+            raise ValueError('unrecognized hash')
+    for k in ['step', 'recorded_ns', 'count']:
+        if k == 'count' and row[k] is None:
+            continue
+        if type(row[k]) is not int or not 0 <= row[k] <= (512 if k == 'count' else 2**63 - 1):
+            raise ValueError('range')
+
+
+def read(file):
+    rows, previous = [], None
+    with file.open('rb') as stream:
+        for number, line in enumerate(stream, 1):
+            row = json.loads(line)
+            validate(row)
+            if line != pack(row) + b'\n' or previous != row['previous'] or row['step'] != number:
+                raise ValueError('sequence')
+            if rows and any(rows[0][k] != row[k] for k in ('episode', 'source', 'version', 'group')):
+                raise ValueError('episode identity')
+            rows.append(row)
+            previous = digest(line)
+    if not rows:
+        raise ValueError('empty')
+    return rows
+
+
+class Episode:
+    def __init__(self, root, episode, group, version, source):
+        self.file = Path(root) / 'episodes' / (token(episode) + '.jsonl')
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        self.meta = dict(schema='lumen-event-1', episode=episode, group=token(group), version=version, source=source)
+
+    def add(self, tool, target, observed, basis, result, next_tool, evidence, scope='read', count=None, asset=None, options=None):
+        lock = self.file.with_suffix('.lock')
+        lock.touch(exist_ok=False)
+        try:
+            rows = read(self.file) if self.file.exists() else []
+            if rows and any(rows[0][k] != v for k, v in self.meta.items()):
+                raise ValueError('different episode')
+            row = dict(self.meta, step=len(rows)+1, recorded_ns=time.time_ns(), tool=tool, target=target,
+                       observed=observed, basis=basis, result=result, next=next_tool, evidence=evidence,
+                       options=[tool] if options is None else options, scope=scope, count=count, asset=asset,
+                       previous=digest(pack(rows[-1])+b'\n') if rows else None)
+            validate(row)
+            with self.file.open('ab') as stream:
+                stream.write(pack(row)+b'\n')
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            lock.unlink()
+
+
+def store_image(root, image, subject, masks, *, reviewed, contains_private, source, rights, origin):
+    """Caller supplies only an inspected crop in memory. Never store an unredacted original."""
+    from PIL import Image, ImageDraw
+    masks = tuple(tuple(box) for box in masks)
+    if any(len(box) != 4 or any(type(value) is not int for value in box) for box in masks):
+        raise ValueError('mask coordinates')
+    if reviewed is not True or type(contains_private) is not bool or (contains_private and not masks):
+        raise ValueError('review and solid masks required')
+    if source not in ('host', 'web', 'synthetic') or rights not in ('reference', 'cleared'):
+        raise ValueError('provenance')
+    token(subject)
+    token(origin)
+    if image.width * image.height > 16000000:
+        raise ValueError('size')
+    clean = Image.new('RGB', image.size)
+    clean.paste(image.convert('RGB'))
+    for x, y, r, d in masks:
+        if not 0 <= x < r <= image.width or not 0 <= y < d <= image.height:
+            raise ValueError('invalid crop')
+        ImageDraw.Draw(clean).rectangle((x,y,r-1,d-1), fill='black')
+    import io
+    buffer = io.BytesIO()
+    clean.save(buffer, format='PNG')
+    data = buffer.getvalue()
+    key = digest(data)
+    dest = Path(root)/'visual'/key
+    dest.mkdir(parents=True, exist_ok=True)
+    file = dest/'crop.png'
+    if not file.exists():
+        with file.open('xb') as stream:
+            stream.write(data)
+    if digest(file.read_bytes()) != key:
+        raise ValueError('image changed')
+    record = dict(sha256=key, size=clean.size, mask_count=len(masks), source=source, rights=rights,
+                  subject=subject, origin=origin, training='hold')
+    with (dest/(secrets.token_hex(8)+'.json')).open('xb') as out:
+        out.write(pack(record))
+    return key
+
+
+def audit(root):
+    root = Path(root)
+    result = []
+    assets = set()
+    for file in sorted((root/'episodes').glob('*.jsonl')):
+        rows = read(file)
+        if file.stem != rows[0]['episode']:
+            raise ValueError('episode name')
+        for r in rows:
+            if r['asset']:
+                assets.add(r['asset'])
+                path = root/'visual'/r['asset']
+                if digest((path/'crop.png').read_bytes()) != r['asset'] or not any(path.glob('*.json')):
+                    raise ValueError('missing asset')
+                from PIL import Image
+                with Image.open(path/'crop.png') as image:
+                    size = list(image.size)
+                    if image.format != 'PNG' or image.info or image.mode != 'RGB':
+                        raise ValueError('unclean image')
+                    image.verify()
+                linked = False
+                for meta in path.glob('*.json'):
+                    data = meta.read_bytes()
+                    m = json.loads(data)
+                    if (set(m) != set('sha256 size mask_count source rights subject origin training'.split()) or
+                            pack(m) != data or m['sha256'] != r['asset'] or m['size'] != size or
+                            m['training'] != 'hold' or m['source'] not in ('host', 'web', 'synthetic') or
+                            m['rights'] not in ('reference', 'cleared') or type(m['mask_count']) != int or m['mask_count'] < 0):
+                        raise ValueError('untrusted metadata')
+                    token(m['subject'])
+                    linked |= token(m['origin']) == r['episode']
+                if not linked:
+                    raise ValueError('unlinked')
+        result.append(dict(episode=rows[0]['episode'], split_group=rows[0]['group'], source=rows[0]['source'],
+                           steps=len(rows), digest=digest(file.read_bytes()), training='hold'))
+    if assets != {p.name for p in (root/'visual').glob('*')}:
+        raise ValueError('unreferenced image')
+    return result
+
+
+def manifest(root):
+    root = Path(root)
+    return pack(dict(episodes=audit(root), files={p.relative_to(root).as_posix(): digest(p.read_bytes())
+                for p in root.rglob('*') if p.is_file() and '.git' not in p.relative_to(root).parts}))
+
+
+if __name__ == '__main__':
+    import sys
+    print(json.dumps(audit(sys.argv[1])))

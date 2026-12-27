@@ -1,0 +1,125 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace BTM.Core;
+
+public sealed record ImageStamp(string File, string Signer, string Digest);
+public sealed record OfflineProfile(string Id, string Name, string Folder, string Version, string EvidenceVersion,
+    string Guide, string MenuExit, string Residual, ImageStamp[] Images, string MapDigest, string StudyDigest, string ReviewedVersion)
+{
+    [JsonIgnore] public bool Current => Version == ReviewedVersion;
+}
+
+// The trust record belongs to the build, never to the external package.
+public sealed record OfflineCatalog(int Schema, OfflineProfile[] Profiles)
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, RespectRequiredConstructorParameters = true,
+        RespectNullableAnnotations = true, AllowDuplicateProperties = false, MaxDepth = 8
+    };
+    public static OfflineCatalog Decode(byte[] data)
+    {
+        if (data.Length is < 2 or > 262144) throw new InvalidDataException();
+        var book = JsonSerializer.Deserialize<OfflineCatalog>(data, Options) ?? throw new InvalidDataException();
+        static bool Digest(string s) => s.Length == 64 && s.All(Uri.IsHexDigit);
+        static bool Plain(string s) => s == s.Trim() && s.All(c => !char.IsControl(c) &&
+            char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format);
+        if (book.Schema != 1 || book.Profiles.Length is < 1 or > 64 || book.Profiles.Any(p => p == null) ||
+            book.Profiles.DistinctBy(p => p.Id).Count() != book.Profiles.Length) throw new InvalidDataException();
+        foreach (var p in book.Profiles)
+        {
+            if (!Regex.IsMatch(p.Id, @"\A[a-z][a-z0-9-]{0,47}\z") || !Plain(p.Guide) || p.Guide.Length is < 1 or > 240 ||
+                !Plain(p.MenuExit) || p.MenuExit.Length > 32 || !p.MenuExit.StartsWith("退出", StringComparison.Ordinal) && p.MenuExit != "" ||
+                p.MenuExit is "退出登录" or "退出账号" or "退出会议" || !Plain(p.EvidenceVersion) || p.EvidenceVersion.Length is 0 or > 64 ||
+                !Plain(p.ReviewedVersion) || p.ReviewedVersion.Length is 0 or > 64 || !Digest(p.MapDigest) || !Digest(p.StudyDigest) || p.Images.Length is < 1 or > 32 ||
+                p.Images.Any(i => i == null || string.IsNullOrWhiteSpace(i.Signer) || !Plain(i.Signer) || !Digest(i.Digest)) ||
+                p.Residual != "" && !p.Images.Skip(1).Any(i => i.File == p.Residual && i.Signer == p.Images[0].Signer))
+                throw new InvalidDataException();
+            new StudyRule(1, p.Name, p.Folder, p.Images[0].Signer, p.Version,
+                p.Images.Select((i,n) => new ProgramRule(i.File, n == 0 ? Role.Main : Role.Background, p.Id)).ToArray(), []).Validate();
+            if (book.Profiles.Any(other => other != p && (other.Folder + "\\").StartsWith(p.Folder + "\\", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException();
+        }
+        return book;
+    }
+
+    public static OfflineCatalog Verify(byte[] data, byte[] signature, byte[] buildTrust)
+    {
+        if (data.Length > 262144 || signature.Length != 64 || buildTrust.Length != 123 ||
+            !SHA256.HashData(data).AsSpan().SequenceEqual(buildTrust.AsSpan(0, 32))) throw new InvalidDataException();
+        using var key = ECDsa.Create();
+        key.ImportSubjectPublicKeyInfo(buildTrust.AsSpan(32), out int read);
+        if (read != 91 || !key.VerifyData(data, signature, HashAlgorithmName.SHA256)) throw new InvalidDataException();
+        return Decode(data);
+    }
+}
+
+public enum DeskAction { CloseWindow, RequestExit, FinishResidual }
+public sealed record DeskPin(int Id, long Created, string File, long Window);
+public sealed class DeskApproval
+{
+    private readonly DeskPin[] snapshot;
+    private readonly long start = Environment.TickCount64;
+    private readonly OfflineProfile profile;
+    private readonly string root;
+    private readonly DeskAction action;
+    private int state;
+    public DeskApproval(OfflineProfile profile, string root, DeskAction action, DeskPin[] pins)
+    {
+        if (!profile.Current || string.IsNullOrWhiteSpace(root) || !Enum.IsDefined(action)) throw new InvalidDataException();
+        this.profile = profile;
+        this.root = root;
+        this.action = action;
+        if (pins.Length is < 1 or > 128 || pins.Any(p => p.Id <= 0 || p.Created <= 0) || pins.DistinctBy(p => p.Id).Count() != pins.Length)
+            throw new InvalidDataException();
+        snapshot = pins.OrderBy(p => p.Id).ToArray();
+    }
+    public static bool InTime(long elapsed) => elapsed is >= 0 and < 60000;
+    public void Claim(OfflineProfile target, string? folder, DeskAction requested)
+    {
+        if (Interlocked.Exchange(ref state, 2) != 0 || !ReferenceEquals(profile, target) || folder != root || requested != action ||
+            !InTime(Environment.TickCount64 - start)) throw new InvalidOperationException();
+        Interlocked.CompareExchange(ref state, 1, 2);
+    }
+    private void BeginDispatch()
+    {
+        if (Interlocked.Exchange(ref state, 2) != 1) throw new InvalidOperationException();
+    }
+    public void Consume(DeskPin[] current)
+    {
+        BeginDispatch();
+        if (action != DeskAction.CloseWindow) throw new InvalidOperationException();
+        Validate(current);
+    }
+    private void Validate(DeskPin[] current)
+    {
+        if (!InTime(Environment.TickCount64 - start) ||
+            !snapshot.SequenceEqual(current.OrderBy(p => p.Id))) throw new InvalidOperationException("组件、窗口或确认有效期变化，请重新核对。");
+    }
+    public void ConsumeResidual(DeskPin[] current, Func<bool> independent)
+    {
+        BeginDispatch();
+        if (action != DeskAction.FinishResidual || !CanFinish(profile, current) || !independent())
+            throw new InvalidOperationException();
+        Validate(current);
+    }
+    public void ConsumeMenu(DeskPin[] current, int owner, long handle)
+    {
+        BeginDispatch();
+        if (action != DeskAction.RequestExit || handle == 0 || !snapshot.Any(p => p.Id == owner))
+            throw new InvalidOperationException();
+        // Only an originally windowless process can gain the verified menu handle.
+        var prior = snapshot.Single(p => p.Id == owner);
+        Validate(current.Select(p => p.Id == owner && prior.Window == 0 && p.Window == handle
+            ? p with { Window = 0 } : p).ToArray());
+    }
+    public static bool SameElement(int[]? id, int[]? parent, int[]? current, int[]? container) =>
+        id is { Length: > 0 } && parent is { Length: > 0 } && current != null && container != null &&
+        id.SequenceEqual(current) && parent.SequenceEqual(container);
+
+    public static bool CanFinish(OfflineProfile p, DeskPin[] pins) => p.Residual.Length > 0 &&
+        pins is [{ Window: 0 }] && pins[0].File == p.Residual;
+}
