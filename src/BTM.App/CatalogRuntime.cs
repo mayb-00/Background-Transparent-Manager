@@ -328,20 +328,27 @@ internal static partial class CatalogRuntime
             await Task.Delay(2000);
             var next = Inspect(row.Profile);
             if (!next.Current || next.Root != row.Root) continue;
-            if (next.Pins.Any(p => !row.Pins.Any(old => old.Id == p.Id && old.Created == p.Created)))
-                return "出现新实例，已停止观察，请刷新。";
-            if (next.Pins.Length == 0 || next.CanFinish) break;
+            var step = DeskReview.Follow(row.Profile, row.Pins, next.Pins);
+            if (step == ManualStep.Stop) return "出现新实例或身份变化，已停止观察，请刷新。";
+            if (step == ManualStep.Recheck) break;
         }
         return "自行退出复核：" + await Recheck(row);
     }
     internal static async Task<string> Recheck(DeskRow row)
     {
+        DeskPin[]? Sample(DeskRow snapshot) => row.Root != null && snapshot.Current && snapshot.Root == row.Root ? snapshot.Pins : null;
         var first = Inspect(row.Profile);
+        long start = Environment.TickCount64;
         await Task.Delay(5200);
-        var last = Refresh(row);
-        if (!first.Current || first.Root != row.Root) return "首次采样不完整，请重新复查。";
-        if (first.Pins.Concat(last.Pins).Any(p => !row.Pins.Any(old => old.Id == p.Id && old.Created == p.Created))) return "出现新实例，已保留，未追清。";
-        return last.Pins.Length != 0 ? $"仍有 {last.Pins.Length} 项，核对托盘或提示。" :
-            first.Pins.Length == 0 ? "间隔复查均未见已知组件。" : "稍后已退出，建议再次复查。";
+        long elapsed = Environment.TickCount64 - start;
+        var last = Inspect(row.Profile);
+        return DeskReview.Compare(Sample(row), Sample(first), Sample(last), elapsed) switch
+        {
+            DeskOutcome.TwiceEmpty => "间隔复查均未见已知组件。",
+            DeskOutcome.LateExit => "稍后已退出，建议再次复查。",
+            DeskOutcome.Remaining => $"仍有 {last.Pins.Length} 项，核对托盘或提示。",
+            DeskOutcome.Changed => "出现新实例或身份变化，已保留，未追清。",
+            _ => "采样或身份信息不完整，请刷新后重新复查。"
+        };
     }
 }

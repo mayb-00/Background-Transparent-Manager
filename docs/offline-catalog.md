@@ -27,7 +27,31 @@
 
 在隔离工作目录由维护者审核 `processes/profiles/<id>.json`、`processes/<id>.md` 与 `ui-maps/<id>.json`。历史地图版本与本次实测文件版本分别记录，发布者、名称、来源摘要和明确的 reviewedFileVersion 均须核对。独立审核退出菜单文字、专属组件、范围及反例；封装程序不能代替审核。
 
-`dotnet run --project tools/catalog/Seal.csproj -c Release -- <研究根目录> <不存在的输出目录>`。构建 `src/BTM.App` 时以 `-p:EditionPin=<edition.pin绝对路径>` 嵌入此版公钥与数据摘要，只向配套私有程序目录复制 edition.json 和 edition.sig。每次构建使用新临时密钥；不接受旁加载信任根，不是可在线更新的长期签名体系。签名不提供保密性。不要把本地构建混入公共发布流水线。更新失配时保留原程序并重新审核，不降级到按名称执行。
+### 签发前的只读回归
+
+在可信、独占的研究检出目录运行 `dotnet run --project tools/catalog/Seal.csproj -c Release -- --audit <研究根目录>`。此命令不读安装目录、不启动应用、不签发、不产生审批凭证。退出 0 输出 JSON：`Mode=synthetic`，逐档列出人工声明的现场路径 `DeclaredFieldRoutes`、菜单配置 `MenuConfigured`、连通页数和合成断言数。退出 1 的错误只给阶段和从 1 起算的档案序号（0 表示尚未进入档案），不打印原文；调用方式或输出目录不合要求返回 2。报告含应用 ID，仅内部保存。
+
+构建现在要求 `processes/review.json`。旧研究目录必须先独立审核，不能用当前待签文件自动覆盖审核基准。结构如下（摘要占位符需替换为 64 位大写十六进制）：
+
+```json
+{
+  "Schema": 1,
+  "Entries": [{
+    "Id": "paper", "Version": "2.0", "Digest": "<档案摘要>",
+    "FieldRoutes": ["guided"],
+    "Evidence": [{"Report": "field-one", "Digest": "<补充报告摘要>"}]
+  }]
+}
+```
+
+- 清单中的 ID 集合必须与档案目录完全一致。每项绑定精确文件版本、整个档案以及至少一份 `processes/<Report>.md` 补充报告。SHA-256 按严格 UTF-8、CRLF 转 LF 后计算。主研究与地图摘要仍由档案绑定。地图不能二选一歧义、跨档案复用、缺页、孤立或将观察改为执行。
+- `close` 请求关窗，`menu` 客户端调用菜单，`operator` 操作方自行退出，`guided` 客户端引导观察。菜单配置不等于实机菜单通过。`residual` 独立残留、`launcher` 跟踪启动器、`root` 独立后台组、`peer` 首页同胞、`document` 文档分支须与配置双向吻合。清单仅声明历史证据，不改变客户端权限。
+- 回归用合成身份调用真实核心的审批、分支选择、重开及双采样判定。采样缺失与空集合分开；间隔不足五秒不算双零，曾消失又出现的实例不能算连续保留。模拟不验证 Windows 句柄、真实任务、用户点击或现场版本。报告正文与清单的事实对应关系仍由审核人员负责。
+- 审核清单本身以已审版本库提交为信任起点，不抵御清单和证据同时被重写或运行期间被替换。请使用固定提交、无并发写入和链接的工作目录。审核清单、实测路径和补充报告不进入客户端包。
+
+### 生成私有包
+
+`dotnet run --project tools/catalog/Seal.csproj -c Release -- <研究根目录> <不存在的输出目录>`。签发会重新执行上述完整校验，仅签发已检查的内存快照。构建 `src/BTM.App` 时以 `-p:EditionPin=<edition.pin绝对路径>` 嵌入此版公钥与数据摘要，只向配套私有程序目录复制 edition.json 和 edition.sig。每次构建使用新临时密钥；不接受旁加载信任根，不是可在线更新的长期签名体系。签名不提供保密性。不要把本地构建混入公共发布流水线。更新失配时保留原程序并重新审核，不降级到按名称执行。
 
 ## Lumen
 

@@ -113,6 +113,10 @@
 !/tools/catalog/
 !/tools/catalog/Seal.csproj
 !/tools/catalog/Program.cs
+!/tools/catalog/Review.cs
+!/tools/catalog/EditionWriter.cs
+!/tools/catalog/Replay.cs
+!/tests/test_catalog_review.py
 !/tools/lumen.py
 !/tests/test_lumen.py
 !/docs/offline-catalog.md

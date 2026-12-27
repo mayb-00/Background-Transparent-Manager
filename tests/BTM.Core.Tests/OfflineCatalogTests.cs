@@ -13,6 +13,37 @@ public class OfflineCatalogTests
     private static readonly DeskPin Only = new(12, 25, "helper.exe", 0);
     private static byte[] Encode(params OfflineProfile[] profiles) => JsonSerializer.SerializeToUtf8Bytes(new OfflineCatalog(1, profiles));
 
+    [Fact] public void PublicationCommitsOnlyAfterReadbackAndDoesNotDependOnStdout()
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            string target = Path.Combine(folder.FullName, "edition");
+            var data = Encode(Card);
+            Assert.Throws<IOException>(() => EditionWriter.Publish(data, target, _ => { },
+                write: (_, _) => throw new IOException()));
+            Assert.Throws<IOException>(() => EditionWriter.Publish(data, target, _ => { },
+                read: _ => throw new IOException()));
+            foreach (string name in new[] { "edition.pin", "edition.sig", "edition.json" })
+            {
+                Assert.Throws<InvalidDataException>(() => EditionWriter.Publish(data, target, _ => { }, read: path =>
+                {
+                    var content = File.ReadAllBytes(path);
+                    if (Path.GetFileName(path) == name) content[0] ^= 1;
+                    return content;
+                }));
+                Assert.Empty(folder.GetFileSystemInfos());
+            }
+            EditionWriter.Publish(data, target, _ => throw new IOException());
+            byte[] Load(string name) => File.ReadAllBytes(Path.Combine(target, name));
+            byte[] pin = Load("edition.pin");
+            Assert.Single(OfflineCatalog.Verify(Load("edition.json"), Load("edition.sig"), pin).Profiles);
+            Assert.Throws<IOException>(() => EditionWriter.Publish(data, target, _ => { }));
+            Assert.Equal(pin, Load("edition.pin"));
+            Assert.Single(folder.GetFileSystemInfos());
+        }
+        finally { folder.Delete(true); }
+    }
     [Fact] public void BoundToBuild()
     {
         var bytes = Encode(Card);
@@ -79,6 +110,11 @@ public class OfflineCatalogTests
         }
         DeskPin[] pins = [Only with { Window = 20, WindowThread = 3 }];
         Grant().ConsumeMenu(pins, Only.Id, 20, 3, 3);
+        DeskPin[] original = [Only with { Window = 10, WindowThread = 3 }];
+        Grant().ConsumeMenu(original, Only.Id, 20, 3, 3);
+        Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(original, Only.Id, 20, 4, 3));
+        Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(original, Only.Id, 20, 3, 0));
+        Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(original, Only.Id, 10, 4, 3));
         Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(pins, Only.Id, 20, 3, 0));
         Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(pins, Only.Id, 20, 3, 4));
         Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(pins, Only.Id, 20, 4, 3));
@@ -110,6 +146,21 @@ public class OfflineCatalogTests
         Assert.Throws<InvalidOperationException>(() => ticket.ConsumeResidual([Only], () => false));
         Assert.Throws<InvalidOperationException>(() => ticket.ConsumeResidual([Only], () => true));
     }
+    [Fact] public void CloseRequiresOneIdentifiedMainWindow()
+    {
+        var main = Only with { File = "main.exe", Window = 80, WindowThread = 3 };
+        void Close(params DeskPin[] pins)
+        {
+            var grant = new DeskApproval(Card, "root", DeskAction.CloseWindow, pins);
+            grant.Claim(Card, "root", DeskAction.CloseWindow);
+            grant.Consume(pins);
+        }
+        Close(main);
+        Assert.Throws<InvalidOperationException>(() => Close(Only));
+        Assert.Throws<InvalidOperationException>(() => Close(main with { WindowThread = 0 }));
+        Assert.Throws<InvalidOperationException>(() => Close(main with { File = Only.File }));
+        Assert.Throws<InvalidOperationException>(() => Close(main, main with { Id = 80, Window = 81 }));
+    }
     [Fact] public void OnlyOneClaimAndDispatch()
     {
         var grant = New();
@@ -121,6 +172,43 @@ public class OfflineCatalogTests
         grant.Claim(Card, "root", DeskAction.FinishResidual);
         grant.ConsumeResidual([Only], () => true);
         Assert.Throws<InvalidOperationException>(() => grant.ConsumeResidual([Only], () => true));
+    }
+    [Fact] public async Task ContendingClaimsAndDispatchCannotResurrectASpentTicket()
+    {
+        static async Task<int> Race(Action a, Action b)
+        {
+            using var start = new Barrier(2);
+            int successes = 0;
+            void Run(Action call)
+            {
+                if (!start.SignalAndWait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+                try { call(); Interlocked.Increment(ref successes); }
+                catch (InvalidOperationException) { }
+            }
+            Task Start(Action action) => Task.Factory.StartNew(() => Run(action), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            await Task.WhenAll(Start(a), Start(b));
+            return successes;
+        }
+        for (int i = 0; i < 8; i++)
+        {
+            var ticket = New();
+            void Claim() => ticket.Claim(Card, "root", DeskAction.FinishResidual);
+            void Consume() => ticket.ConsumeResidual([Only], () => true);
+            Assert.Equal(1, await Race(Claim, Claim));
+            Assert.Throws<InvalidOperationException>(Consume);
+            ticket = New();
+            Assert.InRange(await Race(Claim, () => ticket.Claim(Card, "wrong", DeskAction.FinishResidual)), 0, 1);
+            Assert.Throws<InvalidOperationException>(Consume);
+            ticket = New();
+            Claim();
+            Assert.Equal(1, await Race(Consume, Consume));
+            Assert.Throws<InvalidOperationException>(Consume);
+            ticket = New();
+            Assert.Contains(await Race(Claim, Consume), new[] { 0, 2 });
+            Assert.Throws<InvalidOperationException>(Consume);
+            Assert.Throws<InvalidOperationException>(Claim);
+        }
     }
     [Fact] public void CannotBypassFinalChecksOrUseExpiredApproval()
     {

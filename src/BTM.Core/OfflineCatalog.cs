@@ -67,7 +67,9 @@ public sealed class DeskApproval
     private readonly OfflineProfile profile;
     private readonly string root;
     private readonly DeskAction action;
-    private int state;
+    private readonly Lock gate = new();
+    private enum Phase { New, Claimed, Spent }
+    private Phase state;
     public DeskApproval(OfflineProfile profile, string root, DeskAction action, DeskPin[] pins)
     {
         if (!profile.Current || string.IsNullOrWhiteSpace(root) || !Enum.IsDefined(action)) throw new InvalidDataException();
@@ -81,18 +83,30 @@ public sealed class DeskApproval
     public static bool InTime(long elapsed) => elapsed is >= 0 and < 60000;
     public void Claim(OfflineProfile target, string? folder, DeskAction requested)
     {
-        if (Interlocked.Exchange(ref state, 2) != 0 || !ReferenceEquals(profile, target) || folder != root || requested != action ||
-            !InTime(Environment.TickCount64 - start)) throw new InvalidOperationException();
-        Interlocked.CompareExchange(ref state, 1, 2);
+        // Never reuse the terminal state as a temporary reservation. No callbacks or I/O under the lock.
+        lock (gate)
+        {
+            bool valid = state == Phase.New && ReferenceEquals(profile, target) && folder == root && requested == action &&
+                InTime(Environment.TickCount64 - start);
+            state = valid ? Phase.Claimed : Phase.Spent;
+            if (!valid) throw new InvalidOperationException();
+        }
     }
     private void BeginDispatch()
     {
-        if (Interlocked.Exchange(ref state, 2) != 1) throw new InvalidOperationException();
+        lock (gate)
+        {
+            bool valid = state == Phase.Claimed;
+            state = Phase.Spent;
+            if (!valid) throw new InvalidOperationException();
+        }
     }
     public void Consume(DeskPin[] current)
     {
         BeginDispatch();
-        if (action != DeskAction.CloseWindow) throw new InvalidOperationException();
+        if (action != DeskAction.CloseWindow || snapshot.Count(p => p.Window != 0) != 1 ||
+            !snapshot.Any(p => p.Window != 0 && p.WindowThread != 0 && p.File == profile.Images[0].File))
+            throw new InvalidOperationException();
         Validate(current);
     }
     private void Validate(DeskPin[] current)
@@ -123,18 +137,23 @@ public sealed class DeskApproval
         if (action != DeskAction.FinishLauncher || !profile.TrackLauncher || current.Length != 1 ||
             current[0] != launched || launched.Window != 0 || launched.File != profile.Images[0].File ||
             closed.File != launched.File || closed.Id == launched.Id || parent != launched.Id ||
-            closed.Created < launched.Created || closed.Window == 0) throw new InvalidOperationException();
+            closed.Id <= 0 || closed.Created <= launched.Created || closed.Window == 0 || closed.WindowThread == 0) throw new InvalidOperationException();
         Validate(current);
     }
     public void ConsumeMenu(DeskPin[] current, int owner, long handle, uint popupThread = 0, uint originalThread = 0)
     {
         BeginDispatch();
-        if (action != DeskAction.RequestExit || handle == 0 || !snapshot.Any(p => p.Id == owner))
+        if (action != DeskAction.RequestExit || profile.MenuExit.Length == 0 || handle == 0 || !snapshot.Any(p => p.Id == owner))
             throw new InvalidOperationException();
         var prior = snapshot.Single(p => p.Id == owner);
         // A verified popup may temporarily lead Z-order. Never normalize a lost original window.
         bool coexist = prior.Window != 0 && prior.Window != handle && prior.WindowThread != 0 &&
             originalThread == prior.WindowThread && popupThread == originalThread;
+        // A popup can coexist without taking over MainWindowHandle. Still require evidence
+        // of the original thread; equality of the process snapshots alone is insufficient.
+        if (prior.Window != 0 && !coexist && (prior.Window != handle || prior.WindowThread != popupThread) ||
+            prior.Window == 0 && popupThread == 0 && !current.Any(p => p.Id == owner && p.Window == handle))
+            throw new InvalidOperationException();
         Validate(current.Select(p => p.Id == owner && p.Window == handle && p.WindowThread == popupThread &&
             (prior.Window == 0 || coexist) ? p with { Window = prior.Window, WindowThread = prior.WindowThread } : p).ToArray());
     }
@@ -142,6 +161,6 @@ public sealed class DeskApproval
         id is { Length: > 0 } && parent is { Length: > 0 } && current != null && container != null &&
         id.SequenceEqual(current) && parent.SequenceEqual(container);
 
-    public static bool CanFinish(OfflineProfile p, DeskPin[] pins) => p.Residual.Length > 0 &&
-        pins is [{ Window: 0 }] && pins[0].File == p.Residual;
+    public static bool CanFinish(OfflineProfile p, DeskPin[] pins) => p.Current && p.Residual.Length > 0 &&
+        pins is [{ Id: > 0, Created: > 0, Window: 0, WindowThread: 0 }] && pins[0].File == p.Residual;
 }
