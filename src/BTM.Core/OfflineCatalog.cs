@@ -107,11 +107,12 @@ public sealed class DeskApproval
             throw new InvalidOperationException();
         Validate(current);
     }
-    public DeskPin ConsumeTree(DeskPin[] current, DeskPin[]? witnessed = null)
+    public DeskPin ConsumeTree(DeskPin[] current, DeskPin[]? witnessed = null, bool document = false)
     {
         BeginDispatch();
         Validate(current);
-        var selected = witnessed == null ? profile.Tree?.Select(current) : profile.Tree?.SelectPeer(witnessed, current);
+        var selected = witnessed == null ? (document ? null : profile.Tree?.Select(current)) :
+            document ? profile.Tree?.SelectDocument(witnessed, current) : profile.Tree?.SelectPeer(witnessed, current);
         if (action != DeskAction.FinishTreeRoot || selected is not { } pin)
             throw new InvalidOperationException();
         return pin;

@@ -9,11 +9,13 @@ namespace BTM.App;
 
 internal sealed record DeskRow(OfflineProfile Profile, string? Root, DeskPin[] Pins, string State, bool Verified)
 {
+    internal int ExternalNames { get; init; }
     internal bool Current => Verified && Profile.Current;
     internal DeskPin? Window => Current && Pins.Count(p => p.Window != 0) == 1 && Pins.Any(p => p.Window != 0 && p.File == Profile.Images[0].File)
         ? Pins.Single(p => p.Window != 0) : null;
     internal CatalogRuntime.HomeWitness? Witness { get; init; }
-    internal DeskPin? TreeRoot => !Current ? null : Witness != null ? Witness.Select(this) : Profile.Tree?.Select(Pins);
+    internal DeskPin? VerifiedRoot { get; init; }
+    internal DeskPin? TreeRoot => !Current ? null : Witness != null ? Witness.Select(this) : VerifiedRoot;
     internal bool CanFinish => Current && DeskApproval.CanFinish(Profile, Pins);
 }
 
@@ -92,6 +94,8 @@ internal static partial class CatalogRuntime
             if (FileVersionInfo.GetVersionInfo(Path.Combine(root, entry.File)).FileVersion != profile.Version) throw new InvalidDataException();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entry.File };
             var pins = new List<DeskPin>();
+            int externalNames = 0;
+            var scanUtc = DateTime.UtcNow;
             var all = Process.GetProcesses();
             try
             {
@@ -100,8 +104,15 @@ internal static partial class CatalogRuntime
                     var path = Image(p);
                     if (path == null)
                     {
-                        if (profile.Images.Any(i => Path.GetFileNameWithoutExtension(i.File).Equals(p.ProcessName, Eq)))
-                            return new(profile, root, [], "同名进程路径未知，保留", false);
+                        var same = profile.Images.Where(i => Path.GetFileNameWithoutExtension(i.File).Equals(p.ProcessName, Eq)).ToArray();
+                        if (same.Length == 0) continue;
+                        foreach (var stamp in same)
+                        {
+                            if (seen.Add(stamp.File)) Verify(root, stamp);
+                            if (!ExternalImage.Outside(p.Id, Path.GetFileName(stamp.File), Path.Combine(root, stamp.File), scanUtc))
+                                return new(profile, root, [], "同名进程路径未知，保留", false);
+                        }
+                        externalNames++;
                         continue;
                     }
                     if (!path.StartsWith(root + "\\", Eq)) continue;
@@ -113,7 +124,10 @@ internal static partial class CatalogRuntime
             finally { foreach (var p in all) p.Dispose(); }
             string state = pins.Count == 0 ? "本次未见组件" : pins.Any(p => p.Window != 0) ? "有窗口，先正常退出" :
                 pins.Any(p => p.File == entry.File) ? "主程序仍在，核对托盘" : "仅见后台，需核对";
-            var row = new DeskRow(profile, root, [.. pins], state, true);
+            var row = new DeskRow(profile, root, [.. pins], state, true) { ExternalNames = externalNames };
+            if (row.Current && profile.Tree?.Select(row.Pins) is { } treeRoot)
+                row = Marked(treeRoot.Id, profile.Tree.Marker) ? row with { VerifiedRoot = treeRoot } :
+                    row with { State = "需要原窗口在场记录，保留" };
             return !row.Current ? row with { State = "行为版本待复验 · " + state } : row.TreeRoot != null ? row with { State = "后台组，需核对任务" } : row.CanFinish ? row with { State = "独立残留候选，需确认" } : row;
         }
         catch (Exception e) when (e is not OutOfMemoryException) { return new(profile, root, [], "版本、签名、实例或范围待复核", false); }

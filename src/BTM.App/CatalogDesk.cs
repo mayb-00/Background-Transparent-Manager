@@ -54,7 +54,7 @@ internal sealed class CatalogDesk : Form
         launch.Visible = row?.Profile.TrackLauncher == true;
         launch.Enabled = row?.Current == true && row.Pins.Length == 0;
         notes.Text = row == null ? "只检查已适配路径；未知、共享或版本变化时保留。选择一行查看详情。" :
-            (tracked ? "已核对本次启动器及已关闭的子窗口。仅在无任务时单独确认收尾。" : row.Profile.Guide) + "\n" + string.Join("  ·  ", row.Pins.GroupBy(p => Path.GetFileName(p.File)).Select(g => $"{g.Key} × {g.Count()}"));
+            (tracked ? "已核对本次启动器及已关闭的子窗口。仅在无任务时单独确认收尾。" : row.Profile.Guide) + "\n" + (row.ExternalNames > 0 ? $"另卷同名项已排除 {row.ExternalNames}  ·  " : "") + string.Join("  ·  ", row.Pins.GroupBy(p => Path.GetFileName(p.File)).Select(g => $"{g.Key} × {g.Count()}"));
     }
     private async Task Run(DeskAction? action, bool recheck = false, bool manual = false, bool start = false)
     {
@@ -107,13 +107,13 @@ internal sealed class CatalogDesk : Form
                 if (witness?.Id == entry.Profile.Id)
                 {
                     if (witness.Select(entry) != null)
-                        e = entry with { Witness = witness, State = "已核对首页退出，检查后台组" };
+                        e = entry with { Witness = witness, State = witness.Document ? "已核对文档退出，检查后台组" : "已核对首页退出，检查后台组" };
                     else { witness.Dispose(); witness = null; }
                 }
                 if (witness == null && entry.Profile.Tree != null)
                 {
                     witness = await Task.Run(() => CatalogRuntime.HomeWitness.Capture(entry));
-                    if (witness != null) e = entry with { State = "已识别首页，请正常退出后刷新" };
+                    if (witness != null) e = entry with { State = witness.Document ? "已识别文档，请保存退出后刷新" : "已识别首页，请正常退出后刷新" };
                 }
                 launcher?.Observe(e);
                 var item = new ListViewItem(new[] { e.Profile.Name, e.Profile.Version, e.Verified ? e.Pins.Length.ToString() : "—", e.State }) { Tag = e };
@@ -138,7 +138,7 @@ internal sealed class CatalogDesk : Form
         {
             var rows = CatalogRuntime.Scan();
             output.WriteLine(JsonSerializer.Serialize(rows.Select(r => new { r.Profile.Id, r.Verified, r.Current,
-                r.State, Count = r.Verified ? r.Pins.Length : (int?)null, r.CanFinish, TreeCandidate = r.TreeRoot != null, ActionAuthorized = false })));
+                r.State, r.ExternalNames, Count = r.Verified ? r.Pins.Length : (int?)null, r.CanFinish, TreeCandidate = r.TreeRoot != null, ActionAuthorized = false })));
             return rows.All(r => r.Current) ? 0 : 1;
         }
         catch (Exception e) when (e is not OutOfMemoryException) { output.WriteLine("{\"state\":\"unavailable\"}"); return 2; }

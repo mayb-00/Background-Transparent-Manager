@@ -1,13 +1,16 @@
 namespace BTM.Core;
 
 // A reviewed topology authorizes no action by itself. Never return the descendants as targets.
-public sealed record BackgroundTree(string Root, string Worker, string Plugin, string Marker, string? HomeMarker = null, string? PeerMarker = null)
+public sealed record BackgroundTree(string Root, string Worker, string Plugin, string Marker, string? HomeMarker = null, string? PeerMarker = null,
+    string? DocumentSwitch = null, string? HomeSwitch = null)
 {
     public bool ValidFor(OfflineProfile p)
     {
         var files = new[] { Root, Worker, Plugin };
         static bool Switch(string? value) => value is { Length: > 2 and <= 40 } && value[0] == '/' && value.Skip(1).All(char.IsAsciiLetter);
-        return (HomeMarker == null && PeerMarker == null || Switch(HomeMarker) && Switch(PeerMarker) && PeerMarker != Marker) && p.Residual == "" && !p.TrackLauncher && files.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3 &&
+        return (DocumentSwitch == null && HomeSwitch == null || HomeMarker != null && Switch(DocumentSwitch) &&
+                Switch(HomeSwitch) && DocumentSwitch != HomeSwitch) &&
+            (HomeMarker == null && PeerMarker == null || Switch(HomeMarker) && Switch(PeerMarker) && PeerMarker != Marker) && p.Residual == "" && !p.TrackLauncher && files.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 3 &&
             files.All(f => p.Images.Skip(1).Any(i => i.File == f && i.Signer == p.Images[0].Signer)) &&
             Switch(Marker);
     }
@@ -28,6 +31,25 @@ public sealed record BackgroundTree(string Root, string Worker, string Plugin, s
             if (item.Parent != peers[0].Id || item.Created <= peers[0].Created || item.File != Worker && item.File != Plugin) return null;
         if (current.DistinctBy(p => p.Id).Count() != current.Length || current.Any(p => p.Window != 0 || p.Id <= 0 || p.WindowThread != 0)) return null;
         return cloud;
+    }
+
+    // In the document layout the editor's helper is NOT a peer to retain or terminate.
+    // Both the editor and any direct helper must have exited before the original cloud subtree qualifies.
+    public DeskPin? SelectDocument(DeskPin[] original, DeskPin[] current)
+    {
+        if (DocumentSwitch == null || PeerMarker == null || original.Length is < 3 or > 32 ||
+            original.Any(p => p.Id <= 0 || p.Created <= 0 || p.Parent <= 0) ||
+            original.DistinctBy(p => p.Id).Count() != original.Length || original.Count(p => p.Window != 0) != 1 ||
+            original.Count(p => p.File == Root) != 1) return null;
+        var editor = original.Single(p => p.Window != 0);
+        var cloud = original.Single(p => p.File == Root);
+        if (editor.File != Worker || editor.WindowThread == 0 || original.Any(p => p.Id == editor.Parent) ||
+            cloud.Parent != editor.Id || cloud.Created <= editor.Created) return null;
+        var helpers = original.Where(p => p.Parent == editor.Id && p != cloud).ToArray();
+        if (helpers.Length != 1 || helpers.Any(p => p.File != Worker || p.Created <= editor.Created)) return null;
+        var group = original.Where(p => p != editor && !helpers.Contains(p)).ToArray();
+        if (group.Length < 2 || Select(group) != cloud || current.Any(p => !group.Contains(p))) return null;
+        return Select(current) == cloud ? cloud : null;
     }
 
     public DeskPin? Select(DeskPin[] pins)

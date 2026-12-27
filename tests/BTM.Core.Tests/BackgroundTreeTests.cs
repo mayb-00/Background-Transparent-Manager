@@ -45,6 +45,32 @@ public class BackgroundTreeTests
         Assert.Null(tree.SelectPeer([home, Root, peer with { Parent = 6 }], [Root, peer]));
         Assert.Null(tree.SelectPeer([home with { Created = 105 }, Root, peer], [Root, peer]));
     }
+    [Fact] public void DocumentOnlyAfterEditorAndHelperLeaveOriginalSubtree()
+    {
+        var tree = Tree with { HomeMarker = "/home", PeerMarker = "/peer", DocumentSwitch = "/doc", HomeSwitch = "/start" };
+        var editor = new DeskPin(9, 90, Tree.Worker, 400, 7, 5);
+        var helper = Worker with { Id = 25, Parent = editor.Id };
+        DeskPin[] seen = [editor, helper, Root, Worker, Plugin];
+        DeskPin[] live = [Root, Worker, Plugin];
+        Assert.True(tree.ValidFor(Card));
+        Assert.False((tree with { HomeSwitch = "/doc" }).ValidFor(Card));
+        Assert.Null(tree.SelectPeer(seen, live));
+        Assert.Null(Tree.SelectDocument(seen, live));
+        Assert.Null(tree.SelectDocument([editor, .. live], live));
+        Assert.Null(tree.SelectDocument([.. seen, helper with { Id = 33 }], live));
+        Assert.Null(tree.SelectDocument(seen, [.. live, helper]));
+        Assert.Null(tree.SelectDocument(seen, [.. live, editor]));
+        Assert.Null(tree.SelectDocument(seen, [Root, Worker with { Created = 111 }]));
+        Assert.Null(tree.SelectDocument(seen, [Root, Plugin]));
+        Assert.Null(tree.SelectDocument([.. seen, Plugin with { Id = 29, Parent = 25 }], live));
+        Assert.Null(tree.SelectDocument([editor with { Created = 102 }, Root, Worker], [Root, Worker]));
+        Assert.Equal(Root, tree.SelectDocument(seen, live));
+        var profile = Card with { Tree = tree };
+        var approval = new DeskApproval(profile, "paper", DeskAction.FinishTreeRoot, live);
+        approval.Claim(profile, "paper", DeskAction.FinishTreeRoot);
+        Assert.Equal(Root, approval.ConsumeTree(live, seen, document: true));
+        Assert.Throws<InvalidOperationException>(() => approval.ConsumeTree(live, seen, document: true));
+    }
     [Fact] public void NewMemberInvalidatesApprovalRatherThanExpanding()
     {
         DeskPin[] original = [Root, Worker];
