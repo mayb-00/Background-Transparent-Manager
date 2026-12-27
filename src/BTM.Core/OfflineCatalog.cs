@@ -7,7 +7,7 @@ namespace BTM.Core;
 
 public sealed record ImageStamp(string File, string Signer, string Digest);
 public sealed record OfflineProfile(string Id, string Name, string Folder, string Version, string EvidenceVersion,
-    string Guide, string MenuExit, string Residual, ImageStamp[] Images, string MapDigest, string StudyDigest, string ReviewedVersion, bool TrackLauncher = false)
+    string Guide, string MenuExit, string Residual, ImageStamp[] Images, string MapDigest, string StudyDigest, string ReviewedVersion, bool TrackLauncher = false, BackgroundTree? Tree = null)
 {
     [JsonIgnore] public bool Current => Version == ReviewedVersion;
 }
@@ -38,6 +38,7 @@ public sealed record OfflineCatalog(int Schema, OfflineProfile[] Profiles)
                 p.Images.Any(i => i == null || string.IsNullOrWhiteSpace(i.Signer) || !Plain(i.Signer) || !Digest(i.Digest)) ||
                 p.Residual != "" && !p.Images.Skip(1).Any(i => i.File == p.Residual && i.Signer == p.Images[0].Signer))
                 throw new InvalidDataException();
+            if (p.Tree != null && !p.Tree.ValidFor(p)) throw new InvalidDataException();
             new StudyRule(1, p.Name, p.Folder, p.Images[0].Signer, p.Version,
                 p.Images.Select((i,n) => new ProgramRule(i.File, n == 0 ? Role.Main : Role.Background, p.Id)).ToArray(), []).Validate();
             if (book.Profiles.Any(other => other != p && (other.Folder + "\\").StartsWith(p.Folder + "\\", StringComparison.OrdinalIgnoreCase)))
@@ -57,8 +58,8 @@ public sealed record OfflineCatalog(int Schema, OfflineProfile[] Profiles)
     }
 }
 
-public enum DeskAction { CloseWindow, RequestExit, FinishResidual, FinishLauncher }
-public sealed record DeskPin(int Id, long Created, string File, long Window, uint WindowThread = 0);
+public enum DeskAction { CloseWindow, RequestExit, FinishResidual, FinishLauncher, FinishTreeRoot }
+public sealed record DeskPin(int Id, long Created, string File, long Window, uint WindowThread = 0, int Parent = 0);
 public sealed class DeskApproval
 {
     private readonly DeskPin[] snapshot;
@@ -105,6 +106,15 @@ public sealed class DeskApproval
         if (action != DeskAction.FinishResidual || !CanFinish(profile, current) || !independent())
             throw new InvalidOperationException();
         Validate(current);
+    }
+    public DeskPin ConsumeTree(DeskPin[] current, DeskPin[]? witnessed = null)
+    {
+        BeginDispatch();
+        Validate(current);
+        var selected = witnessed == null ? profile.Tree?.Select(current) : profile.Tree?.SelectPeer(witnessed, current);
+        if (action != DeskAction.FinishTreeRoot || selected is not { } pin)
+            throw new InvalidOperationException();
+        return pin;
     }
     public void ConsumeLauncher(DeskPin[] current, DeskPin launched, DeskPin closed, int parent)
     {

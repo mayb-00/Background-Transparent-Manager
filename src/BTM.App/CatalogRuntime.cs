@@ -12,10 +12,12 @@ internal sealed record DeskRow(OfflineProfile Profile, string? Root, DeskPin[] P
     internal bool Current => Verified && Profile.Current;
     internal DeskPin? Window => Current && Pins.Count(p => p.Window != 0) == 1 && Pins.Any(p => p.Window != 0 && p.File == Profile.Images[0].File)
         ? Pins.Single(p => p.Window != 0) : null;
+    internal CatalogRuntime.HomeWitness? Witness { get; init; }
+    internal DeskPin? TreeRoot => !Current ? null : Witness != null ? Witness.Select(this) : Profile.Tree?.Select(Pins);
     internal bool CanFinish => Current && DeskApproval.CanFinish(Profile, Pins);
 }
 
-internal static class CatalogRuntime
+internal static partial class CatalogRuntime
 {
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeAccessTokenHandle token);
@@ -69,10 +71,10 @@ internal static class CatalogRuntime
         using (var owner = new WindowsIdentity(token.DangerousGetHandle()))
         using (var user = WindowsIdentity.GetCurrent()) return owner.User != null && owner.User == user.User;
     }
-    private static DeskPin Pin(Process p, string path, ImageStamp stamp)
+    private static DeskPin Pin(Process p, string path, ImageStamp stamp, bool parent = false)
     {
         if (p.HasExited || !Owner(p) || !path.Equals(p.MainModule?.FileName, Eq)) throw new InvalidDataException();
-        var pin = new DeskPin(p.Id, p.StartTime.ToUniversalTime().Ticks, stamp.File, WindowGate.Check(p, out uint thread).ToInt64(), thread);
+        var pin = new DeskPin(p.Id, p.StartTime.ToUniversalTime().Ticks, stamp.File, WindowGate.Check(p, out uint thread).ToInt64(), thread, parent ? ObservedParent.Read(p) : 0);
         if (p.HasExited) throw new InvalidDataException();
         return pin;
     }
@@ -105,14 +107,14 @@ internal static class CatalogRuntime
                     if (!path.StartsWith(root + "\\", Eq)) continue;
                     var image = profile.Images.Single(i => Path.Combine(root, i.File).Equals(path, Eq));
                     if (seen.Add(image.File)) Verify(root, image);
-                    pins.Add(Pin(p, path, image));
+                    pins.Add(Pin(p, path, image, profile.Tree != null));
                 }
             }
             finally { foreach (var p in all) p.Dispose(); }
             string state = pins.Count == 0 ? "本次未见组件" : pins.Any(p => p.Window != 0) ? "有窗口，先正常退出" :
                 pins.Any(p => p.File == entry.File) ? "主程序仍在，核对托盘" : "仅见后台，需核对";
             var row = new DeskRow(profile, root, [.. pins], state, true);
-            return !row.Current ? row with { State = "行为版本待复验 · " + state } : row.CanFinish ? row with { State = "独立残留候选，需确认" } : row;
+            return !row.Current ? row with { State = "行为版本待复验 · " + state } : row.TreeRoot != null ? row with { State = "后台组，需核对任务" } : row.CanFinish ? row with { State = "独立残留候选，需确认" } : row;
         }
         catch (Exception e) when (e is not OutOfMemoryException) { return new(profile, root, [], "版本、签名、实例或范围待复核", false); }
     }
@@ -232,7 +234,12 @@ internal static class CatalogRuntime
         using var lease = new Mutex(false, @"Local\BTM.OfflineDesk", out bool first);
         if (!first) throw new InvalidOperationException("另一项操作未结束。");
         if (!row.Current || row.Root == null) throw new InvalidDataException();
-        if (action == DeskAction.FinishLauncher)
+        if (action == DeskAction.FinishTreeRoot)
+        {
+            await FinishTreeRoot(row, approval);
+            await Task.Delay(3500);
+        }
+        else if (action == DeskAction.FinishLauncher)
         {
             if (launcher == null) throw new InvalidOperationException();
             await launcher.Finish(row, approval);
@@ -255,7 +262,7 @@ internal static class CatalogRuntime
             var image = row.Profile.Images.Single(i => i.File == pin.File);
             var path = Path.Combine(row.Root, pin.File);
             using var stableFile = File.OpenRead(path);
-            bool Valid() => Pin(p, path, image) == pin;
+            bool Valid() => Pin(p, path, image, row.Profile.Tree != null) == pin;
             if (!Valid()) throw new InvalidDataException();
             if (action == DeskAction.CloseWindow)
             {
