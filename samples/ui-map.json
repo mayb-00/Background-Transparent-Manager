@@ -1,0 +1,16 @@
+{
+  "schema": "btm-ui-map-1",
+  "authority": "observation-only",
+  "scope": {"product":"纸船样机","platform":"windows-desktop","publisher":"Example","version":"1","locale":"zh-CN","dpi":144},
+  "entry": "main",
+  "pages": {
+    "main": {"routes": {"show":{"kind":"hover","expect":"menu"},"close":{"kind":"native-close","expect":"done"}}},
+    "menu": {"routes": {
+      "theme":{"kind":"open","label":"画布","role":"Hyperlink","siblings":["稿件","画布","装订"],"expect":"theme"},
+      "general":{"kind":"hover","label":"装订","role":"Hyperlink","siblings":["稿件","画布","装订"],"expect":"general"}
+    }},
+    "theme":{"routes":{"appearance":{"kind":"reversible-choice","restore":"回到原始底色并复核","expect":"main"}}},
+    "general":{"routes":{"basic":{"kind":"open","role":"Hyperlink","label":"纸型","siblings":["纸型","页边","折痕","封底"],"expect":"basic"}}},
+    "basic":{"routes":{}},"done":{"routes":{}}
+  }
+}

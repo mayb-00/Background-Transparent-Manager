@@ -56,7 +56,6 @@
 !/tools/workflow.py
 !/docs/workflow.md
 !/docs/ui-research.md
-!/docs/douyin-ui-map.json
 !/tools/ui_route.py
 !/tests/test_ui_route.py
 !/docs/field-guide.md
@@ -109,6 +108,7 @@
 !/samples/
 /samples/*
 !/samples/example.json
+!/samples/ui-map.json
 !/tools/publish.ps1
 !/tools/verify-package.ps1
 !/tools/check-recovery.ps1

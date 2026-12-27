@@ -1,9 +1,9 @@
-"""Offline review of a sanitized menu observation. No desktop, paths, input or dispatch."""
+"""Offline review of a sanitized menu observation. No desktop access or action dispatch."""
 import json
 from pathlib import Path
 import sys
 
-CARD = Path(__file__).resolve().parents[1] / 'docs' / 'douyin-ui-map.json'
+CARD = Path(__file__).resolve().parents[1] / 'samples' / 'ui-map.json'
 
 
 def unique(pairs):
@@ -12,8 +12,8 @@ def unique(pairs):
     return dict(pairs)
 
 
-def load_card():
-    card = json.loads(CARD.read_bytes(), object_pairs_hook=unique)
+def load_card(path=CARD):
+    card = json.loads(path.read_bytes(), object_pairs_hook=unique)
     if card['schema'] != 'btm-ui-map-1' or card['authority'] != 'observation-only':
         raise ValueError('invalid map')
     return card
@@ -64,11 +64,14 @@ def match(card, query):
 
 def main():
     try:
+        if sys.argv[1:] and (len(sys.argv) != 3 or sys.argv[1] != '--map'):
+            raise ValueError('invalid arguments')
+        card = load_card(Path(sys.argv[2]) if len(sys.argv) == 3 else CARD)
         raw = sys.stdin.buffer.read(16385)
         if len(raw) > 16384:
             raise ValueError('oversize')
-        answer = match(load_card(), json.loads(raw.decode('utf8'), object_pairs_hook=unique))
-    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        answer = match(card, json.loads(raw.decode('utf8'), object_pairs_hook=unique))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         print('{"state":"invalid","action_authorized":false}')
         return 2
     print(json.dumps(answer, sort_keys=True))

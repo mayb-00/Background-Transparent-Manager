@@ -12,7 +12,7 @@ API = runpy.run_path(str(TOOL))
 class MapReview(unittest.TestCase):
     def setUp(self):
         self.card = API['load_card']()
-        self.group = [['Hyperlink', label, True] for label in ('基本设置', '通知设置', '挂件设置', '关于抖音')]
+        self.group = [['Hyperlink', label, True] for label in ('纸型', '页边', '折痕', '封底')]
         self.query = dict(scope=self.card['scope'].copy(), page='general', route='basic', groups=[self.group])
 
     def state(self, **changes):
@@ -36,7 +36,7 @@ class MapReview(unittest.TestCase):
 
     def test_only_known_scope_and_complete_siblings(self):
         self.assertEqual(self.state(), 'candidate')
-        root = [[['Hyperlink', x, True] for x in ('默认首页设置', '深浅模式', '通用设置')]]
+        root = [[['Hyperlink', x, True] for x in ('稿件', '画布', '装订')]]
         for route in ('theme', 'general'):
             self.assertEqual(self.state(page='menu', route=route, groups=root), 'candidate')
         for k, v in [('version', '9'), ('locale', 'en'), ('dpi', 144.0), ('publisher', 'other')]:
@@ -67,6 +67,18 @@ class MapReview(unittest.TestCase):
         with patch.object(Path, 'read_bytes', return_value=b'{"schema":"btm-ui-map-1","authority":"execute"}'):
             with self.assertRaises(ValueError):
                 API['load_card']()
+
+    def test_explicit_card(self):
+        self.assertEqual(API['load_card'](API['CARD']), self.card)
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / 'fixture.json'
+            path.write_text('[]', encoding='utf8')
+            p = subprocess.run([sys.executable, '-I', str(TOOL), '--map', str(path)],
+                               input=b'{}', capture_output=True, timeout=10)
+            self.assertEqual(p.returncode, 2)
+            self.assertFalse(p.stderr)
+            self.assertEqual(json.loads(p.stdout), {'state':'invalid', 'action_authorized':False})
 
     def test_cli_no_echo(self):
         def invoke(raw):
