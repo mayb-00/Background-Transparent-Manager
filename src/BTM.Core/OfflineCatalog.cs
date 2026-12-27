@@ -7,7 +7,7 @@ namespace BTM.Core;
 
 public sealed record ImageStamp(string File, string Signer, string Digest);
 public sealed record OfflineProfile(string Id, string Name, string Folder, string Version, string EvidenceVersion,
-    string Guide, string MenuExit, string Residual, ImageStamp[] Images, string MapDigest, string StudyDigest, string ReviewedVersion)
+    string Guide, string MenuExit, string Residual, ImageStamp[] Images, string MapDigest, string StudyDigest, string ReviewedVersion, bool TrackLauncher = false)
 {
     [JsonIgnore] public bool Current => Version == ReviewedVersion;
 }
@@ -57,8 +57,8 @@ public sealed record OfflineCatalog(int Schema, OfflineProfile[] Profiles)
     }
 }
 
-public enum DeskAction { CloseWindow, RequestExit, FinishResidual }
-public sealed record DeskPin(int Id, long Created, string File, long Window);
+public enum DeskAction { CloseWindow, RequestExit, FinishResidual, FinishLauncher }
+public sealed record DeskPin(int Id, long Created, string File, long Window, uint WindowThread = 0);
 public sealed class DeskApproval
 {
     private readonly DeskPin[] snapshot;
@@ -106,15 +106,26 @@ public sealed class DeskApproval
             throw new InvalidOperationException();
         Validate(current);
     }
-    public void ConsumeMenu(DeskPin[] current, int owner, long handle)
+    public void ConsumeLauncher(DeskPin[] current, DeskPin launched, DeskPin closed, int parent)
+    {
+        BeginDispatch();
+        if (action != DeskAction.FinishLauncher || !profile.TrackLauncher || current.Length != 1 ||
+            current[0] != launched || launched.Window != 0 || launched.File != profile.Images[0].File ||
+            closed.File != launched.File || closed.Id == launched.Id || parent != launched.Id ||
+            closed.Created < launched.Created || closed.Window == 0) throw new InvalidOperationException();
+        Validate(current);
+    }
+    public void ConsumeMenu(DeskPin[] current, int owner, long handle, uint popupThread = 0, uint originalThread = 0)
     {
         BeginDispatch();
         if (action != DeskAction.RequestExit || handle == 0 || !snapshot.Any(p => p.Id == owner))
             throw new InvalidOperationException();
-        // Only an originally windowless process can gain the verified menu handle.
         var prior = snapshot.Single(p => p.Id == owner);
-        Validate(current.Select(p => p.Id == owner && prior.Window == 0 && p.Window == handle
-            ? p with { Window = 0 } : p).ToArray());
+        // A verified popup may temporarily lead Z-order. Never normalize a lost original window.
+        bool coexist = prior.Window != 0 && prior.Window != handle && prior.WindowThread != 0 &&
+            originalThread == prior.WindowThread && popupThread == originalThread;
+        Validate(current.Select(p => p.Id == owner && p.Window == handle && p.WindowThread == popupThread &&
+            (prior.Window == 0 || coexist) ? p with { Window = prior.Window, WindowThread = prior.WindowThread } : p).ToArray());
     }
     public static bool SameElement(int[]? id, int[]? parent, int[]? current, int[]? container) =>
         id is { Length: > 0 } && parent is { Length: > 0 } && current != null && container != null &&

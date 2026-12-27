@@ -49,9 +49,17 @@ internal static class NativeExit
                 !live.IsEnabled || live.IsOffscreen || live.IsPassword || live.BoundingRectangle.IsEmpty ||
                 Environment.TickCount64 >= deadline || GetForegroundWindow() != h ||
                 GetWindowThreadProcessId(h, out int owner) == 0 || owner != pid) throw new InvalidDataException();
-            if (oldWindow != 0 && (!IsWindowVisible(oldWindow) || GetWindowThreadProcessId(oldWindow, out int stillOwner) == 0 ||
-                stillOwner != pid)) throw new InvalidDataException();
-            approval.ConsumeMenu(now.Pins, pid, h.ToInt64());
+            uint originalThread = 0;
+            if (oldWindow != 0)
+            {
+                originalThread = GetWindowThreadProcessId(oldWindow, out int stillOwner);
+                if (originalThread == 0 || originalThread != row.Pins.Single(p => p.Id == pid).WindowThread ||
+                    stillOwner != pid || !IsWindowVisible(oldWindow)) throw new InvalidDataException();
+            }
+            uint popupThread = GetWindowThreadProcessId(h, out int popupOwner);
+            if (popupThread == 0 || popupOwner != pid || !IsWindowVisible(h) || GetForegroundWindow() != h)
+                throw new InvalidDataException();
+            approval.ConsumeMenu(now.Pins, pid, h.ToInt64(), popupThread, originalThread);
             ((InvokePattern)pattern).Invoke();
             return;
         }

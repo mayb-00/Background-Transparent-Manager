@@ -69,6 +69,40 @@ public class OfflineCatalogTests
         Assert.Throws<InvalidOperationException>(() => Grant(0).ConsumeMenu(menu, Only.Id, 91));
         Assert.Throws<InvalidOperationException>(() => Grant(0).ConsumeMenu(menu, 99, 90));
     }
+    [Fact] public void PopupMayLeadOnlyWithOriginalAliveOnSameThread()
+    {
+        static DeskApproval Grant()
+        {
+            var grant = new DeskApproval(Card, "root", DeskAction.RequestExit, [Only with { Window = 10, WindowThread = 3 }]);
+            grant.Claim(Card, "root", DeskAction.RequestExit);
+            return grant;
+        }
+        DeskPin[] pins = [Only with { Window = 20, WindowThread = 3 }];
+        Grant().ConsumeMenu(pins, Only.Id, 20, 3, 3);
+        Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(pins, Only.Id, 20, 3, 0));
+        Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(pins, Only.Id, 20, 3, 4));
+        Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(pins, Only.Id, 20, 4, 3));
+        Assert.Throws<InvalidOperationException>(() => Grant().ConsumeMenu(pins, Only.Id, 21, 3, 3));
+    }
+    [Fact] public void LauncherRequiresExplicitProfileAndOriginalDirectChild()
+    {
+        var root = new DeskPin(100, 1000, "main.exe", 0);
+        var child = new DeskPin(101, 1001, "main.exe", 44, 8);
+        void Finish(bool enabled, DeskPin closed, int parent, params DeskPin[] live)
+        {
+            var card = Card with { TrackLauncher = enabled };
+            var approval = new DeskApproval(card, "root", DeskAction.FinishLauncher, [root]);
+            approval.Claim(card, "root", DeskAction.FinishLauncher);
+            approval.ConsumeLauncher(live, root, closed, parent);
+        }
+        Finish(true, child, 100, root);
+        Assert.Throws<InvalidOperationException>(() => Finish(false, child, 100, root));
+        Assert.Throws<InvalidOperationException>(() => Finish(true, child, 99, root));
+        Assert.Throws<InvalidOperationException>(() => Finish(true, child, 100, root, child));
+        Assert.Throws<InvalidOperationException>(() => Finish(true, child, 100, root with { Created = 2000 }));
+        Assert.Throws<InvalidOperationException>(() => Finish(true, child with { Window = 0 }, 100, root));
+        Assert.Throws<InvalidOperationException>(() => Finish(true, child with { File = "helper.exe" }, 100, root));
+    }
     [Fact] public void ServiceOrChildAppearingAtFinalCheckBurnsGrant()
     {
         var ticket = New();

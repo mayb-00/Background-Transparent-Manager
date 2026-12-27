@@ -72,7 +72,7 @@ internal static class CatalogRuntime
     private static DeskPin Pin(Process p, string path, ImageStamp stamp)
     {
         if (p.HasExited || !Owner(p) || !path.Equals(p.MainModule?.FileName, Eq)) throw new InvalidDataException();
-        var pin = new DeskPin(p.Id, p.StartTime.ToUniversalTime().Ticks, stamp.File, WindowGate.Check(p).ToInt64());
+        var pin = new DeskPin(p.Id, p.StartTime.ToUniversalTime().Ticks, stamp.File, WindowGate.Check(p, out uint thread).ToInt64(), thread);
         if (p.HasExited) throw new InvalidDataException();
         return pin;
     }
@@ -155,7 +155,76 @@ internal static class CatalogRuntime
             if (result.Count != 0) throw new InvalidOperationException("检测到服务或子进程，保留。");
         }
     }
-    internal static async Task<string> Execute(DeskRow row, DeskAction action, DeskApproval approval)
+    // A launcher is never inferred from a host scan. Its handle lives only in the initiating desk.
+    internal sealed class Launcher : IDisposable
+    {
+        private readonly Process process;
+        private readonly DeskPin root;
+        private readonly string folder, id, digest;
+        private DeskPin? closed;
+        private int parent;
+        private bool spent;
+        private readonly long started = Environment.TickCount64;
+        internal Launcher(DeskRow row)
+        {
+            using var user = WindowsIdentity.GetCurrent();
+            if (!row.Current || !row.Profile.TrackLauncher || row.Root == null || row.Pins.Length != 0 ||
+                new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) throw new InvalidOperationException();
+            folder = row.Root; id = row.Profile.Id;
+            var image = row.Profile.Images[0];
+            digest = image.Digest;
+            string path = Path.Combine(folder, image.File);
+            using var file = File.OpenRead(path);
+            if (Refresh(row).Pins.Length != 0) throw new InvalidOperationException();
+            process = Process.Start(new ProcessStartInfo(path) { WorkingDirectory = folder, UseShellExecute = false })
+                ?? throw new InvalidOperationException();
+            try
+            {
+                _ = process.SafeHandle;
+                root = Pin(process, path, image);
+                if (root.Window != 0) throw new InvalidOperationException();
+            }
+            catch { process.Dispose(); throw; }
+        }
+        private bool Matches(DeskRow row) => !spent && row.Current && row.Profile.TrackLauncher &&
+            row.Profile.Id == id && row.Root == folder && row.Profile.Images[0].Digest == digest &&
+            Environment.TickCount64 - started < 3600000 && !process.HasExited && row.Pins.Contains(root);
+        internal void Observe(DeskRow row)
+        {
+            if (row.Profile.Id != id || spent) return;
+            if (!Matches(row) || closed != null && row.Pins.Length != 1) spent = true;
+        }
+        internal void NoteClose(DeskRow row, DeskPin child, int observedParent)
+        {
+            if (Matches(row) && child.Id != root.Id && observedParent == root.Id && child.File == root.File)
+            {
+                closed = child;
+                parent = observedParent;
+            }
+        }
+        internal bool Ready(DeskRow row) => closed != null && row.Pins.Length == 1 && Matches(row);
+        internal async Task Finish(DeskRow row, DeskApproval approval)
+        {
+            if (!Ready(row)) throw new InvalidOperationException();
+            spent = true;
+            var image = row.Profile.Images[0];
+            string path = Path.Combine(folder, root.File);
+            using var file = File.OpenRead(path);
+            CheckIndependent(process);
+            if (!Refresh(row).Pins.SequenceEqual(row.Pins)) throw new InvalidOperationException();
+            await Task.Delay(2000);
+            var live = Refresh(row);
+            CheckIndependent(process);
+            if (Pin(process, path, image) != root || !HasOnlyExpectedWindows(root.Id, 0) ||
+                StudyLibrary.Load(true).Any(pair => pair.Rule.Components.Any(c => Path.GetFileName(c.File).Equals(Path.GetFileName(path), Eq))))
+                throw new InvalidOperationException();
+            approval.ConsumeLauncher(live.Pins, root, closed!, parent);
+            process.Kill(false);
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
+        }
+        public void Dispose() { spent = true; process.Dispose(); }
+    }
+    internal static async Task<string> Execute(DeskRow row, DeskAction action, DeskApproval approval, Launcher? launcher)
     {
         approval.Claim(row.Profile, row.Root, action);
         using var user = WindowsIdentity.GetCurrent();
@@ -163,13 +232,18 @@ internal static class CatalogRuntime
         using var lease = new Mutex(false, @"Local\BTM.OfflineDesk", out bool first);
         if (!first) throw new InvalidOperationException("另一项操作未结束。");
         if (!row.Current || row.Root == null) throw new InvalidDataException();
-        if (action == DeskAction.RequestExit)
+        if (action == DeskAction.FinishLauncher)
+        {
+            if (launcher == null) throw new InvalidOperationException();
+            await launcher.Finish(row, approval);
+        }
+        else if (action == DeskAction.RequestExit)
         {
             try { await NativeExit.WaitForMenu(row, approval); }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 await Task.Delay(1200);
-                return "菜单回执不明，勿重复。" + await Recheck(row);
+                return "菜单未确认，请核对后自行退出。" + await Recheck(row);
             }
         }
         else
@@ -186,9 +260,11 @@ internal static class CatalogRuntime
             if (action == DeskAction.CloseWindow)
             {
                 approval.Consume(Refresh(row).Pins);
+                int parent = launcher == null ? 0 : ObservedParent.Read(p);
                 var window = (nint)pin.Window;
                 if (!Valid() || !HasOnlyExpectedWindows(pin.Id, window) || !IsWindowEnabled(window) || GetWindowThreadProcessId(window, out int pid) == 0 ||
                     pid != pin.Id || !PostMessage(window, 0x0010, 0, 0)) throw new InvalidOperationException("关闭请求未确认。请核查原窗口。");
+                launcher?.NoteClose(row, pin, parent);
             }
             else
             {
@@ -222,6 +298,20 @@ internal static class CatalogRuntime
         // Never dispatch twice. Process teardown may race the first read; settle before reobserving.
         await Task.Delay(1200);
         return await Recheck(row);
+    }
+    internal static async Task<string> FollowManualExit(DeskRow row)
+    {
+        long until = Environment.TickCount64 + 35000;
+        while (Environment.TickCount64 < until)
+        {
+            await Task.Delay(2000);
+            var next = Inspect(row.Profile);
+            if (!next.Current || next.Root != row.Root) continue;
+            if (next.Pins.Any(p => !row.Pins.Any(old => old.Id == p.Id && old.Created == p.Created)))
+                return "出现新实例，已停止观察，请刷新。";
+            if (next.Pins.Length == 0 || next.CanFinish) break;
+        }
+        return "自行退出复核：" + await Recheck(row);
     }
     internal static async Task<string> Recheck(DeskRow row)
     {
