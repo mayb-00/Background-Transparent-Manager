@@ -249,6 +249,39 @@ class Session:
         return dict(candidate(self._rows, observations), fingerprint=self._fingerprint)
 
 
+class Course:
+    """A single trusted host drives the probe. No commands, model-supplied parameters or retries."""
+    def __init__(self, probe):
+        self.probe = probe
+        self.session = probe.begin()
+        self.steps = []
+
+    def advance(self, state, event, *, observe=None, idle=None, confirmed=False):
+        request = self.session.request(state)
+        if request['terminal']:
+            return request
+        needs_receipt = event not in {'sample', 'window', 'gap'}
+        if (event not in Session.EVENTS[state] or
+                ((needs_receipt or observe is not None) and idle is not True) or
+                (needs_receipt and observe is None and confirmed is not True)):
+            return self.session.halt('blocked')
+        try:
+            if observe is not None and observe() is not True:
+                return self.session.halt('unconfirmed')
+            sample = self.probe.sample(event)
+            del sample['ms']
+            result = self.session.receive(request['nonce'], self.probe.fingerprint, sample)
+        except Exception:
+            self.session.halt('adapter-failed')
+            raise
+        self.steps.append(dict(tool=request['tool'], event=event, state=result['state'],
+                               reason=result['reason'], digest=result['digest'], count=len(sample['members'])))
+        return result
+
+    def export(self, edges):
+        return dict(self.session.export(edges), steps=[dict(item) for item in self.steps])
+
+
 def drive(history, observe, *, limit=32):
     """Host-supplied connector. One fresh observation per turn, never retry an uncertain dispatch."""
     require(type(limit) is int and 1 <= limit <= 128)

@@ -16,6 +16,8 @@ internal sealed class CatalogDesk : Form
     private readonly Button launch = new() { Text = "跟踪启动", AutoSize = true };
     private CatalogRuntime.Launcher? launcher;
     private CatalogRuntime.HomeWitness? witness;
+    private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
+    private CancellationTokenSource? observing;
     private bool busy;
     private DeskRow? Selected => list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as DeskRow : null;
     internal CatalogDesk()
@@ -27,7 +29,30 @@ internal sealed class CatalogDesk : Form
         list.BackColor = BackColor;
         var reload = new Button { Text = "刷新全部", AutoSize = true };
         commands.Controls.AddRange([reload, check, close, menu, follow, finish, launch]);
-        Controls.AddRange([list, notes, commands, status]);
+        observe.Dock = DockStyle.Bottom;
+        Controls.AddRange([list, notes, commands, observe, status]);
+        observe.Click += async (_, _) =>
+        {
+            if (observing != null) { observing.Cancel(); return; }
+            if (busy || Selected is not { Current: true } target || target.Pins.Length == 0) return;
+            var confirmedIdle = MessageBox.Show(this, "确认没有播放、下载、会议、编辑或同步等任务？请按说明自行退出，见微只跟随当前实例最多 90 秒，不会代答或强制结束。",
+                "用后跟随", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            if (!confirmedIdle) return;
+            using var source = new CancellationTokenSource();
+            observing = source;
+            busy = true; commands.Enabled = list.Enabled = false; observe.Text = "停止跟随";
+            string result;
+            try
+            {
+                var progress = new Progress<UseStep>(step => { if (observing == source) status.Text = Describe(step); });
+                result = Describe(await Task.Run(() => CatalogRuntime.Watch(target, confirmedIdle, progress, source.Token)));
+            }
+            catch (OperationCanceledException) { result = "已停止跟随，未操作应用。"; }
+            catch (Exception e) when (e is not OutOfMemoryException) { result = "观察异常，保留。"; }
+            finally { busy = false; observing = null; observe.Text = "用后跟随"; }
+            await Run(null);
+            status.Text = result;
+        };
         list.SelectedIndexChanged += (_, _) => ShowDetails();
         reload.Click += async (_, _) => await Run(null);
         check.Click += async (_, _) => await Run(null, true);
@@ -35,12 +60,23 @@ internal sealed class CatalogDesk : Form
         menu.Click += async (_, _) => await Run(DeskAction.RequestExit);
         follow.Click += async (_, _) => await Run(null, manual: true);
         finish.Click += async (_, _) => await Run(Selected is { } row && launcher?.Ready(row) == true
-            ? DeskAction.FinishLauncher : Selected?.TreeRoot != null ? DeskAction.FinishTreeRoot : DeskAction.FinishResidual);
+            ? DeskAction.FinishLauncher : ParentCandidate(Selected) != null ? DeskAction.FinishParent : Selected?.TreeRoot != null ? DeskAction.FinishTreeRoot : DeskAction.FinishResidual);
         launch.Click += async (_, _) => await Run(null, start: true);
         FormClosed += (_, _) => { launcher?.Dispose(); witness?.Dispose(); };
         Shown += async (_, _) => await Run(null);
         FormClosing += (_, e) => { if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
     }
+    private static DeskPin? ParentCandidate(DeskRow? row) => row?.Current == true ? row.Profile.Pair?.Select(row.Profile, row.Pins) : null;
+    private static string Describe(UseStep step) => step switch
+    {
+        UseStep.Watching => "正在跟随。请先保存并正常退出。",
+        UseStep.CheckTray => "仍有后台，请核对托盘、挂件和活动任务。",
+        UseStep.ReviewResidual => "还有专属组件候选。请先核对任务，另行确认，不自动处理。",
+        UseStep.Settling => "首次未见组件，等待独立复查。",
+        UseStep.Empty => "间隔两次均未见已知组件。",
+        UseStep.Expired => "跟随已到期，未确认退出。",
+        _ => "采样不全、实例或状态变化，停止跟随。"
+    };
     private void ShowDetails()
     {
         var row = Selected;
@@ -49,8 +85,9 @@ internal sealed class CatalogDesk : Form
         menu.Enabled = row?.Current == true && row.Pins.Length > 0 && row.Profile.MenuExit.Length > 0;
         follow.Enabled = row?.Current == true && row.Pins.Length > 0;
         bool tracked = row != null && launcher?.Ready(row) == true;
-        finish.Enabled = row?.CanFinish == true || tracked || row?.TreeRoot != null;
-        finish.Text = tracked ? "结束启动器…" : row?.TreeRoot != null ? "收尾后台组…" : "结束残留…";
+        observe.Enabled = observing != null || row?.Current == true && row.Pins.Length > 0;
+        finish.Enabled = ParentCandidate(row) != null || row?.CanFinish == true || tracked || row?.TreeRoot != null;
+        finish.Text = ParentCandidate(row) != null ? "分步收尾…" : tracked ? "结束启动器…" : row?.TreeRoot != null ? "收尾后台组…" : "结束残留…";
         launch.Visible = row?.Profile.TrackLauncher == true;
         launch.Enabled = row?.Current == true && row.Pins.Length == 0;
         notes.Text = row == null ? "只检查已适配路径；未知、共享或版本变化时保留。选择一行查看详情。" :
@@ -81,6 +118,7 @@ internal sealed class CatalogDesk : Form
                 var approval = new DeskApproval(target.Profile, target.Root!, action.Value, target.Pins);
                 var detail = action switch
                 {
+                    DeskAction.FinishParent => $"确认已经从原生菜单退出且没有活动任务。仅强制结束 {target.Profile.Pair!.Parent}（实例 {ParentCandidate(target)!.Id}），可能中断任务，不能撤销。报告进程仅观察，其余组件需另行确认。",
                     DeskAction.FinishTreeRoot => $"已识别 {target.Pins.Length} 个后台实例。请先从托盘正常退出，确认无待保存、上传或同步任务。仅强制结束根组件 {Path.GetFileName(target.TreeRoot!.File)}（实例 {target.TreeRoot.Id}），可能中断云服务并丢失数据。其余组件只观察。",
                     DeskAction.FinishLauncher => $"将强制结束本次启动器（实例 {target.Pins.Single().Id}）。无法撤销，可能中断任务。",
                     DeskAction.FinishResidual => $"将强制结束 {target.Profile.Residual}（实例 {target.Pins.Single().Id}）。无法撤销，可能中断同步或丢失数据。",

@@ -96,6 +96,35 @@ class Episode:
             lock.unlink()
 
 
+def course_episode(root, episode, group, version, course, anchor):
+    """Trusted offline import. Anchor is an independently frozen digest of the complete export."""
+    import tempfile
+    if (digest(pack(course)) != anchor or course['schema'] != 'research-candidate-1' or
+            course['action_authorized'] is not False or course['review_required'] is not True or
+            course['graph']['authority'] != 'observation-only'):
+        raise ValueError('unreviewed')
+    result, steps = course['decision'], course['steps']
+    if (result['state'] != 'candidate' or result['action_authorized'] is not False or
+            not 2 <= len(steps) <= 126 or len(result['steps']) != len(steps) + 2 or
+            result['digest'] != steps[-1]['digest'] or len({s['digest'] for s in steps}) != len(steps) or
+            any(s['event'] != 'sample' or s['count'] != 0 for s in steps[-2:])):
+        raise ValueError('sequence')
+    dest = Episode(root, episode, group, version, 'retrospective').file
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        draft = Episode(tmp, episode, group, version, 'retrospective')
+        for index, step in enumerate(steps, 2):
+            prior, current = result['steps'][index-1:index+1]
+            if (step['tool'] != prior['tool'] or any(step[k] != current[k] for k in ('state', 'reason', 'count')) or
+                    not re.fullmatch('[0-9a-f]{64}', step['digest'])):
+                raise ValueError('step')
+            draft.add(step['tool'], step['event'], step['state'], step['reason'], 'observed', current['tool'],
+                      'ref-' + step['digest'][:48], scope='none', count=step['count'])
+        read(draft.file)
+        os.link(draft.file, dest)  # Same volume, publish without replacing a previous episode.
+    return dict(anchor=anchor, episode_digest=digest(dest.read_bytes()), steps=len(steps),
+                training='hold', review_required=True, action_authorized=False)
+
+
 def store_image(root, image, subject, masks, *, reviewed, contains_private, source, rights, origin):
     """Caller supplies only an inspected crop in memory. Never store an unredacted original."""
     from PIL import Image, ImageDraw

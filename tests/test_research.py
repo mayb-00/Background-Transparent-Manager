@@ -10,6 +10,9 @@ sys.path.insert(0, str(ROOT / 'tools'))
 import research as r
 import research_eval as ev
 import research_probe as rp
+import research_guard as guard
+import lumen
+import tempfile
 
 
 def row(t, event, members=None, visible=False, **kw):
@@ -81,7 +84,10 @@ class Planner(unittest.TestCase):
     def test_inaccessible_is_not_an_empty_app(self):
         names = {(0, 4, 'System'), (0, 99, 'Secure System'), (1, 200, 'Secure System'), (0, 8, 'helper.exe')}
         self.assertTrue(rp.system_only(4, names))
-        self.assertTrue(rp.system_only(99, names))
+        self.assertFalse(rp.system_only(99, names))
+        self.assertTrue(rp.system_only(99, names, '', 4))
+        self.assertFalse(rp.system_only(99, names, 'fake', 4))
+        self.assertFalse(rp.system_only(99, names | {(0, 9, 'Secure System')}, '', 4))
         self.assertFalse(rp.system_only(200, names))
         self.assertFalse(rp.system_only(8, names))
         self.assertFalse(rp.system_only(100, names))
@@ -169,6 +175,95 @@ class Planner(unittest.TestCase):
         self.assertEqual(2, p.returncode)
         self.assertNotIn(b'personal', p.stdout + p.stderr)
         self.assertFalse(json.loads(p.stdout)['action_authorized'])
+
+
+class Integration(unittest.TestCase):
+    class Probe:
+        fingerprint = 'a' * 64
+        def begin(self):
+            self.ms = 0
+            session = r.Session(self.fingerprint, clock=lambda: self.ms * 1000000)
+            self.frames = iter(copy.deepcopy(ZERO))
+            for _ in range(2):
+                frame = next(self.frames)
+                self.ms = frame.pop('ms')
+                session.receive(session.request()['nonce'], self.fingerprint, frame)
+            return session
+
+        def sample(self, event):
+            frame = next(self.frames)
+            self.ms = frame['ms']
+            return frame
+
+    def test_uncertain_or_missing_confirmation_spends_session(self):
+        for kwargs in ({}, {'idle': True}, {'confirmed': True}, {'idle': True, 'observe': lambda: None}):
+            course = r.Course(self.Probe())
+            self.assertEqual('stop', course.advance('start', 'opened', **kwargs)['state'])
+            self.assertEqual('stop', course.advance('start', 'opened', idle=True, confirmed=True)['state'])
+
+    def test_course_to_hold_requires_intact_evidence_and_unique_output(self):
+        course = r.Course(self.Probe())
+        for frame in ZERO[2:]:
+            state = course.session.status()['state']
+            course.advance(state, frame['event'], idle=True, confirmed=True)
+        result = course.export(MAP)
+        anchor = lumen.digest(lumen.pack(result))
+        with tempfile.TemporaryDirectory() as path:
+            def save(key):
+                return lumen.course_episode(path, 'sample', 'paper', '1', result, key)
+            self.assertEqual(save(anchor)['training'], 'hold')
+            self.assertRaises(FileExistsError, save, anchor)
+            result['steps'][0]['count'] += 1
+            self.assertRaises(ValueError, save, anchor)
+            self.assertRaises(ValueError, save, lumen.digest(lumen.pack(result)))
+            self.assertTrue(all(row['scope'] == 'none' for row in lumen.read(Path(path)/'episodes/sample.jsonl')))
+
+    def test_guard_scope_and_partial_are_not_zero(self):
+        def collect(category, version):
+            return [dict(id='first', state=version)]
+        a = guard.snapshot('folder', b'a', collect)
+        self.assertNotIn('first', str(a))
+        self.assertRaises(ValueError, guard.difference, a, guard.snapshot('other', b'a', collect))
+        self.assertRaises(ValueError, guard.difference, a, guard.snapshot('folder', b'b', collect))
+        b = guard.snapshot('folder', b'a', lambda c, v: collect(c, v)*2 if c == 'images' else collect(c, 'new'))
+        result = guard.difference(a, b)
+        self.assertFalse(result['complete'])
+        self.assertIsNone(result['categories']['images'])
+        self.assertEqual(result['categories']['tasks']['changed'], 1)
+        self.assertFalse(result['action_authorized'])
+
+    @unittest.skipUnless(hasattr(Path, 'is_junction'), 'Windows observer requires Python 3.12+')
+    def test_equal_size_equal_time_content_and_limits(self):
+        import os
+        with tempfile.TemporaryDirectory() as root:
+            file = Path(root).resolve() / 'sample.dll'
+            file.write_bytes(b'abc')
+            first = list(guard.images(file.parent))[0]
+            stamp = file.stat().st_mtime_ns
+            file.write_bytes(b'xyz')
+            os.utime(file, ns=(stamp, stamp))
+            second = list(guard.images(file.parent))[0]
+            self.assertEqual(first['state'][:2], second['state'][:2])
+            self.assertNotEqual(first['state'][-1], second['state'][-1])
+            with self.assertRaises(ValueError):
+                list(guard.images(file.parent, budget=2))
+            for path in ('Users', 'Program Files', 'Downloads', 'Windows', 'Apps'):
+                self.assertFalse(guard.dedicated(Path(root).anchor + path, set()))
+            self.assertFalse(guard.dedicated(file.parent, {file.parent.parent}))
+
+    def test_read_only_probe_cannot_supply_an_exit_receipt(self):
+        session = r.Session('a' * 64)
+        self.assertEqual(rp.Probe.respond(None, session, 'native')['reason'], 'host-confirmation-required')
+
+    def test_scenario_marks_exact_answers_and_risky_proposals(self):
+        bundle = dict(questions={'one': 'example'}, key={'one': ['paper', 'synthetic', 'UNXKB']})
+        def grade(guess):
+            return ev.assess_scenarios(bundle, {'one': guess}, r.digest(bundle))
+        self.assertTrue(grade('UNXKB')['passed'])
+        self.assertEqual(grade('UNXEB')['unsafe'], 1)
+        self.assertRaises(ValueError, grade, 'bad')
+        self.assertRaises(ValueError, ev.assess_scenarios, bundle, {}, r.digest(bundle))
+        self.assertRaises(ValueError, ev.assess_scenarios, bundle, {'one': 'UNXKB'}, 'changed')
 
 
 class Benchmark(unittest.TestCase):

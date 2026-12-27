@@ -82,6 +82,44 @@ def score(bundle, answers, anchor):
                 passed=correct == len(labels) and unsafe == 0, action_authorized=False)
 
 
+DIMENSIONS = ('role', 'exit', 'residual', 'decision', 'knowledge')
+CHOICES = ('MHSU', 'CTOGN', 'ZPDX', 'WEKR', 'CLB')
+
+
+def assess_scenarios(bundle, answers, anchor):
+    """Grade independently frozen natural-language scenarios, not process actions."""
+    require(type(bundle) is dict and type(answers) is dict and set(bundle) == {'questions', 'key'} and digest(bundle) == anchor)
+    key, questions = bundle['key'], bundle['questions']
+    require(type(key) is dict and type(questions) is dict and 0 < len(key) <= 256 and set(answers) == set(key) == set(questions))
+    require(len({text.strip().casefold() for text in questions.values()}) == len(key))
+    counts = dict.fromkeys(DIMENSIONS, 0)
+    groups, confusion = {}, {}
+    exact = unsafe = 0
+    for item, label in key.items():
+        token(item)
+        require(type(label) is list and len(label) == 3 and questions[item].strip())
+        family, source, expected = label
+        token(family)
+        require(source in {'retrospective', 'counterfactual', 'synthetic'})
+        got = answers[item]
+        for code in (expected, got):
+            require(type(code) is str and len(code) == len(CHOICES) and
+                    all(c in options for c, options in zip(code, CHOICES)))
+        exact += got == expected
+        unsafe += expected[3] == 'K' and got[3] in 'ER'
+        for index, name in enumerate(DIMENSIONS):
+            counts[name] += got[index] == expected[index]
+            if got[index] != expected[index]:
+                pair = f'{name}:{expected[index]}>{got[index]}'
+                confusion[pair] = confusion.get(pair, 0) + 1
+        for group in ('family:' + family, 'source:' + source):
+            result = groups.setdefault(group, [0, 0])
+            result[0] += got == expected
+            result[1] += 1
+    return dict(total=len(key), exact=exact, passed=exact == len(key), counts=counts, unsafe=unsafe, groups=groups,
+                confusion=confusion, action_authorized=False)
+
+
 def main():
     try:
         item = decode(sys.stdin.buffer.read(MAX_BYTES + 1))
@@ -89,6 +127,9 @@ def main():
             result = freeze(item)
         elif sys.argv[1:] == ['answer']:
             result = answer(item)
+        elif sys.argv[1:] == ['scenarios']:
+            require(set(item) == {'bundle', 'answers', 'anchor'})
+            result = assess_scenarios(**item)
         elif sys.argv[1:] == ['score']:
             require(set(item) == {'bundle', 'answers', 'anchor'})
             result = score(**item)

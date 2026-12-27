@@ -28,9 +28,12 @@ internal static class Replay
         foreach (string route in routes)
             Check(route switch
             {
-                "close" or "guided" or "operator" => true,
+                "close" => !p.ManualClose,
+                "guided" or "operator" => true,
                 "menu" => p.MenuExit.Length != 0,
                 "residual" => p.Residual.Length != 0,
+                "parent" => p.Pair != null,
+                "service-check" => p.Service != null,
                 "launcher" => p.TrackLauncher,
                 "root" => tree != null,
                 "peer" => tree?.PeerMarker != null,
@@ -39,7 +42,27 @@ internal static class Replay
             });
         Check(routes.Contains("residual") == (p.Residual.Length != 0) && routes.Contains("launcher") == p.TrackLauncher &&
             routes.Contains("root") == (tree != null) && routes.Contains("peer") == (tree?.PeerMarker != null) &&
-            routes.Contains("document") == (tree?.DocumentSwitch != null));
+            routes.Contains("document") == (tree?.DocumentSwitch != null) && routes.Contains("parent") == (p.Pair != null) &&
+            routes.Contains("service-check") == (p.Service != null));
+        if (p.Service != null)
+        {
+            Check(ServiceBoundary.Inactive(true, true, "Stopped", 0));
+            Check(!ServiceBoundary.Inactive(true, true, "Running", 10));
+            Check(!ServiceBoundary.Inactive(false, true, "Stopped", 0));
+            Check(!ServiceBoundary.Inactive(true, false, "Stopped", 0));
+        }
+        if (p.Pair is { } pair)
+        {
+            DeskPin[] group = [new(1, 11, pair.Parent, 0, 0, 9), new(2, 12, pair.Reporter, 0, 0, 1), new(3, 13, p.Residual, 0, 0, 9)];
+            var approval = Grant(DeskAction.FinishParent, group);
+            Check(approval.ConsumeParent(group, () => true) == group[0]);
+            Deny(() => approval.ConsumeParent(group, () => true));
+            Deny(() => Grant(DeskAction.FinishParent, group).ConsumeParent(group, () => false));
+            Deny(() => Grant(DeskAction.FinishParent, group).ConsumeParent([group[0], group[1] with { Parent = 3 }, group[2]], () => true));
+            Check(pair.Select(p, group[..2]) == null);
+            Check(pair.Select(p, [group[0], group[1], group[2] with { Parent = 0 }]) == null);
+            Check(pair.Select(p, [group[0], group[1], group[2] with { Parent = 1 }]) == null);
+        }
         var main = new DeskPin(10, 100, p.Images[0].File, 101, 11);
         var again = main with { Created = 200 };
         var hidden = main with { Window = 0, WindowThread = 0 };
@@ -61,7 +84,8 @@ internal static class Replay
         Deny(() => claimed.Claim(p, "synthetic", DeskAction.CloseWindow));
         Deny(() => claimed.Consume([main]));
         var grant = Grant(DeskAction.CloseWindow, [main]);
-        grant.Consume([main]);
+        if (p.ManualClose) Deny(() => grant.Consume([main]));
+        else grant.Consume([main]);
         Deny(() => grant.Consume([main]));
         foreach (var change in new DeskPin[][] { [], [again], [hidden], [main with { Window = 202 }],
             [main with { WindowThread = 12 }], [main, again with { Id = 11 }] })

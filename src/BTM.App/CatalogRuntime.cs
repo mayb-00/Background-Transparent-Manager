@@ -11,7 +11,7 @@ internal sealed record DeskRow(OfflineProfile Profile, string? Root, DeskPin[] P
 {
     internal int ExternalNames { get; init; }
     internal bool Current => Verified && Profile.Current;
-    internal DeskPin? Window => Current && Pins.Count(p => p.Window != 0) == 1 && Pins.Any(p => p.Window != 0 && p.File == Profile.Images[0].File)
+    internal DeskPin? Window => Current && !Profile.ManualClose && Pins.Count(p => p.Window != 0) == 1 && Pins.Any(p => p.Window != 0 && p.File == Profile.Images[0].File)
         ? Pins.Single(p => p.Window != 0) : null;
     internal CatalogRuntime.HomeWitness? Witness { get; init; }
     internal DeskPin? VerifiedRoot { get; init; }
@@ -92,6 +92,7 @@ internal static partial class CatalogRuntime
             var entry = profile.Images[0];
             Verify(root, entry);
             if (FileVersionInfo.GetVersionInfo(Path.Combine(root, entry.File)).FileVersion != profile.Version) throw new InvalidDataException();
+            if (!ServiceInactive(root, profile)) return new(profile, root, [], "系统服务在运行或身份不明，保留并单独复核", false);
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { entry.File };
             var pins = new List<DeskPin>();
             int externalNames = 0;
@@ -118,13 +119,14 @@ internal static partial class CatalogRuntime
                     if (!path.StartsWith(root + "\\", Eq)) continue;
                     var image = profile.Images.Single(i => Path.Combine(root, i.File).Equals(path, Eq));
                     if (seen.Add(image.File)) Verify(root, image);
-                    pins.Add(Pin(p, path, image, profile.Tree != null));
+                    pins.Add(Pin(p, path, image, profile.Tree != null || profile.Pair != null));
                 }
             }
             finally { foreach (var p in all) p.Dispose(); }
             string state = pins.Count == 0 ? "本次未见组件" : pins.Any(p => p.Window != 0) ? "有窗口，先正常退出" :
                 pins.Any(p => p.File == entry.File) ? "主程序仍在，核对托盘" : "仅见后台，需核对";
             var row = new DeskRow(profile, root, [.. pins], state, true) { ExternalNames = externalNames };
+            if (row.Current && profile.Pair?.Select(profile, row.Pins) != null) return row with { State = "已识别独立组件与报告进程，需分步确认" };
             if (row.Current && profile.Tree?.Select(row.Pins) is { } treeRoot)
                 row = Marked(treeRoot.Id, profile.Tree.Marker) ? row with { VerifiedRoot = treeRoot } :
                     row with { State = "需要原窗口在场记录，保留" };
@@ -248,7 +250,12 @@ internal static partial class CatalogRuntime
         using var lease = new Mutex(false, @"Local\BTM.OfflineDesk", out bool first);
         if (!first) throw new InvalidOperationException("另一项操作未结束。");
         if (!row.Current || row.Root == null) throw new InvalidDataException();
-        if (action == DeskAction.FinishTreeRoot)
+        if (action == DeskAction.FinishParent)
+        {
+            await FinishParent(row, approval);
+            await Task.Delay(3500);
+        }
+        else if (action == DeskAction.FinishTreeRoot)
         {
             await FinishTreeRoot(row, approval);
             await Task.Delay(3500);
@@ -276,7 +283,7 @@ internal static partial class CatalogRuntime
             var image = row.Profile.Images.Single(i => i.File == pin.File);
             var path = Path.Combine(row.Root, pin.File);
             using var stableFile = File.OpenRead(path);
-            bool Valid() => Pin(p, path, image, row.Profile.Tree != null) == pin;
+            bool Valid() => Pin(p, path, image, row.Profile.Tree != null || row.Profile.Pair != null) == pin;
             if (!Valid()) throw new InvalidDataException();
             if (action == DeskAction.CloseWindow)
             {

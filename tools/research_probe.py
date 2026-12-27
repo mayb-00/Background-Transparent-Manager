@@ -30,13 +30,16 @@ def identity(path):
     return json.loads(output.stdout.decode('utf-8-sig'))
 
 
-def system_only(pid, system_rows):
-    # Independent WTS evidence for the kernel pseudo-processes without Win32 image paths.
-    return (0, pid, {0: '', 4: 'System'}.get(pid, 'Secure System')) in system_rows
+def system_only(pid, system_rows, name=None, parent=None):
+    # The secure kernel has no stable PID. Require both WTS uniqueness and the kernel parent.
+    if pid in (0, 4):
+        return (0, pid, {0: '', 4: 'System'}[pid]) in system_rows
+    return (pid > 4 and name == '' and parent == 4 and
+            [p for s, p, n in system_rows if s == 0 and n == 'Secure System'] == [pid])
 
 
 class Probe:
-    def __init__(self, entry, expected):
+    def __init__(self, entry, expected, *, main_images=None):
         entry = Path(entry)
         research.require(os.name == 'nt' and entry.is_absolute() and not entry.drive.startswith('\\') and
                          entry.suffix.lower() == '.exe' and entry.resolve(strict=True) == entry and
@@ -44,7 +47,15 @@ class Probe:
         self.entry, self.root = entry, entry.parent
         self.origin = identity(entry)
         research.require(self.origin['issuer'] and self.origin['hash'] == expected.upper())
-        self.fingerprint = research.digest([str(entry), self.origin])
+        self.mains = {}
+        for path, stamp in (main_images or {}).items():
+            path = Path(path)
+            research.require(path != entry and path.is_relative_to(self.root) and path.resolve(strict=True) == path
+                             and '..' not in path.parts and path.suffix.lower() == '.exe' and path.is_file())
+            verified = identity(path)
+            research.require(verified['issuer'] == self.origin['issuer'] and verified['hash'] == stamp.upper())
+            self.mains[path] = verified
+        self.fingerprint = research.digest([str(entry), self.origin, sorted((str(p), v) for p, v in self.mains.items())])
         self.key = secrets.token_bytes(32)
         self.start = time.monotonic_ns()
 
@@ -56,6 +67,8 @@ class Probe:
         return session
 
     def respond(self, session, event, *, proposal=None):
+        if event not in {'baseline', 'sample', 'window', 'gap'}:
+            return session.halt('host-confirmation-required')
         request = session.request(proposal)
         if request['terminal']:
             return request
@@ -87,7 +100,7 @@ class Probe:
         for proc in psutil.process_iter(['name', 'exe']):
             file = proc.info['exe']
             if not file:
-                if not system_only(proc.pid, system_rows):
+                if not system_only(proc.pid, system_rows, proc.info['name'], proc.ppid()):
                     complete = False
                 continue
             path = Path(file)
@@ -101,7 +114,7 @@ class Probe:
                 elif proc.username() != me or win32ts.ProcessIdToSessionId(proc.pid) != session:
                     role = 'shared'
                 else:
-                    role = 'main' if path == self.entry else 'helper'
+                    role = 'main' if path == self.entry or path in self.mains else 'helper'
                 pins[proc.pid] = (path, proc.create_time(), role)
             except psutil.Error:
                 complete = False
@@ -115,11 +128,12 @@ class Probe:
 
     def sample(self, event):
         first, visible, ok = self.rows()
-        files = {self.entry, *(pin[0] for pin in first.values())}
+        files = {self.entry, *self.mains, *(pin[0] for pin in first.values())}
         research.require(len(files) <= 24)
         for file in files:
             stamp = identity(file)
-            if stamp['issuer'] != self.origin['issuer'] or file == self.entry and stamp != self.origin:
+            if (stamp['issuer'] != self.origin['issuer'] or file == self.entry and stamp != self.origin or
+                    file in self.mains and stamp != self.mains[file]):
                 ok = False
         second, more, again = self.rows()
         members = {}

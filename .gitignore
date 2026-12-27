@@ -117,6 +117,7 @@
 !/tools/catalog/EditionWriter.cs
 !/tools/research.py
 !/tools/research_probe.py
+!/tools/research_guard.py
 !/tools/research_eval.py
 !/tests/test_research.py
 !/docs/research-engine.md
