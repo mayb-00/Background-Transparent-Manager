@@ -17,6 +17,7 @@ internal sealed class CatalogDesk : Form
     private CatalogRuntime.Launcher? launcher;
     private CatalogRuntime.HomeWitness? witness;
     private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
+    private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
     private readonly Button activity = new() { Text = "核对先存任务", AutoSize = true };
     private readonly Button continuous = new() { Text = "连续复查", AutoSize = true };
     private bool policyRunning, closeAfterPolicy;
@@ -54,7 +55,24 @@ internal sealed class CatalogDesk : Form
             quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
-        commands.Controls.AddRange([reload, check, close, menu, follow, finish, launch]);
+        commands.Controls.AddRange([reload, check, protect, close, menu, follow, finish, launch]);
+        protect.Click += (_, _) =>
+        {
+            if (busy || Selected is not { Current: true } row) return;
+            var before = CatalogKeep.Read(row.Profile);
+            if (!before.Readable) { ShowDetails(); return; }
+            var question = before.Blocked ? "解除离线适配保护？不会执行任何操作，后续处置仍须单独确认。" :
+                "始终保留此应用？本用户的见微离线适配窗口将不再请求关窗、菜单退出或结束残留。重开见微仍生效。不改变应用自身行为。";
+            if (MessageBox.Show(this, row.Profile.Name + " · " + row.Profile.Version + "\n" + question,
+                    "应用保护", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            try
+            {
+                CatalogKeep.Toggle(row, before);
+                status.Text = before.Blocked ? "已解除，未执行处置。" : "已保存保护。可在此解除。";
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { status.Text = "保护状态未确认，请重新核验。"; }
+            ShowDetails();
+        };
         observe.Dock = DockStyle.Bottom;
         Controls.AddRange([list, notes, commands, observe, status]);
         observe.Click += async (_, _) =>
@@ -199,6 +217,15 @@ internal sealed class CatalogDesk : Form
         continuous.Enabled = row?.Current == true && row.Pins.Length == 0;
         quiet.Enabled = row?.Current == true && row.Pins.Length is > 0 and <= 60;
         check.Enabled = row?.Current == true;
+        var mark = row == null ? null : CatalogKeep.Read(row.Profile);
+        protect.Enabled = row?.Current == true && mark?.Readable == true;
+        protect.Text = mark switch
+        {
+            { Readable: false } => "保护待核验",
+            { ChangedVersion: true } => "档案已变 · 解除保护…",
+            { Blocked: true } => "解除保护…",
+            _ => "始终保留…"
+        };
         close.Enabled = row?.Window != null;
         menu.Enabled = row?.Current == true && row.Pins.Length > 0 && row.Profile.MenuExit.Length > 0;
         follow.Enabled = row?.Current == true && row.Pins.Length > 0;
@@ -206,6 +233,7 @@ internal sealed class CatalogDesk : Form
         observe.Enabled = observing != null || row?.Current == true && row.Pins.Length > 0;
         finish.Enabled = ParentCandidate(row) != null || row?.CanFinish == true || tracked || row?.TreeRoot != null;
         finish.Text = ParentCandidate(row) != null ? "分步收尾…" : tracked ? "结束启动器…" : row?.TreeRoot != null ? "收尾后台组…" : "结束残留…";
+        if (mark?.Blocked == true) close.Enabled = menu.Enabled = finish.Enabled = follow.Enabled = false;
         launch.Visible = row?.Profile.TrackLauncher == true;
         launch.Enabled = row?.Current == true && row.Pins.Length == 0;
         notes.Text = row == null ? "只检查已适配路径；未知、共享或版本变化时保留。选择一行查看详情。" :
@@ -233,7 +261,8 @@ internal sealed class CatalogDesk : Form
             }
             if (action != null)
             {
-                var target = row!;
+                var target = row! with { Protection = CatalogKeep.Read(row!.Profile) };
+                CatalogKeep.RequireUnchanged(target);
                 var approval = new DeskApproval(target.Profile, target.Root!, action.Value, target.Pins);
                 var detail = action switch
                 {

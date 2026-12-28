@@ -10,6 +10,7 @@ namespace BTM.App;
 internal sealed record DeskRow(OfflineProfile Profile, string? Root, DeskPin[] Pins, string State, bool Verified)
 {
     internal int ExternalNames { get; init; }
+    internal KeepMark? Protection { get; init; }
     internal bool Current => Verified && Profile.Current;
     internal DeskPin? Window => Current && !Profile.ManualClose && Pins.Count(p => p.Window != 0) == 1 && Pins.Any(p => p.Window != 0 && p.File == Profile.Images[0].File)
         ? Pins.Single(p => p.Window != 0) : null;
@@ -269,8 +270,9 @@ internal static partial class CatalogRuntime
         approval.Claim(row.Profile, row.Root, action);
         using var user = WindowsIdentity.GetCurrent();
         if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) throw new InvalidOperationException("请使用普通权限。");
-        using var lease = new Mutex(false, @"Local\BTM.OfflineDesk", out bool first);
+        using var lease = new Mutex(false, CatalogKeep.Lease, out bool first);
         if (!first) throw new InvalidOperationException("另一项操作未结束。");
+        CatalogKeep.RequireUnchanged(row);
         if (!row.Current || row.Root == null) throw new InvalidDataException();
         if (action == DeskAction.FinishParent)
         {

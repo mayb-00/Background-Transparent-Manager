@@ -45,6 +45,7 @@ internal static class AudioActivity
         // A stalled COM provider cannot keep a dispatch alive. A late result has no callback.
         var fact = Task.Run(() => Probe(ids)).WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
         if (fact.Protect) throw new InvalidOperationException(fact.Summary);
+        CatalogKeep.RequireUnchanged(row);
     }
 
     private static TaskEvidence Read(HashSet<int> ids)
