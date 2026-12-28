@@ -2,7 +2,7 @@ namespace BTM.Core;
 
 public enum TaskDomain { Audio, Playback, Download, Upload, Sync, Meeting, Edit, Export, Transfer }
 public enum TaskSignal { Unknown, Active, Paused, Finishing, Clear }
-public enum SignalSource { AudioSession, DownloadApi, Application }
+public enum SignalSource { AudioSession, DownloadApi, Application, MediaClock }
 public enum ActivityState { Unknown, Active, IdleConfirmed, BackgroundRequired, Settling, Conflict }
 
 // The caller owns identity checks. A new session means a new cohort, even for a reused PID.
@@ -50,6 +50,7 @@ public sealed record ActivityReview(ActivityState State, string Reason)
     {
         SignalSource.AudioSession => f.Domain == TaskDomain.Audio && f.Signal is TaskSignal.Active or TaskSignal.Unknown,
         SignalSource.DownloadApi => f.Domain == TaskDomain.Download && f.Signal != TaskSignal.Clear,
+        SignalSource.MediaClock => f.Domain == TaskDomain.Playback && f.Signal != TaskSignal.Clear,
         SignalSource.Application => true,
         _ => false
     };
