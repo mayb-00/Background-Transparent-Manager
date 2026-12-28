@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 
 namespace BTM.Core;
 
+public sealed record ClosePreference(string Page, string Route);
 public sealed record ImageStamp(string File, string Signer, string Digest);
 public sealed record OfflineProfile(string Id, string Name, string Folder, string Version, string EvidenceVersion,
     string Guide, string MenuExit, string Residual, ImageStamp[] Images, string MapDigest, string StudyDigest, string ReviewedVersion, bool TrackLauncher = false, BackgroundTree? Tree = null)
@@ -12,6 +13,13 @@ public sealed record OfflineProfile(string Id, string Name, string Folder, strin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ServiceBoundary? Service { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ExitPair? Pair { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ManualClose { get; init; }
+    private readonly ClosePreference? closePreference;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ClosePreference? ClosePreference
+    {
+        get => closePreference;
+        init => closePreference = value ?? throw new JsonException();
+    }
     private readonly string[]? taskChecks;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string[]? TaskChecks
@@ -37,11 +45,15 @@ public sealed record OfflineCatalog(int Schema, OfflineProfile[] Profiles)
         static bool Digest(string s) => s.Length == 64 && s.All(Uri.IsHexDigit);
         static bool Plain(string s) => s == s.Trim() && s.All(c => !char.IsControl(c) &&
             char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format);
-        if (book.Schema is not (1 or 2) || book.Profiles.Length is < 1 or > 64 || book.Profiles.Any(p => p == null) ||
+        if (book.Schema is not (1 or 2 or 3) || book.Profiles.Length is < 1 or > 64 || book.Profiles.Any(p => p == null) ||
             book.Profiles.DistinctBy(p => p.Id).Count() != book.Profiles.Length) throw new InvalidDataException();
-        bool withChecks = book.Schema == 2;
+        bool withChecks = book.Schema >= 2;
         foreach (var p in book.Profiles)
         {
+            if ((p.ClosePreference != null) != (book.Schema == 3)) throw new InvalidDataException();
+            if (p.ClosePreference is { } pref && ((pref.Page == "") != (pref.Route == "") ||
+                !Regex.IsMatch(pref.Page, @"\A[a-z0-9-]{0,48}\z") || !Plain(pref.Route) || pref.Route.Length > 120))
+                throw new InvalidDataException();
             if ((p.TaskChecks != null) != withChecks || p.TaskChecks != null && !TaskChecklist.Valid(p.TaskChecks))
                 throw new InvalidDataException();
             if (!Regex.IsMatch(p.Id, @"\A[a-z][a-z0-9-]{0,47}\z") || !Plain(p.Guide) || p.Guide.Length is < 1 or > 240 ||

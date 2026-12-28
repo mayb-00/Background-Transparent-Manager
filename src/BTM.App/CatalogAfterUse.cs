@@ -73,9 +73,9 @@ internal static partial class CatalogRuntime
         }
     }
 
-    internal static async Task<UseStep> Watch(DeskRow row, bool? confirmedIdle, IProgress<UseStep> progress, CancellationToken token)
+    internal static async Task<UseStep> Watch(DeskRow row, IProgress<UseStep> progress, CancellationToken token)
     {
-        if (!row.Current || row.Root == null || confirmedIdle != true) return UseStep.Retain;
+        if (!row.Current || row.Root == null) return UseStep.Retain;
         var watch = new UseWatch(row.Profile, row.Pins);
         long start = Environment.TickCount64;
         while (true)
@@ -83,7 +83,7 @@ internal static partial class CatalogRuntime
             token.ThrowIfCancellationRequested();
             var next = Inspect(row.Profile);
             token.ThrowIfCancellationRequested();
-            var step = watch.Observe(Environment.TickCount64 - start, next.Current && next.Root == row.Root ? next.Pins : null, confirmedIdle);
+            var step = watch.FollowUser(Environment.TickCount64 - start, next.Current && next.Root == row.Root ? next.Pins : null);
             progress.Report(step);
             if (step is not (UseStep.Watching or UseStep.CheckTray or UseStep.Settling)) return step;
             await Task.Delay(step == UseStep.Settling ? 5100 : 2200, token);

@@ -74,6 +74,7 @@ internal sealed class Review
             }
         }
         Require(reached.Count == pages.EnumerateObject().Count());
+        if (p.ClosePreference is { Page.Length: > 0 } pref) Require(reached.Contains(pref.Page));
         return reached.Count;
     }
     internal byte[] Check(string root)
@@ -89,7 +90,7 @@ internal sealed class Review
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 8
         })!;
         var entries = register.Entries;
-        Require(register.Schema is 1 or 2 && entries.Length is > 0 and <= 64 && entries.All(e => e != null) &&
+        Require(register.Schema is 1 or 2 or 3 && entries.Length is > 0 and <= 64 && entries.All(e => e != null) &&
             entries.DistinctBy(e => e.Id).Count() == entries.Length);
         Stage = "inventory";
         var files = Directory.GetFiles(profiles).Where(path => Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
@@ -102,10 +103,15 @@ internal sealed class Review
             Index++;
             Stage = "profile";
             var raw = Read(path, 262144);
-            var prefix = register.Schema == 1 ? "{\"Schema\":1,\"Profiles\":["u8 : "{\"Schema\":2,\"Profiles\":["u8;
+            var prefix = register.Schema switch
+            {
+                1 => "{\"Schema\":1,\"Profiles\":["u8,
+                2 => "{\"Schema\":2,\"Profiles\":["u8,
+                _ => "{\"Schema\":3,\"Profiles\":["u8
+            };
             var p = OfflineCatalog.Decode([.. prefix, .. raw, .. "]}"u8]).Profiles.Single();
             Require(Path.GetFileName(path) == p.Id + ".json" && p.Current);
-            Require((register.Schema == 2) == (p.TaskChecks != null));
+            Require((register.Schema >= 2) == (p.TaskChecks != null));
             var entry = entries.Single(e => e.Id == p.Id);
             Require(entry.Version == p.Version && entry.Digest == Digest(raw));
             Stage = "reports";

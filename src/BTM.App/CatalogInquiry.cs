@@ -12,7 +12,7 @@ internal static class CatalogInquiry
         try
         {
             var catalog = CatalogRuntime.Load();
-            if (catalog.Schema != 2) throw new InvalidDataException();
+            if (catalog.Schema is not (2 or 3)) throw new InvalidDataException();
             var profile = catalog.Profiles.Single(p => p.Id == id);
             InquiryHistory? history = null;
             if (replay)

@@ -17,6 +17,7 @@ internal sealed class CatalogDesk : Form
     private CatalogRuntime.Launcher? launcher;
     private CatalogRuntime.HomeWitness? witness;
     private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
+    private readonly Button preferences = new() { Text = "关闭按钮行为…", AutoSize = true };
     private readonly Button checklist = new() { Text = "任务清单", AutoSize = true };
     private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
     private readonly Button activity = new() { Text = "核对先存任务", AutoSize = true };
@@ -56,7 +57,9 @@ internal sealed class CatalogDesk : Form
             quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
-        commands.Controls.AddRange([reload, check, checklist, protect, close, menu, follow, finish, launch]);
+        commands.Controls.AddRange([preferences, reload, check, checklist, protect, close, menu, follow, finish, launch]);
+        preferences.Click += (_, _) => ShowPreference();
+        list.ItemActivate += (_, _) => ShowPreference();
         checklist.Click += (_, _) =>
         {
             if (busy || Selected is not { } row) return;
@@ -87,9 +90,7 @@ internal sealed class CatalogDesk : Form
         {
             if (observing != null) { observing.Cancel(); return; }
             if (busy || Selected is not { Current: true } target || target.Pins.Length == 0) return;
-            var confirmedIdle = MessageBox.Show(this, TaskChecklist.Describe(target.Profile.TaskChecks) + "\n\n确认没有播放、下载、会议、编辑或同步等任务？请按说明自行退出，见微只跟随当前实例最多 90 秒，不会代答或强制结束。",
-                "用后跟随", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
-            if (!confirmedIdle) return;
+            status.Text = "只读跟随当前实例，最多 90 秒。请在原应用中自行操作，见微不会代为退出。";
             using var source = new CancellationTokenSource();
             observing = source;
             busy = true; commands.Enabled = list.Enabled = false; observe.Text = "停止跟随";
@@ -97,7 +98,7 @@ internal sealed class CatalogDesk : Form
             try
             {
                 var progress = new Progress<UseStep>(step => { if (observing == source) status.Text = Describe(step); });
-                result = Describe(await Task.Run(() => CatalogRuntime.Watch(target, confirmedIdle, progress, source.Token)));
+                result = Describe(await Task.Run(() => CatalogRuntime.Watch(target, progress, source.Token)));
             }
             catch (OperationCanceledException) { result = "已停止跟随，未操作应用。"; }
             catch (Exception e) when (e is not OutOfMemoryException) { result = "观察异常，保留。"; }
@@ -196,7 +197,7 @@ internal sealed class CatalogDesk : Form
     private static DeskPin? ParentCandidate(DeskRow? row) => row?.Current == true ? row.Profile.Pair?.Select(row.Profile, row.Pins) : null;
     private static string Describe(UseStep step) => step switch
     {
-        UseStep.Watching => "正在跟随。请先保存并正常退出。",
+        UseStep.Watching => "只读跟随中。请在原应用中自行操作，见微不会代为退出。",
         UseStep.CheckTray => "仍有后台，请核对托盘、挂件和活动任务。",
         UseStep.ReviewResidual => "还有专属组件候选。请先核对任务，另行确认，不自动处理。",
         UseStep.Settling => "首次未见组件，等待独立复查。",
@@ -219,10 +220,23 @@ internal sealed class CatalogDesk : Form
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return new(LoginSignal.Unknown, 0); }
     }
+    private void ShowPreference()
+    {
+        if (busy || Selected is not { } row) return;
+        var profile = row.Profile;
+        string route = profile.Current && profile.ClosePreference is { Route.Length: > 0 } hint
+            ? "在原应用中核对或调整：\n" + hint.Route
+            : "此档案尚未确认关闭选项的位置。请在原应用中核对。";
+        MessageBox.Show(this, "应用原生设置  ·  当前值未读取\n\n" + route +
+            "\n\n路径来自适配记录（" + profile.ReviewedVersion + "），不代表当前安装版本或设置。" +
+            "\n\n见微策略  ·  尊重应用原有行为\n如果 × 只是收起到托盘，见微不会把它当作退出。此页不会修改设置或启动应用。",
+            profile.Name + " · 关闭按钮行为", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    }
+
     private void ShowDetails()
     {
         var row = Selected;
-        checklist.Enabled = verify.Enabled = row != null;
+        preferences.Enabled = checklist.Enabled = verify.Enabled = row != null;
         activity.Enabled = row?.Current == true && row.Pins.Length > 0;
         continuous.Enabled = row?.Current == true && row.Pins.Length == 0;
         quiet.Enabled = row?.Current == true && row.Pins.Length is > 0 and <= 60;

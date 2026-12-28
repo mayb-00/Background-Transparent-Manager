@@ -41,11 +41,16 @@ public sealed class UseWatch
         previous = [.. initial];
         if (DeskReview.Follow(profile, initial, initial) == ManualStep.Stop) state = UseStep.Retain;
     }
-    public UseStep Observe(long ms, DeskPin[]? pins, bool? idle)
+    public UseStep Observe(long ms, DeskPin[]? pins, bool? idle) => Advance(ms, pins, idle == true);
+
+    // No operation follows this observation. In particular, do not assert that the user has no active work.
+    public UseStep FollowUser(long ms, DeskPin[]? pins) => Advance(ms, pins, true);
+
+    private UseStep Advance(long ms, DeskPin[]? pins, bool allowObservation)
     {
         if (state is UseStep.Empty or UseStep.Retain or UseStep.Expired or UseStep.ReviewResidual) return state;
         if (ms >= 90000) return state = UseStep.Expired;
-        if (ms < 0 || ms < last || idle != true || pins == null || DeskReview.Compare(previous, pins, pins, 5000) is DeskOutcome.Incomplete or DeskOutcome.Changed)
+        if (ms < 0 || ms < last || !allowObservation || pins == null || DeskReview.Compare(previous, pins, pins, 5000) is DeskOutcome.Incomplete or DeskOutcome.Changed)
             return state = UseStep.Retain;
         last = ms;
         previous = [.. pins];

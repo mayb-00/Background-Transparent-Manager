@@ -7,6 +7,19 @@ public class ExitStudyTests
         new[] { "main.exe", "parent.exe", "child.exe", "peer.exe" }.Select(s => new ImageStamp(s, "Signed", new string('A', 64))).ToArray(),
         new string('A', 64), new string('A', 64), "1") { Pair = new("parent.exe", "child.exe") };
     private static readonly DeskPin[] Group = [new(10, 100, "parent.exe", 0, 0, 9), new(11, 110, "child.exe", 0, 0, 10), new(12, 105, "peer.exe", 0, 0, 9)];
+    [Fact] public void PassiveFollowDoesNotRequireOrSupplyAnIdleStatement()
+    {
+        var observer = new UseWatch(P, [Main]);
+        Assert.Equal(UseStep.Watching, observer.FollowUser(0, [Main]));
+        Assert.Equal(UseStep.CheckTray, observer.FollowUser(100, [Main with { Window = 0, WindowThread = 0 }]));
+        Assert.Equal(UseStep.Settling, observer.FollowUser(200, []));
+        Assert.Equal(UseStep.Retain, observer.FollowUser(300, [Main with { Created = 45 }]));
+        Assert.Equal(UseStep.Retain, observer.FollowUser(6000, []));
+        var another = new UseWatch(P, [Main]);
+        Assert.Equal(UseStep.Settling, another.FollowUser(1, []));
+        Assert.Equal(UseStep.Empty, another.FollowUser(5001, []));
+    }
+
     private static readonly DeskPin Main = new(1, 1, "main.exe", 5, 6);
 
     [Fact]

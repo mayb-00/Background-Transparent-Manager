@@ -113,6 +113,32 @@ class CatalogReview(unittest.TestCase):
         profile = edition['Profiles'][0]
         self.assertEqual(profile['TaskChecks'], self.card['TaskChecks'])
 
+    def test_close_preference_requires_reviewed_page_and_generation(self):
+        self.book['Schema'] = 3
+        self.card['TaskChecks'] = ['Playback']
+        self.refresh()
+        self.reject('profile')
+        for item in (None, {}, dict(Page='', Route='Settings'), dict(Page='main', Route=''),
+                     dict(Page='main', Route='one\ntwo'), dict(Page='main', Route='route', Selected=True)):
+            self.card['ClosePreference'] = item
+            self.refresh()
+            self.reject('profile')
+        self.card['ClosePreference'] = dict(Page='not-in-map', Route='Settings')
+        self.refresh()
+        self.reject('map')
+        self.card['ClosePreference'] = dict(Page='', Route='')
+        self.refresh()
+        self.assertEqual(self.invoke(True).returncode, 0)
+        self.book['Schema'] = 2
+        self.refresh()
+        self.reject('profile')
+        self.book['Schema'] = 3
+        self.card['ClosePreference'] = dict(Page='main', Route='Settings')
+        self.refresh()
+        self.assertEqual(self.invoke().returncode, 0)
+        row = json.loads((self.out / 'edition.json').read_bytes())['Profiles'][0]
+        self.assertEqual(row['ClosePreference'], self.card['ClosePreference'])
+
     def test_missing_extra_and_duplicate(self):
         self.profile.unlink()
         self.reject('inventory')
