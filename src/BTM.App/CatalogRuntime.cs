@@ -135,6 +135,27 @@ internal static partial class CatalogRuntime
         catch (Exception e) when (e is not OutOfMemoryException) { return new(profile, root, [], "版本、签名、实例或范围待复核", false); }
     }
     internal static DeskRow[] Scan() => Load().Profiles.Select(Inspect).ToArray();
+    internal static DeskRow[] Preview()
+    {
+        var profiles = Load().Profiles;
+        var hints = HintScan(profiles);
+        return profiles.Select(p => new DeskRow(p, null, [], hints[p.Id].Describe(), false)).ToArray();
+    }
+    internal static CatalogHints HintScan(OfflineProfile[] profiles)
+    {
+        var hints = new CatalogHints(profiles);
+        var processes = Process.GetProcesses();
+        try
+        {
+            foreach (var process in processes)
+            {
+                string? image = Image(process);
+                hints.Add(image, image == null ? process.ProcessName + ".exe" : null);
+            }
+        }
+        finally { foreach (var process in processes) process.Dispose(); }
+        return hints;
+    }
     internal static DeskRow Refresh(DeskRow old)
     {
         var next = Inspect(old.Profile);

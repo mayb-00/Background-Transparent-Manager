@@ -3,6 +3,7 @@ using BTM.Core;
 
 // Live, self-owned child processes; role, visibility and sampling time are synthetic.
 // No desktop interaction, process enumeration, system settings or forced shutdown.
+if (args is ["--login-trial"]) { await LoginTrial.Run(); return 0; }
 if (args is ["--fixture"]) return Fixture.Run();
 if (args is ["--verify-fixture-bytes"]) return SettingTrial.VerifyPipe();
 if (args is ["--setting-cycles"]) { await SettingTrial.Run(); return 0; }

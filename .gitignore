@@ -118,6 +118,9 @@
 !/tools/research.py
 !/tools/research_probe.py
 !/tools/research_guard.py
+!/tools/startup_study.py
+!/tests/test_startup_study.py
+!/docs/startup-study.md
 !/tools/research_eval.py
 !/tests/test_research.py
 !/docs/research-engine.md

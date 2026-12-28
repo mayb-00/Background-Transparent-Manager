@@ -20,14 +20,23 @@ internal sealed class CatalogDesk : Form
     private CancellationTokenSource? observing;
     private bool busy;
     private DeskRow? Selected => list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as DeskRow : null;
-    internal CatalogDesk()
+    private readonly Button verify = new() { Text = "核验选中", AutoSize = true };
+    private readonly bool quick;
+    internal CatalogDesk(bool quick = false)
     {
+        this.quick = quick;
         Text = "见微 · 离线适配与现存后台";
         Font = new Font("Microsoft YaHei UI", 10); BackColor = Color.FromArgb(249, 248, 242);
         StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(865, 510); Padding = new Padding(18);
         list.Columns.Add("应用", 200); list.Columns.Add("文件版本", 158); list.Columns.Add("实例", 58); list.Columns.Add("本次观察", 370);
         list.BackColor = BackColor;
         var reload = new Button { Text = "刷新全部", AutoSize = true };
+        if (quick)
+        {
+            reload.Text = "快速预览";
+            commands.Controls.Add(verify);
+            verify.Click += async (_, _) => await Run(null, single: true);
+        }
         commands.Controls.AddRange([reload, check, close, menu, follow, finish, launch]);
         observe.Dock = DockStyle.Bottom;
         Controls.AddRange([list, notes, commands, observe, status]);
@@ -50,7 +59,7 @@ internal sealed class CatalogDesk : Form
             catch (OperationCanceledException) { result = "已停止跟随，未操作应用。"; }
             catch (Exception e) when (e is not OutOfMemoryException) { result = "观察异常，保留。"; }
             finally { busy = false; observing = null; observe.Text = "用后跟随"; }
-            await Run(null);
+            await Run(null, single: quick);
             status.Text = result;
         };
         list.SelectedIndexChanged += (_, _) => ShowDetails();
@@ -77,9 +86,25 @@ internal sealed class CatalogDesk : Form
         UseStep.Expired => "跟随已到期，未确认退出。",
         _ => "采样不全、实例或状态变化，停止跟随。"
     };
+    private static LoginEvidence LoginHint(DeskRow row)
+    {
+        if (!row.Current || row.Root == null) return new(LoginSignal.Unknown, 0);
+        try
+        {
+            const string prefix = @"Software\Microsoft\Windows\CurrentVersion\";
+            using var run = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(prefix + "Run");
+            using var approved = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(prefix + @"Explorer\StartupApproved\Run");
+            var overlays = (approved?.GetValueNames() ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var values = (run?.GetValueNames() ?? []).Select(name =>
+                (run!.GetValue(name, null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "", overlays.Contains(name)));
+            return LoginEvidence.Inspect(row.Profile.Images.Select(i => Path.Combine(row.Root, i.File)), values);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return new(LoginSignal.Unknown, 0); }
+    }
     private void ShowDetails()
     {
         var row = Selected;
+        verify.Enabled = row != null;
         check.Enabled = row?.Current == true;
         close.Enabled = row?.Window != null;
         menu.Enabled = row?.Current == true && row.Pins.Length > 0 && row.Profile.MenuExit.Length > 0;
@@ -91,13 +116,14 @@ internal sealed class CatalogDesk : Form
         launch.Visible = row?.Profile.TrackLauncher == true;
         launch.Enabled = row?.Current == true && row.Pins.Length == 0;
         notes.Text = row == null ? "只检查已适配路径；未知、共享或版本变化时保留。选择一行查看详情。" :
-            (tracked ? "已核对本次启动器及已关闭的子窗口。仅在无任务时单独确认收尾。" : row.Profile.Guide) + "\n" + (row.ExternalNames > 0 ? $"另卷同名项已排除 {row.ExternalNames}  ·  " : "") + string.Join("  ·  ", row.Pins.GroupBy(p => Path.GetFileName(p.File)).Select(g => $"{g.Key} × {g.Count()}"));
+            (tracked ? "已核对本次启动器及已关闭的子窗口。仅在无任务时单独确认收尾。" : row.Profile.Guide) + "\n" + (row.Current ? LoginHint(row).Summary + "  ·  " : "") + (row.ExternalNames > 0 ? $"另卷同名项已排除 {row.ExternalNames}  ·  " : "") + string.Join("  ·  ", row.Pins.GroupBy(p => Path.GetFileName(p.File)).Select(g => $"{g.Key} × {g.Count()}"));
     }
-    private async Task Run(DeskAction? action, bool recheck = false, bool manual = false, bool start = false)
+    private async Task Run(DeskAction? action, bool recheck = false, bool manual = false, bool start = false, bool single = false)
     {
         if (busy) return;
         var row = Selected;
-        if ((action != null || recheck || manual || start) && row == null) return;
+        bool selectedOnly = quick && (single || action != null || recheck || manual || start);
+        if ((selectedOnly || action != null || recheck || manual || start) && row == null) return;
         busy = true; commands.Enabled = list.Enabled = false;
         try
         {
@@ -136,8 +162,19 @@ internal sealed class CatalogDesk : Form
                 result = await Task.Run(() => CatalogRuntime.FollowManualExit(row!));
             }
             if (recheck) result = await Task.Run(() => CatalogRuntime.Recheck(row!));
-            status.Text = "正在核验知识包、安装身份和现存实例…";
-            var entries = await Task.Run(CatalogRuntime.Scan);
+            if (quick && !selectedOnly) result = "仅供定位，不代表已退出或身份通过。请选择一项再点击「核验选中」。";
+            status.Text = quick && !selectedOnly ? "正在读取路径提示…" : "正在核验知识包、安装身份和现存实例…";
+            var entries = await Task.Run(() =>
+            {
+                if (!quick) return CatalogRuntime.Scan();
+                var preview = CatalogRuntime.Preview();
+                if (selectedOnly)
+                {
+                    int index = Array.FindIndex(preview, item => item.Profile.Id == row!.Profile.Id);
+                    preview[index] = CatalogRuntime.Inspect(preview[index].Profile);
+                }
+                return preview;
+            });
             list.Items.Clear();
             foreach (var entry in entries)
             {
@@ -148,7 +185,7 @@ internal sealed class CatalogDesk : Form
                         e = entry with { Witness = witness, State = witness.Document ? "已核对文档退出，检查后台组" : "已核对首页退出，检查后台组" };
                     else { witness.Dispose(); witness = null; }
                 }
-                if (witness == null && entry.Profile.Tree != null)
+                if (entry.Verified && witness == null && entry.Profile.Tree != null)
                 {
                     witness = await Task.Run(() => CatalogRuntime.HomeWitness.Capture(entry));
                     if (witness != null) e = entry with { State = witness.Document ? "已识别文档，请保存退出后刷新" : "已识别首页，请正常退出后刷新" };
@@ -169,15 +206,15 @@ internal sealed class CatalogDesk : Form
         }
         finally { busy = false; commands.Enabled = list.Enabled = true; ShowDetails(); }
     }
-    internal static int Report()
+    internal static int Report(bool preview = false)
     {
         using var output = new StreamWriter(Console.OpenStandardOutput());
         try
         {
-            var rows = CatalogRuntime.Scan();
+            var rows = preview ? CatalogRuntime.Preview() : CatalogRuntime.Scan();
             output.WriteLine(JsonSerializer.Serialize(rows.Select(r => new { r.Profile.Id, r.Verified, r.Current,
-                r.State, r.ExternalNames, Count = r.Verified ? r.Pins.Length : (int?)null, r.CanFinish, TreeCandidate = r.TreeRoot != null, ActionAuthorized = false })));
-            return rows.All(r => r.Current) ? 0 : 1;
+                r.State, LoginHint = LoginHint(r).Signal.ToString(), r.ExternalNames, Count = r.Verified ? r.Pins.Length : (int?)null, r.CanFinish, TreeCandidate = r.TreeRoot != null, ActionAuthorized = false })));
+            return preview || rows.All(r => r.Current) ? 0 : 1;
         }
         catch (Exception e) when (e is not OutOfMemoryException) { output.WriteLine("{\"state\":\"unavailable\"}"); return 2; }
     }

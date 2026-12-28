@@ -10,11 +10,14 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--catalog-suggest", var product, var intent]) return CatalogDiscovery.Report(product, intent);
+        if (args is ["--catalog-watch", var id, var seconds]) return CatalogWatch.Report(id, seconds);
         if (args is ["--catalog-check"]) return CatalogDesk.Report();
-        if (args is ["--catalog"])
+        if (args is ["--catalog-glance"]) return CatalogDesk.Report(true);
+        if (args is ["--catalog"] or ["--catalog-quick"])
         {
             ApplicationConfiguration.Initialize();
-            Application.Run(new CatalogDesk());
+            Application.Run(new CatalogDesk(args[0] == "--catalog-quick"));
             return 0;
         }
         if (args.Contains("--survey-apps")) return AppSurvey.Run(args);
