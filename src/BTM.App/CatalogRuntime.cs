@@ -265,7 +265,17 @@ internal static partial class CatalogRuntime
         }
         public void Dispose() { spent = true; process.Dispose(); }
     }
-    internal static async Task<string> Execute(DeskRow row, DeskAction action, DeskApproval approval, Launcher? launcher)
+    internal sealed class ResidualReceipt
+    {
+        internal string Phase { get; set; } = "核对授权与保护设置";
+        internal bool Attempted { get; set; }
+        internal string Unconfirmed => Attempted
+            ? "已尝试结束本次残留，结果未确认。请先复查，不要重复操作。"
+            : $"未发送结束请求，停在「{Phase}」。请先核对现场。";
+    }
+
+    internal static async Task<string> Execute(DeskRow row, DeskAction action, DeskApproval approval, Launcher? launcher,
+        ResidualReceipt? receipt = null)
     {
         approval.Claim(row.Profile, row.Root, action);
         using var user = WindowsIdentity.GetCurrent();
@@ -300,6 +310,7 @@ internal static partial class CatalogRuntime
         }
         else
         {
+            if (receipt != null) receipt.Phase = "核对原进程与文件";
             var pin = action switch { DeskAction.CloseWindow => row.Window, DeskAction.FinishResidual when row.CanFinish => row.Pins.Single(),
                 _ => null } ?? throw new InvalidDataException();
             using var p = Process.GetProcessById(pin.Id);
@@ -328,14 +339,18 @@ internal static partial class CatalogRuntime
                 {
                     [] => [], [var only] when only == pin => [owned], _ => throw new InvalidOperationException("出现新实例，已停止。")
                 };
+                if (receipt != null) receipt.Phase = "核对组件范围";
                 var batch = new ResidualBatch([instance], [], [owned], [instance]);
                 await batch.RunAsync(Scope, _ => p.HasExited, _ => Valid(), async (_, step) =>
                 {
                     if (step == ResidualStep.RequestClose) return false; // no visible main window
+                    if (receipt != null) receipt.Phase = "核对共享组件与服务";
                     if (StudyLibrary.Load(true).Any(pair => pair.Rule.Components.Any(c =>
                         Path.GetFileName(c.File).Equals(instance.File, Eq)))) throw new InvalidDataException();
                     CheckIndependent(p);
+                    if (receipt != null) receipt.Phase = "核对音频与保护设置";
                     AudioActivity.RequireNoActiveAudio(row);
+                    if (receipt != null) receipt.Phase = "最终核对实例、窗口及授权时限";
                     var live = Refresh(row);
                     // Not atomic with Windows service changes. Fail on either side of the slow full scan.
                     approval.ConsumeResidual(live.Pins, () =>
@@ -343,6 +358,7 @@ internal static partial class CatalogRuntime
                         CheckIndependent(p);
                         return Valid() && HasOnlyExpectedWindows(pin.Id, 0);
                     });
+                    if (receipt != null) receipt.Attempted = true;
                     p.Kill(false);
                     await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
                     return true;

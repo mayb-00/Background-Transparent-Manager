@@ -18,6 +18,8 @@ internal static class Program
             args is not ["--catalog-inquiry" or "--catalog-inquiry-replay", _]) return 2;
         if (args is ["--catalog-inquiry", var inquiryId]) return CatalogInquiry.Report(inquiryId, false);
         if (args is ["--catalog-inquiry-replay", var replayId]) return CatalogInquiry.Report(replayId, true);
+        if (args is ["--catalog-departure", var departureId]) return CatalogRuntime.Departure(departureId);
+        if (args.Contains("--catalog-departure")) return 2;
         if (args is ["--catalog-sketch", var sketchId]) return CatalogDiscovery.Sketch(sketchId);
         if (args is ["--catalog-suggest", var product, var intent]) return CatalogDiscovery.Report(product, intent);
         if (args is ["--catalog-intake", var intakeId]) return CatalogIntake.Report(intakeId);

@@ -302,7 +302,12 @@ internal sealed class CatalogDesk : Form
                 var evidence = await ReadActivity(target);
                 if (evidence.Protect) { status.Text = evidence.Summary; return; }
                 status.Text = action == DeskAction.RequestExit ? "请展开目标应用原生菜单，不要重复点击。" : "正在复核实例…";
-                result = await Task.Run(() => CatalogRuntime.Execute(target, action.Value, approval, launcher));
+                var receipt = action == DeskAction.FinishResidual ? new CatalogRuntime.ResidualReceipt() : null;
+                try { result = await Task.Run(() => CatalogRuntime.Execute(target, action.Value, approval, launcher, receipt)); }
+                catch (Exception e) when (receipt != null && e is not OutOfMemoryException)
+                {
+                    result = receipt.Unconfirmed;
+                }
             }
             if (manual)
             {
