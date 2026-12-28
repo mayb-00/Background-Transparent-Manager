@@ -84,6 +84,73 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(result['outstanding'], 1)
             self.assertEqual(choose(*args, result['receipts'], run=True), result)
 
+    def test_process_interruption_before_and_after_publication(self):
+        packet, entry = example()
+        data = json.dumps([[[packet]], [dict(paper=entry)]]).encode()
+        worker = '''
+import sys, os, json
+sys.path.insert(0, sys.argv[1])
+import research_queue as queue
+link = os.link
+def cut(src, dst):
+    if sys.argv[3] == 'before': os._exit(81)
+    link(src, dst)
+    os._exit(82)
+queue.os.link = cut
+queue.choose(*json.load(sys.stdin), [], run=True, checkpoint=sys.argv[2])
+'''
+        for phase, code in [('before', 81), ('after', 82)]:
+            with tempfile.TemporaryDirectory() as root:
+                result = subprocess.run([sys.executable, '-I', '-c', worker, str(Path(c.__file__).parent), root, phase],
+                                        input=data, timeout=15)
+                self.assertEqual(result.returncode, code)
+                prefix = list(Path(root).glob('*.json'))
+                self.assertEqual(len(prefix), int(phase == 'after'))
+                args = ([[packet]], [dict(paper=entry)], [])
+                expected = choose(*args, run=True)
+                self.assertEqual(choose(*args, run=True, checkpoint=root), expected)
+                with patch('tools.research_queue.os.link', side_effect=AssertionError('republished')):
+                    self.assertEqual(choose(*args, run=True, checkpoint=root), expected)
+                first, second = sorted(Path(root).glob('*.json'))
+                first.write_bytes(second.read_bytes())
+                with self.assertRaises(ValueError):
+                    choose(*args, run=True, checkpoint=root)
+                first.unlink()
+                with self.assertRaises(ValueError):
+                    choose(*args, run=True, checkpoint=root)
+
+    def test_checkpoint_only_for_explicit_replay_and_same_input(self):
+        a, x = stopped('boat', 'timeout')
+        b, y = stopped('boat', 'timeout')
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(ValueError):
+                choose([a], [x], [], checkpoint=root)
+            self.assertEqual(list(Path(root).iterdir()), [])
+            report = choose([a], [x], [], run=True, checkpoint=root)
+            with self.assertRaises(ValueError):
+                choose([b], [y], [], run=True, checkpoint=root)
+            with self.assertRaises(ValueError):
+                choose([a], [x], report['receipts'], run=True, checkpoint=root)
+            with patch('tools.research_queue.os.fsync', side_effect=OSError('disk error')):
+                with tempfile.TemporaryDirectory() as other, self.assertRaises(OSError):
+                    choose([a], [x], [], run=True, checkpoint=other)
+
+    def test_budget_and_failure_stop_before_further_writes(self):
+        packet, entry = example()
+        args = ([[packet]], [dict(paper=entry)], [])
+        with tempfile.TemporaryDirectory() as root:
+            with patch('tools.research_queue.MAX_JOBS', 1), self.assertRaises(ValueError):
+                choose(*args, run=True, checkpoint=root)
+            self.assertEqual(list(Path(root).iterdir()), [])
+            with patch('tools.research_queue.replay', side_effect=lambda job, _: dict(
+                    job=job['job'], result='failed', checks=1, evidence='1'*64)):
+                for _ in range(2):
+                    report = choose(*args, run=True, checkpoint=root)
+                    self.assertEqual((report['failed'], report['outstanding']), (1, 1))
+                    self.assertEqual(len(list(Path(root).glob('*.json'))), 1)
+            with self.assertRaises(ValueError):
+                choose(*args, run=True, checkpoint=root)
+
     def test_mixed_scopes_and_bad_inputs(self):
         a, x = stopped('paper', 'task')
         b, y = stopped('boat', 'timeout')

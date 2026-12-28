@@ -1,6 +1,9 @@
 """Choose the next offline investigation from verified field packets. Never executes a proposal."""
 import copy
 import json
+import os
+import re
+import secrets
 from pathlib import Path
 import sys
 
@@ -11,6 +14,7 @@ else:
     from field_course import check, code, compile_batch, digest, review, shape, unique
 
 
+MAX_JOBS = 4096
 PRIORITY = ('incomplete-replay', 'task-guard', 'visual-gap', 'menu-replay', 'exit-regression')
 
 
@@ -64,10 +68,44 @@ def replay(job, packets):
     return dict(job=job['job'], result=status, checks=len(tests), evidence=digest([job['job'], status, tests]))
 
 
-def choose(batches, manifests, receipts, *, run=False):
+class Journal:
+    """Single trusted local directory, one writer. Survives process exit, not a power-loss guarantee."""
+    def __init__(self, root, scope):
+        self.root = Path(root)
+        self.scope = scope
+        self.prefix = []
+        check(self.root.is_dir() and not self.root.is_symlink() and not getattr(self.root, 'is_junction', lambda: False)())
+        paths = []
+        for path in self.root.iterdir():
+            check(not path.is_symlink() and path.is_file())
+            if re.fullmatch(r'\.pending-[0-9a-f]{32}', path.name):
+                continue
+            check(re.fullmatch(r'[0-9]{5}\.json', path.name) and len(paths) < MAX_JOBS)
+            paths.append(path)
+        for index, path in enumerate(sorted(paths)):
+            check(path.name == f'{index:05}.json' and path.stat().st_size <= 512)
+            with path.open('rb') as stream:
+                record = read(stream)
+            shape(record, 'scope receipt')
+            check(record['scope'] == scope)
+            self.prefix.append(record['receipt'])
+
+    def publish(self, receipt):
+        target = self.root / f'{len(self.prefix):05}.json'
+        pending = self.root / ('.pending-' + secrets.token_hex(16))
+        with pending.open('xb') as tmp:
+            tmp.write(json.dumps(dict(scope=self.scope, receipt=receipt), sort_keys=True).encode())
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.link(pending, target)
+        pending.unlink()
+        self.prefix.append(receipt)
+
+
+def choose(batches, manifests, receipts, *, run=False, checkpoint=None):
     """One proposal per binding, method and frozen evidence set, with no implicit retries."""
     check(type(batches) is list and type(manifests) is list and 0 < len(batches) == len(manifests) <= 64)
-    check(type(receipts) is list and len(receipts) <= 4096)
+    check(type(receipts) is list and len(receipts) <= MAX_JOBS)
     completed, packets = {}, {}
     for receipt in receipts:
         shape(receipt, 'job result checks evidence')
@@ -119,10 +157,21 @@ def choose(batches, manifests, receipts, *, run=False):
                 done.append(completed[stamp])
             else:
                 jobs.append(job)
+    check(len(jobs) + len(done) <= MAX_JOBS)
     jobs.sort(key=lambda j: (PRIORITY.index(j['method']), j['id'], j['binding']))
+    if checkpoint is not None:
+        check(run and not receipts)
+        journal = Journal(checkpoint, digest(['offline-replay-v1', batches, manifests]))
+        for stored in journal.prefix:
+            check(jobs and not (done and done[-1]['result'] == 'failed'))
+            shape(stored, 'job result checks evidence')
+            check(type(stored['checks']) is int and stored == replay(jobs.pop(0), packets))
+            done.append(stored)
     if run and not any(r['result'] == 'failed' for r in done):
         while jobs:
             result = replay(jobs.pop(0), packets)
+            if checkpoint is not None:
+                journal.publish(result)
             done.append(result)
             if result['result'] == 'failed':
                 break
@@ -141,11 +190,13 @@ def read(stream):
 
 if __name__ == '__main__':
     try:
-        check(len(sys.argv) >= 3 and sys.argv[1] == '--manifest' and sys.argv[3:] in ([], ['--replay']))
+        tail = sys.argv[3:]
+        check(len(sys.argv) >= 3 and sys.argv[1] == '--manifest' and
+              (tail in ([], ['--replay']) or (len(tail) == 3 and tail[:2] == ['--replay', '--checkpoint'] and tail[2])))
         with Path(sys.argv[2]).open('rb') as trusted:
             controls = read(trusted)
         shape(controls, 'manifests receipts')
-        report = choose(read(sys.stdin.buffer), **controls, run=bool(sys.argv[3:]))
+        report = choose(read(sys.stdin.buffer), **controls, run=bool(tail), checkpoint=tail[2] if len(tail) == 3 else None)
         print(json.dumps(report, sort_keys=True))
         sys.exit(1 if report['failed'] else 0)
     except (ValueError, TypeError, KeyError, OSError, RecursionError, OverflowError):
