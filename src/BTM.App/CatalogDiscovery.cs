@@ -5,7 +5,7 @@ using System.Windows.Automation;
 
 namespace BTM.App;
 
-internal static class CatalogDiscovery
+internal static partial class CatalogDiscovery
 {
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint h, out int owner);
