@@ -27,7 +27,16 @@ internal static class StudyDiscovery
     private static extern bool Process32NextW(SafeFileHandle snapshot, ref Entry entry);
 
     // Wake hint only. No match means keep waiting, not that the application is absent.
-    internal static bool WakeHint(HashSet<string> names, CancellationToken stop)
+    internal static bool WakeHint(HashSet<string> names, CancellationToken stop) => ScanNames(names.Contains, stop);
+
+    internal static string[] ArrivalHints(ArrivalBatch batch, CancellationToken stop)
+    {
+        var hits = new HashSet<string>();
+        ScanNames(name => { batch.Match(name, hits); return false; }, stop);
+        return batch.Claim(hits);
+    }
+
+    private static bool ScanNames(Func<string, bool> match, CancellationToken stop)
     {
         using var snapshot = CreateToolhelp32Snapshot(2, 0);
         var entry = new Entry { Size = (uint)Marshal.SizeOf<Entry>() };
@@ -35,7 +44,7 @@ internal static class StudyDiscovery
         do
         {
             stop.ThrowIfCancellationRequested();
-            if (names.Contains(entry.File)) return true;
+            if (match(entry.File)) return true;
         } while (Process32NextW(snapshot, ref entry));
         if (Marshal.GetLastPInvokeError() != 18) throw new IOException(); // ERROR_NO_MORE_FILES
         return false;
