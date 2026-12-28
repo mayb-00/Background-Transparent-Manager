@@ -6,7 +6,9 @@ namespace BTM.App;
 
 internal static class PreferenceReplay
 {
-    internal static int Report()
+    private sealed record TransferTrial(TransferStep[] Steps, TransferObservation[] Frames);
+
+    internal static int Report(bool transfer = false)
     {
         using var writer = new StreamWriter(Console.OpenStandardOutput());
         try
@@ -16,11 +18,19 @@ internal static class PreferenceReplay
             var bytes = new byte[16385];
             int length = input.ReadAtLeast(bytes, bytes.Length, false);
             if (length == bytes.Length) throw new InvalidDataException();
-            var frames = JsonSerializer.Deserialize<PreferenceFrame[]>(bytes.AsSpan(0, length), new JsonSerializerOptions
+            var options = new JsonSerializerOptions
             {
                 AllowDuplicateProperties = false, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true,
-                UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 4
-            });
+                UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = transfer ? 6 : 4
+            };
+            if (transfer)
+            {
+                var trial = JsonSerializer.Deserialize<TransferTrial>(bytes.AsSpan(0, length), options) ?? throw new InvalidDataException();
+                var result = TransferExperiment.Review(trial.Steps, trial.Frames);
+                writer.WriteLine(JsonSerializer.Serialize(result));
+                return result.State is "control" or "counterexample" ? 0 : 1;
+            }
+            var frames = JsonSerializer.Deserialize<PreferenceFrame[]>(bytes.AsSpan(0, length), options);
             if (frames == null || frames.Any(f => f == null || f.Sample == null)) throw new InvalidDataException();
             var verdict = PreferenceCourse.Review(frames);
             writer.WriteLine(JsonSerializer.Serialize(verdict));
@@ -28,7 +38,8 @@ internal static class PreferenceReplay
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            writer.WriteLine(JsonSerializer.Serialize(new CourseVerdict("invalid", "research.stop")));
+            writer.WriteLine(transfer ? JsonSerializer.Serialize(new TransferVerdict("invalid", 0, [])) :
+                JsonSerializer.Serialize(new CourseVerdict("invalid", "research.stop")));
             return 2;
         }
     }
