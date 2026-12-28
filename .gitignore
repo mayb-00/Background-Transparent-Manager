@@ -116,6 +116,8 @@
 !/tools/catalog/Review.cs
 !/tools/catalog/EditionWriter.cs
 !/tools/research.py
+!/tools/field_course.py
+!/tests/test_field_course.py
 !/tools/research_probe.py
 !/tools/research_guard.py
 !/tools/startup_study.py

@@ -12,6 +12,7 @@ internal static class Program
     {
         if (args is ["--preference-review"]) return PreferenceReplay.Report();
         if (args is ["--catalog-suggest", var product, var intent]) return CatalogDiscovery.Report(product, intent);
+        if (args is ["--catalog-after", var watched, var limit]) return QuietObservation.Report(watched, limit, follow: true);
         if (args is ["--catalog-quiet", var targetId, var duration]) return QuietObservation.Report(targetId, duration);
         if (args is ["--catalog-watch", var id, var seconds]) return CatalogWatch.Report(id, seconds);
         if (args is ["--catalog-check"]) return CatalogDesk.Report();
