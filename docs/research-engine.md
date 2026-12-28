@@ -78,6 +78,12 @@ python -I tools/field_course.py --manifest reviewed.json < packets.json
 
 研究人员应独立审查假设和隔离条件，在外置清单中冻结版本、主机工具和单次实验范围。实际状态必须来自独立观测，不能把预测值当成现场回执。受信宿主只解释已核准的受限数据，不运行模型提供的代码。比较整条轨迹，发布时分报模型原始输入、主控转写、授权与结果复核。公开客户端不执行下载操作，不提供现场浏览器控制入口。
 
+## 上传：发完、受理与确认
+
+`BTM.exe --upload-review < frames.json` 只回放固定回环实验，不发送请求。输入为不超过 16 KiB 的 UTF-8 JSON 数组，按 `index` 0～3 各三帧。每帧恰含 `index, ms, sent, bytes, verified, done, status, receipt`。`ms` 是各请求内的相对整数毫秒（0～12000）。只用合成数据；宿主须在核实接收长度及正文摘要后才填 `verified`，并在本地按请求令牌与摘要核对回执，不传令牌或正文。
+
+每帧 `sent=true`，`bytes=verified=1048576`。前两帧 `done=false,status=0,receipt="none"`，相隔至少 1200 ms；末帧时间更晚且 `done=true`。实验协议的四种末帧为 `201/match`、`202/none`、`503/none`、`201/mismatch`，顺序不限。四种齐全为 `contrast`（退出 0），合法但对照不全为 `incomplete-contrast`（1），无效为 2。没有证据证明所有应用都遵循这个协议。结果仅说明已报告的差异，不证明真实性、持久提交、重试安全、其他任务结束或应用可退出。
+
 ## 双下载任务反例
 
 `BTM.exe --transfer-review` 仅读重定向标准输入中的 UTF-8 JSON（最多 16384 字节），不连接浏览器，不执行提案。根对象为 `Steps`、`Frames` 两个等长数组。每步 `{Slot,Move}`，槽按启动顺序 0、1；Move 依次为启动 0、暂停 1、恢复 2、完成 3。仅接受 4～12 步、两个任务都完成的完整实验。每帧 `{Ms,Points}`，相对毫秒严格递增，最多 120000；已启动的槽按顺序保留至结束，每项 `{Slot,State,Received,Total,Verified}`。State 为活动 1、暂停 2、完成 6，字节数正且总量每槽不超过 8 MiB。完成必须有受信宿主独立校验的文件证据，`Verified` 不代替校验过程。
