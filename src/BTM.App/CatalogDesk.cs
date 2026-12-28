@@ -163,13 +163,15 @@ internal sealed class CatalogDesk : Form
         {
             IProgress<string> progress = new Progress<string>(s => { if (observing == source) status.Text = s; });
             var result = await Task.Run(() => QuietObservation.Wait(row.Profile, 90, source.Token, row,
-                (count, _) => progress.Report($"只读等待 {count} 个原实例退出或登录项通知，等待上限 90 秒，退出后自动复查，不结束进程。"), follow: true));
+                (count, _) => progress.Report(row.Window != null ? $"只读等待原窗口变化、{count} 个原实例退出或登录项通知，最长 90 秒。" :
+                    $"只读等待 {count} 个原实例退出或登录项通知，最长 90 秒。"), follow: true, window: row.Window != null));
             source.Token.ThrowIfCancellationRequested();
-            string reason = result.Wake switch { "member-exit" => "原实例退出", "run-key" => "系统登录项通知", _ => "静候到期" };
+            string reason = result.Wake switch { "window-change" => "原窗口变化", "member-exit" => "原实例退出", "run-key" => "系统登录项通知", _ => "静候到期" };
             message = reason + " · " + (result.State switch
             {
                 "twice-empty" => "间隔两次未见受审组件。",
                 "reappeared" => "空样本后再次出现，保留新实例。",
+                "window-gone-group-present" => "两次未见主窗，原组仍在。请核对任务和托盘，不自动退出。",
                 "remaining" => "间隔复查仍有实例，任务未核实，保留。",
                 "empty-sample" => "一次未见组件，可再间隔复查。",
                 "same-sample" => "当前实例未变。",

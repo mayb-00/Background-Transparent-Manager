@@ -16,6 +16,7 @@ internal static class Program
         if (args is ["--catalog-intake", var intakeId]) return CatalogIntake.Report(intakeId);
         if (args is ["--catalog-activity", var activityId]) return AudioActivity.Report(activityId);
         if (args is ["--catalog-policy", var policyId, var lifetime]) return CatalogPolicy.Report(policyId, lifetime);
+        if (args is ["--catalog-window", var windowId, var windowSeconds]) return QuietObservation.Report(windowId, windowSeconds, follow: true, window: true);
         if (args is ["--catalog-after", var watched, var limit]) return QuietObservation.Report(watched, limit, follow: true);
         if (args is ["--catalog-quiet", var targetId, var duration]) return QuietObservation.Report(targetId, duration);
         if (args is ["--catalog-watch", var id, var seconds]) return CatalogWatch.Report(id, seconds);

@@ -14,6 +14,7 @@ internal static class CatalogPolicy
             "waiting" => "等待应用出现，不启动应用。",
             "stabilizing" => "正在核对稳定实例。",
             "observing" => $"只读静候原组 {Count} 项，不结束进程。",
+            "background" => $"原主窗已隐藏，原组 {Count} 项仍在。任务未知，继续只读观察。",
             "cancelled" => "已撤销本次观察。",
             "expired" => "本次观察已到期。",
             _ when Reason == "reappeared" => "复查时应用重现，已停止，保留新实例。",
@@ -55,11 +56,23 @@ internal static class CatalogPolicy
                     report(Snapshot(stage, "hint", row.Pins.Length));
                     Delay(2200);
                 } while (true);
+                DeskPin? hidden = null;
+                string? login = null;
                 while (true)
                 {
                     var result = QuietObservation.Wait(profile, 300, stop, row,
-                        (count, _) => report(Snapshot("observing", "pinned", count)), follow: true);
+                        (count, _) => report(Snapshot(hidden == null ? "observing" : "background", "pinned", count)),
+                        follow: true, window: row.Window != null, hidden: hidden, expectedLogin: login);
                     stop.ThrowIfCancellationRequested();
+                    if (result is { Wake: "window-change", State: "window-gone-group-present" } && row.Window is { } original)
+                    {
+                        var nextRow = CatalogRuntime.Refresh(row);
+                        if (!WindowDeparture.Matches(row.Pins, nextRow.Pins)) return Snapshot("retained", "gap-changed");
+                        hidden = original;
+                        login = result.Login;
+                        row = nextRow;
+                        continue;
+                    }
                     var next = policy.Outcome(clock.ElapsedMilliseconds, result.Wake, result.State);
                     if (next == "observing") continue;
                     if (next != "waiting") return Snapshot(next, result.State, result.Count);
