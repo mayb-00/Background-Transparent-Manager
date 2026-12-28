@@ -17,6 +17,7 @@ internal sealed class CatalogDesk : Form
     private CatalogRuntime.Launcher? launcher;
     private CatalogRuntime.HomeWitness? witness;
     private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
+    private readonly Button shellEntry = new() { Text = "系统附加入口…", Visible = false, AutoSize = true };
     private readonly Button preferences = new() { Text = "关闭按钮行为…", AutoSize = true };
     private readonly Button checklist = new() { Text = "任务清单", AutoSize = true };
     private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
@@ -57,6 +58,11 @@ internal sealed class CatalogDesk : Form
             quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
+        commands.Controls.Add(shellEntry);
+        shellEntry.Click += (_, _) =>
+        {
+            if (!busy && Selected is { } row) ShellEntryReader.Show(this, row.Profile.Id);
+        };
         NativePreference.AddTo(commands);
         commands.Controls.AddRange([preferences, reload, check, checklist, protect, close, menu, follow, finish, launch]);
         preferences.Click += (_, _) => ShowPreference();
@@ -237,6 +243,7 @@ internal sealed class CatalogDesk : Form
     private void ShowDetails()
     {
         var row = Selected;
+        shellEntry.Visible = row != null && ShellEntryReader.Product == row.Profile.Id;
         preferences.Enabled = checklist.Enabled = verify.Enabled = row != null;
         activity.Enabled = row?.Current == true && row.Pins.Length > 0;
         continuous.Enabled = row?.Current == true && row.Pins.Length == 0;
