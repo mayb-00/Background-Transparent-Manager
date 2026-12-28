@@ -265,17 +265,8 @@ internal static partial class CatalogRuntime
         }
         public void Dispose() { spent = true; process.Dispose(); }
     }
-    internal sealed class ResidualReceipt
-    {
-        internal string Phase { get; set; } = "核对授权与保护设置";
-        internal bool Attempted { get; set; }
-        internal string Unconfirmed => Attempted
-            ? "已尝试结束本次残留，结果未确认。请先复查，不要重复操作。"
-            : $"未发送结束请求，停在「{Phase}」。请先核对现场。";
-    }
-
     internal static async Task<string> Execute(DeskRow row, DeskAction action, DeskApproval approval, Launcher? launcher,
-        ResidualReceipt? receipt = null)
+        ResidualProgress? receipt = null)
     {
         approval.Claim(row.Profile, row.Root, action);
         using var user = WindowsIdentity.GetCurrent();
@@ -358,9 +349,11 @@ internal static partial class CatalogRuntime
                         CheckIndependent(p);
                         return Valid() && HasOnlyExpectedWindows(pin.Id, 0);
                     });
-                    if (receipt != null) receipt.Attempted = true;
+                    receipt?.EnterCall();
                     p.Kill(false);
+                    receipt?.Returned();
                     await p.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));
+                    receipt?.ObservedExit();
                     return true;
                 }, () => Task.Delay(500), CancellationToken.None, allowAdapterFallback: true);
             }

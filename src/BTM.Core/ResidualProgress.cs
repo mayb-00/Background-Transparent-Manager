@@ -1,0 +1,30 @@
+namespace BTM.Core;
+
+// One writer, inspected only after the operation. A receipt cannot dispatch anything.
+public sealed class ResidualProgress
+{
+    private enum Step { Checking, Entered, Returned, Exited }
+    private Step step;
+    public string Phase { get; set; } = "核对保护设置";
+    public string? Followup { get; set; }
+
+    public void EnterCall() => Move(Step.Checking, Step.Entered);
+    public void Returned() => Move(Step.Entered, Step.Returned);
+    public void ObservedExit() => Move(Step.Returned, Step.Exited);
+
+    private void Move(Step from, Step to)
+    {
+        if (step != from) throw new InvalidOperationException();
+        step = to;
+    }
+
+    public string Summary => step switch
+    {
+        Step.Checking => $"未发送结束请求：{Phase}。",
+        Step.Entered => "已尝试结束，调用结果未确认。请勿重复操作。",
+        Step.Returned => "结束调用已返回，原实例退出未确认。请勿重复操作。",
+        _ => "已观察到原实例退出，不代表所有组件均已退出。"
+    };
+
+    public string Detail => Summary + "\n\n范围复查：" + (Followup ?? "没有完整回执，请先复查。");
+}

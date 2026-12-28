@@ -17,6 +17,8 @@ internal sealed class CatalogDesk : Form
     private CatalogRuntime.Launcher? launcher;
     private CatalogRuntime.HomeWitness? witness;
     private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
+    private string? lastReceipt;
+    private readonly Button receiptButton = new() { Text = "上次单项回执…", AutoSize = true, Visible = false };
     private readonly Button shellEntry = new() { Text = "系统附加入口…", Visible = false, AutoSize = true };
     private readonly Button preferences = new() { Text = "关闭按钮行为…", AutoSize = true };
     private readonly Button checklist = new() { Text = "任务清单", AutoSize = true };
@@ -58,7 +60,12 @@ internal sealed class CatalogDesk : Form
             quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
-        commands.Controls.Add(shellEntry);
+        commands.Controls.AddRange([shellEntry, receiptButton]);
+        receiptButton.Click += (_, _) =>
+        {
+            if (!busy && lastReceipt != null)
+                MessageBox.Show(this, lastReceipt, "本窗口上次单项收尾 · 非当前状态", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
         shellEntry.Click += (_, _) =>
         {
             if (!busy && Selected is { } row) ShellEntryReader.Show(this, row.Profile.Id);
@@ -275,6 +282,7 @@ internal sealed class CatalogDesk : Form
     {
         if (busy) return;
         var row = Selected;
+        var receipt = action == DeskAction.FinishResidual ? new ResidualProgress() : null;
         bool selectedOnly = quick && (single || action != null || recheck || manual || start);
         if ((selectedOnly || action != null || recheck || manual || start) && row == null) return;
         busy = true; commands.Enabled = list.Enabled = false;
@@ -305,16 +313,36 @@ internal sealed class CatalogDesk : Form
                     DeskAction.RequestExit => $"确认后 18 秒内请手动展开此应用的托盘菜单或主菜单。见微将尝试调用「{target.Profile.MenuExit}」，不代答退出提示。",
                     _ => "仅请求关闭主窗口，可能转入托盘。请自行处理原生提示。"
                 };
+                if (receipt != null) receipt.Phase = "等待本次确认";
                 if (MessageBox.Show(this, $"{target.Profile.Name} · {target.Profile.Version}\n{detail}\n\n{TaskChecklist.Describe(target.Profile.TaskChecks)}\n\n程序不能自动确认所有任务。确认没有编辑、会议、传输或同步，仅授权本次操作？",
-                    "核对现有实例", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                    "核对现有实例", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                {
+                    if (receipt != null) { receipt.Phase = "已取消"; status.Text = receipt.Summary; }
+                    return;
+                }
+                if (receipt != null) receipt.Phase = "操作前活动核对";
                 var evidence = await ReadActivity(target);
-                if (evidence.Protect) { status.Text = evidence.Summary; return; }
+                if (evidence.Protect)
+                {
+                    if (receipt != null) receipt.Phase = "活动保护：" + evidence.Summary;
+                    status.Text = receipt?.Summary ?? evidence.Summary;
+                    return;
+                }
                 status.Text = action == DeskAction.RequestExit ? "请展开目标应用原生菜单，不要重复点击。" : "正在复核实例…";
-                var receipt = action == DeskAction.FinishResidual ? new CatalogRuntime.ResidualReceipt() : null;
-                try { result = await Task.Run(() => CatalogRuntime.Execute(target, action.Value, approval, launcher, receipt)); }
+                if (receipt != null) receipt.Phase = "授权与互斥核对";
+                try
+                {
+                    result = await Task.Run(() => CatalogRuntime.Execute(target, action.Value, approval, launcher, receipt));
+                    if (receipt != null)
+                    {
+                        receipt.Followup = result;
+                        result = receipt.Summary + " " + result;
+                    }
+                }
                 catch (Exception e) when (receipt != null && e is not OutOfMemoryException)
                 {
-                    result = receipt.Unconfirmed;
+                    receipt.Followup = "操作或复查中断，未取得完整结果。请先复查，不要重复派发。";
+                    result = receipt.Summary + " 范围复查未完成。";
                 }
             }
             if (manual)
@@ -363,9 +391,18 @@ internal sealed class CatalogDesk : Form
             launcher?.Dispose(); launcher = null;
             witness?.Dispose(); witness = null;
             list.Items.Clear();
-            status.Text = "未确认：请核对离线包或实际窗口与进程，刷新后再判断。不要重复派发。";
+            status.Text = receipt == null ? "未确认：请核对离线包或实际窗口与进程，刷新后再判断。不要重复派发。"
+                : receipt.Summary + " 列表未刷新，请查看上次单项回执。";
         }
-        finally { busy = false; commands.Enabled = list.Enabled = true; ShowDetails(); }
+        finally
+        {
+            if (receipt != null && row != null)
+            {
+                lastReceipt = $"{row.Profile.Name} · {row.Profile.Residual}\n\n{receipt.Detail}";
+                receiptButton.Visible = true;
+            }
+            busy = false; commands.Enabled = list.Enabled = true; ShowDetails();
+        }
     }
     internal static int Report(bool preview = false)
     {
