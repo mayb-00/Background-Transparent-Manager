@@ -13,6 +13,31 @@ public class OfflineCatalogTests
     private static readonly DeskPin Only = new(12, 25, "helper.exe", 0);
     private static byte[] Encode(params OfflineProfile[] profiles) => JsonSerializer.SerializeToUtf8Bytes(new OfflineCatalog(1, profiles));
 
+    [Fact] public void TaskChecksAreReviewedQuestionsNotExecutionFields()
+    {
+        var original = OfflineCatalog.Decode(Encode(Card)).Profiles.Single();
+        Assert.Null(original.TaskChecks);
+        var upgraded = Card with { TaskChecks = Enum.GetNames<TaskDomain>() };
+        static byte[] V2(params OfflineProfile[] cards) => JsonSerializer.SerializeToUtf8Bytes(new OfflineCatalog(2, cards));
+        Assert.Throws<InvalidDataException>(() => OfflineCatalog.Decode(Encode(upgraded)));
+        Assert.Throws<InvalidDataException>(() => OfflineCatalog.Decode(V2(Card)));
+        var decoded = OfflineCatalog.Decode(V2(upgraded)).Profiles.Single();
+        Assert.Equal(upgraded.TaskChecks, decoded.TaskChecks);
+        var originalChecks = new[] { "Edit" };
+        var guarded = Card with { TaskChecks = originalChecks };
+        originalChecks[0] = "Meeting";
+        guarded.TaskChecks![0] = "Audio";
+        Assert.Equal("Edit", guarded.TaskChecks![0]);
+        Assert.Equal(original.Residual, decoded.Residual);
+        Assert.Contains("不确定时请保留", TaskChecklist.Describe(decoded.TaskChecks));
+        Assert.Contains("未配置", TaskChecklist.Describe(null));
+        foreach (string[] invalid in new string[][] { [], ["0"], ["meeting"], ["Edit "], ["Edit", "Edit"], [null!], ["Action"] })
+            Assert.Throws<InvalidDataException>(() => OfflineCatalog.Decode(V2(Card with { TaskChecks = invalid })));
+        Assert.Throws<JsonException>(() => OfflineCatalog.Decode(System.Text.Encoding.UTF8.GetBytes(
+            System.Text.Encoding.UTF8.GetString(Encode(Card)).Replace("\"Id\":", "\"TaskChecks\":null,\"Id\":"))));
+        Assert.Throws<InvalidDataException>(() => OfflineCatalog.Decode(V2(upgraded, Card with { Id = "other", Folder = @"Example\Other" })));
+    }
+
     [Fact] public void PublicationCommitsOnlyAfterReadbackAndDoesNotDependOnStdout()
     {
         var folder = Directory.CreateTempSubdirectory();

@@ -12,6 +12,13 @@ public sealed record OfflineProfile(string Id, string Name, string Folder, strin
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ServiceBoundary? Service { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public ExitPair? Pair { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool ManualClose { get; init; }
+    private readonly string[]? taskChecks;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? TaskChecks
+    {
+        get => taskChecks?.ToArray();
+        init => taskChecks = value?.ToArray() ?? throw new JsonException();
+    }
     [JsonIgnore] public bool Current => Version == ReviewedVersion;
 }
 
@@ -30,10 +37,13 @@ public sealed record OfflineCatalog(int Schema, OfflineProfile[] Profiles)
         static bool Digest(string s) => s.Length == 64 && s.All(Uri.IsHexDigit);
         static bool Plain(string s) => s == s.Trim() && s.All(c => !char.IsControl(c) &&
             char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format);
-        if (book.Schema != 1 || book.Profiles.Length is < 1 or > 64 || book.Profiles.Any(p => p == null) ||
+        if (book.Schema is not (1 or 2) || book.Profiles.Length is < 1 or > 64 || book.Profiles.Any(p => p == null) ||
             book.Profiles.DistinctBy(p => p.Id).Count() != book.Profiles.Length) throw new InvalidDataException();
+        bool withChecks = book.Schema == 2;
         foreach (var p in book.Profiles)
         {
+            if ((p.TaskChecks != null) != withChecks || p.TaskChecks != null && !TaskChecklist.Valid(p.TaskChecks))
+                throw new InvalidDataException();
             if (!Regex.IsMatch(p.Id, @"\A[a-z][a-z0-9-]{0,47}\z") || !Plain(p.Guide) || p.Guide.Length is < 1 or > 240 ||
                 !Plain(p.MenuExit) || p.MenuExit.Length > 32 || !p.MenuExit.StartsWith("退出", StringComparison.Ordinal) && p.MenuExit != "" ||
                 p.MenuExit is "退出登录" or "退出账号" or "退出会议" || !Plain(p.EvidenceVersion) || p.EvidenceVersion.Length is 0 or > 64 ||

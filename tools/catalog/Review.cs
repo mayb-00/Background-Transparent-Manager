@@ -89,7 +89,7 @@ internal sealed class Review
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = 8
         })!;
         var entries = register.Entries;
-        Require(register.Schema == 1 && entries.Length is > 0 and <= 64 && entries.All(e => e != null) &&
+        Require(register.Schema is 1 or 2 && entries.Length is > 0 and <= 64 && entries.All(e => e != null) &&
             entries.DistinctBy(e => e.Id).Count() == entries.Length);
         Stage = "inventory";
         var files = Directory.GetFiles(profiles).Where(path => Path.GetExtension(path).Equals(".json", StringComparison.OrdinalIgnoreCase))
@@ -102,8 +102,10 @@ internal sealed class Review
             Index++;
             Stage = "profile";
             var raw = Read(path, 262144);
-            var p = OfflineCatalog.Decode([.. "{\"Schema\":1,\"Profiles\":["u8, .. raw, .. "]}"u8]).Profiles.Single();
+            var prefix = register.Schema == 1 ? "{\"Schema\":1,\"Profiles\":["u8 : "{\"Schema\":2,\"Profiles\":["u8;
+            var p = OfflineCatalog.Decode([.. prefix, .. raw, .. "]}"u8]).Profiles.Single();
             Require(Path.GetFileName(path) == p.Id + ".json" && p.Current);
+            Require((register.Schema == 2) == (p.TaskChecks != null));
             var entry = entries.Single(e => e.Id == p.Id);
             Require(entry.Version == p.Version && entry.Digest == Digest(raw));
             Stage = "reports";
@@ -129,7 +131,7 @@ internal sealed class Review
             cards.Add(p);
         }
         Stage = "catalog";
-        var data = JsonSerializer.SerializeToUtf8Bytes(new OfflineCatalog(1, [.. cards]));
+        var data = JsonSerializer.SerializeToUtf8Bytes(new OfflineCatalog(register.Schema, [.. cards]));
         OfflineCatalog.Decode(data);
         return data;
     }

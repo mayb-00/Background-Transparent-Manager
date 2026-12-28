@@ -17,6 +17,7 @@ internal sealed class CatalogDesk : Form
     private CatalogRuntime.Launcher? launcher;
     private CatalogRuntime.HomeWitness? witness;
     private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
+    private readonly Button checklist = new() { Text = "任务清单", AutoSize = true };
     private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
     private readonly Button activity = new() { Text = "核对先存任务", AutoSize = true };
     private readonly Button continuous = new() { Text = "连续复查", AutoSize = true };
@@ -55,7 +56,14 @@ internal sealed class CatalogDesk : Form
             quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
-        commands.Controls.AddRange([reload, check, protect, close, menu, follow, finish, launch]);
+        commands.Controls.AddRange([reload, check, checklist, protect, close, menu, follow, finish, launch]);
+        checklist.Click += (_, _) =>
+        {
+            if (busy || Selected is not { } row) return;
+            MessageBox.Show(this, TaskChecklist.Describe(row.Profile.TaskChecks) +
+                "\n\n这是知识库提示，不是当前任务检测结果。清单之外的任务也需要保留。\n\n" + row.Profile.Guide,
+                row.Profile.Name + " · 适配版本 " + row.Profile.ReviewedVersion, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
         protect.Click += (_, _) =>
         {
             if (busy || Selected is not { Current: true } row) return;
@@ -79,7 +87,7 @@ internal sealed class CatalogDesk : Form
         {
             if (observing != null) { observing.Cancel(); return; }
             if (busy || Selected is not { Current: true } target || target.Pins.Length == 0) return;
-            var confirmedIdle = MessageBox.Show(this, "确认没有播放、下载、会议、编辑或同步等任务？请按说明自行退出，见微只跟随当前实例最多 90 秒，不会代答或强制结束。",
+            var confirmedIdle = MessageBox.Show(this, TaskChecklist.Describe(target.Profile.TaskChecks) + "\n\n确认没有播放、下载、会议、编辑或同步等任务？请按说明自行退出，见微只跟随当前实例最多 90 秒，不会代答或强制结束。",
                 "用后跟随", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
             if (!confirmedIdle) return;
             using var source = new CancellationTokenSource();
@@ -214,7 +222,7 @@ internal sealed class CatalogDesk : Form
     private void ShowDetails()
     {
         var row = Selected;
-        verify.Enabled = row != null;
+        checklist.Enabled = verify.Enabled = row != null;
         activity.Enabled = row?.Current == true && row.Pins.Length > 0;
         continuous.Enabled = row?.Current == true && row.Pins.Length == 0;
         quiet.Enabled = row?.Current == true && row.Pins.Length is > 0 and <= 60;
@@ -275,7 +283,7 @@ internal sealed class CatalogDesk : Form
                     DeskAction.RequestExit => $"确认后 18 秒内请手动展开此应用的托盘菜单或主菜单。见微将尝试调用「{target.Profile.MenuExit}」，不代答退出提示。",
                     _ => "仅请求关闭主窗口，可能转入托盘。请自行处理原生提示。"
                 };
-                if (MessageBox.Show(this, $"{target.Profile.Name} · {target.Profile.Version}\n{detail}\n\n程序不能自动确认所有任务。确认没有编辑、会议、传输或同步，仅授权本次操作？",
+                if (MessageBox.Show(this, $"{target.Profile.Name} · {target.Profile.Version}\n{detail}\n\n{TaskChecklist.Describe(target.Profile.TaskChecks)}\n\n程序不能自动确认所有任务。确认没有编辑、会议、传输或同步，仅授权本次操作？",
                     "核对现有实例", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 var evidence = await ReadActivity(target);
                 if (evidence.Protect) { status.Text = evidence.Summary; return; }
@@ -339,7 +347,7 @@ internal sealed class CatalogDesk : Form
         {
             var rows = preview ? CatalogRuntime.Preview() : CatalogRuntime.Scan();
             output.WriteLine(JsonSerializer.Serialize(rows.Select(r => new { r.Profile.Id, r.Verified, r.Current,
-                r.State, LoginHint = LoginHint(r).Signal.ToString(), r.ExternalNames, Count = r.Verified ? r.Pins.Length : (int?)null, r.CanFinish, TreeCandidate = r.TreeRoot != null, ActionAuthorized = false })));
+                r.State, r.Profile.TaskChecks, LoginHint = LoginHint(r).Signal.ToString(), r.ExternalNames, Count = r.Verified ? r.Pins.Length : (int?)null, r.CanFinish, TreeCandidate = r.TreeRoot != null, ActionAuthorized = false })));
             return preview || rows.All(r => r.Current) ? 0 : 1;
         }
         catch (Exception e) when (e is not OutOfMemoryException) { output.WriteLine("{\"state\":\"unavailable\"}"); return 2; }

@@ -92,6 +92,27 @@ class CatalogReview(unittest.TestCase):
         self.assertNotIn(b'FieldRoutes', data)
         self.assertEqual(self.invoke().returncode, 2)
 
+    def test_task_questions_require_a_second_generation_review(self):
+        self.card['TaskChecks'] = ['Download', 'Edit']
+        self.refresh()
+        self.reject('profile')
+        self.book['Schema'] = 2
+        del self.card['TaskChecks']
+        self.refresh()
+        self.reject('profile')
+        for value in (None, [], ['Audio', 'Audio'], ['audio'], ['Start'], [1]):
+            self.card['TaskChecks'] = value
+            self.refresh()
+            self.reject('profile')
+        self.card['TaskChecks'] = ['Playback', 'Download']
+        self.refresh()
+        self.assertEqual(self.invoke(True).returncode, 0)
+        self.assertEqual(self.invoke().returncode, 0)
+        edition = json.loads((self.out / 'edition.json').read_bytes())
+        self.assertEqual(edition['Schema'], 2)
+        profile = edition['Profiles'][0]
+        self.assertEqual(profile['TaskChecks'], self.card['TaskChecks'])
+
     def test_missing_extra_and_duplicate(self):
         self.profile.unlink()
         self.reject('inventory')
