@@ -121,6 +121,8 @@
 !/tests/test_research_queue.py
 !/tests/test_field_course.py
 !/tools/research_probe.py
+!/tools/window_appearance.py
+!/tests/test_window_appearance.py
 !/tools/research_guard.py
 !/tools/startup_study.py
 !/tests/test_startup_study.py
