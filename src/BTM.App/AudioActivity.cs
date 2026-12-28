@@ -99,9 +99,11 @@ internal static class AudioActivity
                         var session = (Session)raw;
                         session.GetState(out int state);
                         if (state is 0 or 2) continue;
-                        if (state != 1 || session.GetProcessId(out uint pid) != 0 || pid > int.MaxValue)
-                        { complete = false; continue; }
-                        if (ids.Contains((int)pid)) active = true;
+                        if (state != 1) { complete = false; continue; }
+                        int status = session.GetProcessId(out uint pid);
+                        bool? belongs = TaskEvidence.MatchesSession(status, pid, ids);
+                        if (belongs == null) complete = false;
+                        else if (belongs.Value) active = true;
                     }
                     finally { Marshal.ReleaseComObject(raw); }
                 }
