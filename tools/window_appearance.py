@@ -62,6 +62,56 @@ def unique(pairs):
     return dict(pairs)
 
 
+def alias_name(raw, prefix):
+    check(type(prefix) is str and re.fullmatch('[a-z]{1,12}', prefix))
+    check(type(raw) is bytes and len(raw) <= 42)
+    name = raw.decode('utf-16-le')
+    check(re.fullmatch(prefix + r'[0-9]{4,5}\.exe', name))
+    return name
+
+
+def _ordinary(path):
+    check(all(not part.is_symlink() and not (getattr(part.lstat(), 'st_file_attributes', 0) & 1024)
+              for part in (path, *path.parents)))
+    stat = path.stat()
+    check(path.is_file() and stat.st_nlink == 1 and stat.st_ino != 0)
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+
+def with_alias(images, spec):
+    # Supplied by the lead. A marker may choose only a sibling whose content is already pinned.
+    check(type(spec) is dict and set(spec) == {'template', 'marker', 'prefix'})
+    index, marker, prefix = spec['template'], spec['marker'], spec['prefix']
+    check(type(index) is int and 0 <= index < len(images) <= 16)
+    check(type(marker) is str and re.fullmatch(r'[a-z][a-z0-9_-]{0,31}\.data', marker))
+    base = list(images)[index]
+    check(images[base][0] == index and base.is_absolute() and '..' not in base.parts)
+    stamp = base.with_name(marker)
+    original = _ordinary(base), _ordinary(stamp)
+
+    def read_name():
+        with stamp.open('rb') as stream:
+            return alias_name(stream.read(43), prefix)
+
+    name = read_name()
+    candidate = base.with_name(name)
+    check(candidate != base)
+    identity = _ordinary(candidate)
+    check(identity[:2] != original[0][:2])
+    expected = images[base][1]
+    budget = Budget(2)
+    check(digest(base, budget) == expected and digest(candidate, budget) == expected)
+    check(read_name() == name and (original[0], original[1], identity) ==
+          (_ordinary(base), _ordinary(stamp), _ordinary(candidate)))
+    result = images.copy()
+    if candidate in result:
+        check(result[candidate][1] == expected)
+    else:
+        check(len(result) < 16)
+        result[candidate] = (len(result), expected)
+    return result, result[candidate][0]
+
+
 def watch(images, seconds):
     from ctypes import wintypes as w
     import psutil
@@ -153,7 +203,17 @@ if __name__ == '__main__':
         check(len(sys.argv) == 2 and sys.platform == 'win32' and sys.stdin.isatty() is False)
         raw = sys.stdin.buffer.read(16385)
         check(len(raw) <= 16384)
-        print(json.dumps(watch(verify(json.loads(raw.decode('utf8'), object_pairs_hook=unique)), int(sys.argv[1]))))
+        request = json.loads(raw.decode('utf8'), object_pairs_hook=unique)
+        if type(request) is dict:
+            check(set(request) == {'images', 'alias'} and not c.windll.shell32.IsUserAnAdmin())
+            images, index = with_alias(verify(request['images']), request['alias'])
+            if sys.argv[1] == '--alias-check':
+                print(json.dumps(dict(state='same-content', index=index, paths=len(images),
+                                      identity_verified=False, content_verified=False, action_authorized=False)))
+                sys.exit(0)
+        else:
+            images = verify(request)
+        print(json.dumps(watch(images, int(sys.argv[1]))))
     except Exception:
         print(json.dumps(dict(state='unavailable', action_authorized=False)))
         sys.exit(2)
