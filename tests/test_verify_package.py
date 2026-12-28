@@ -21,7 +21,7 @@ class PackageTests(unittest.TestCase):
         shutil.copyfile(Path(__file__).resolve().parents[1] / 'tools' / self.script.name, self.script)
         self.files = {name: name.encode() for name in ('BTM.exe', 'BTM.dll', 'BTM.Core.dll', 'README.txt', 'LICENSE', 'nested/sample')}
 
-    def verify(self, expected, extra=None, archived=None, missing=None, pin=None, link=False):
+    def verify(self, expected, extra=None, archived=None, missing=None, pin=None, link=False, tree=False):
         manifest = []
         for name, data in self.files.items():
             file = self.package / name
@@ -49,7 +49,7 @@ class PackageTests(unittest.TestCase):
         # Let Windows PowerShell discover its own built-in commands instead.
         env = {k: v for k, v in os.environ.items() if k.upper() != 'PSMODULEPATH'}
         result = subprocess.run(['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
-                                 self.script, '-DirectoryName', 'Sample', '-PublicZip', *options], capture_output=True, timeout=25, env=env)
+                                 self.script, '-DirectoryName', 'Sample', '-PublicTree' if tree else '-PublicZip', *options], capture_output=True, timeout=25, env=env)
         self.assertNotIn(b'CommandNotFoundException', result.stderr)
         self.assertEqual(expected, result.returncode == 0, result.stderr)
 
@@ -77,6 +77,23 @@ class PackageTests(unittest.TestCase):
 
     def test_same_length_archive_change(self):
         self.verify(False, archived=self.files | {'BTM.dll': b'wrong!!'})
+
+    def test_private_adaptation_inputs_rejected_before_and_after_archiving(self):
+        for marker in ('BTM.Edition.pin', 'BTM.Close.card', 'BTM.Shell.card', 'BTM.Login.routes',
+                       'BTM.LabProfile.json', 'BTM.HostDemoProfile.json'):
+            self.files['BTM.dll'] = marker.encode('utf-16-le')
+            self.verify(True, tree=True)
+            self.files['BTM.dll'] = b'\xff' + marker.encode() + b'\0'
+            for tree in (True, False):
+                with self.subTest(marker=marker, tree=tree):
+                    self.verify(False, tree=tree)
+
+    def test_nested_private_sidecars(self):
+        for name in ('nested/Edition.JSON', 'edition.sig', 'edition.pin', 'nested/RuLes/app.json'):
+            self.files[name] = b'test'
+            self.verify(False)
+            del self.files[name]
+            (self.package / name).unlink()
 
     def test_private_resource_even_when_manifest_matches(self):
         self.files['BTM.dll'] = b'BTM.LabProfile.json'

@@ -28,22 +28,24 @@ $source = @()
 if ($OfflineSource) {
     $source = @('--source', (Resolve-Path -LiteralPath $OfflineSource).Path, '-p:NuGetAudit=false')
 }
-$options = @('-p:LabProfile=', '-p:HostDemoProfile=')
+$privateProperties = @('LabProfile','HostDemoProfile','EditionPin','CloseCard','ShellCard','LoginRoutes')
+$empty = @($privateProperties | ForEach-Object { "-p:${_}=" })
+$options = $empty
 if ($RuleFile) { $RuleFile = (Resolve-Path -LiteralPath $RuleFile).Path }
 foreach ($property in @('LabProfile','HostDemoProfile')) {
     $value = Get-Variable -Name $property -ValueOnly
     if ($value) {
         $file = (Resolve-Path -LiteralPath $value).Path
         if ($file -match '[;,\r\n]') { throw 'Unsupported profile path.' }
-        $options = @("-p:${property}=$file")
+        $options = @($empty | Where-Object { $_ -ne "-p:${property}=" }) + @("-p:${property}=$file")
     }
 }
 if ($inputs) { Write-Host 'LOCAL ONLY: this build contains private data. Never redistribute.' }
 Push-Location $root
 try {
-    & $Dotnet restore BTM.slnx @source
+    & $Dotnet restore BTM.slnx @source @empty
     if ($LASTEXITCODE) { throw 'Restore failed' }
-    & $Dotnet test BTM.slnx -c Release --no-restore
+    & $Dotnet test BTM.slnx -c Release --no-restore @empty
     if ($LASTEXITCODE) { throw 'Unit tests failed' }
     & $Dotnet publish src/BTM.App -c Release -r win-x64 --self-contained true --artifacts-path $work -p:DebugType=None @source @options -o $dest
     if ($LASTEXITCODE) { throw 'Publish failed' }
@@ -66,16 +68,15 @@ try {
         if ($LASTEXITCODE -or ($check | ConvertFrom-Json).valid -ne $true) { throw 'Packaged rule validation failed.' }
         $comparison = & $exe --compare-rules $example $example | Out-String
         if ($LASTEXITCODE -or ($comparison | ConvertFrom-Json).changes.Count -ne 0) { throw 'Packaged rule comparison failed.' }
-        $dll = [IO.File]::ReadAllBytes((Join-Path $dest 'BTM.dll'))
-        if ([Text.Encoding]::UTF8.GetString($dll).Contains('BTM.LabProfile.json') -or (Test-Path -LiteralPath "$dest\rules")) {
-            throw 'Unexpected private profile or rule directory.'
-        }
     }
     $lines = Get-ChildItem -LiteralPath $dest -File -Recurse | Sort-Object FullName | ForEach-Object {
         $relative = $_.FullName.Substring($dest.Length + 1).Replace('\','/')
         '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $relative
     }
     [IO.File]::WriteAllLines($manifest, [string[]]$lines, [Text.UTF8Encoding]::new($false))
+    if (!$inputs) {
+        & (Join-Path $PSScriptRoot 'verify-package.ps1') -DirectoryName $DirectoryName -PublicTree
+    }
     if ($PublicZip) {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::CreateFromDirectory($dest, $archive)
