@@ -14,6 +14,41 @@ class Ledger(unittest.TestCase):
         self.step = ('window.inspect', 'main', 'visible', 'one-match', 'observed', 'ui.find', 'fixture')
         self.e.add(*self.step)
 
+    def test_isolation_uses_transitive_keys_not_missing_images(self):
+        anchor = 'ref-' + 'a' * 48
+        rows = [dict(group=group, asset=image, evidence=key) for group, image, key in [
+            ('a', 'one', 'first'), ('b', 'one', anchor), ('c', None, anchor),
+            ('c', None, 'common'), ('d', None, 'common'), ('e', None, 'other')]]
+        result = lumen._overlap(rows)
+        self.assertEqual(result, lumen._overlap(reversed(rows)))
+        self.assertEqual(result['by_image']['event_counts'], [2, 2, 1, 1])
+        self.assertEqual(result['plus_ref']['event_counts'], [4, 1, 1])
+        self.assertEqual(result['plus_labels']['event_counts'], [5, 1])
+        self.assertEqual(lumen._overlap(rows[1:])['plus_labels']['components'], 2)
+        self.assertEqual(lumen._overlap(rows[:2] + rows[3:])['plus_labels']['components'], 3)
+
+    def test_isolation_is_anonymous_and_rejects_incomplete_input(self):
+        before = lumen.manifest(self.root)
+        view = lumen.isolation_report(self.root)
+        self.assertEqual(before, lumen.manifest(self.root))
+        self.assertEqual(view['training'], 'hold')
+        self.assertFalse(view['split_authorized'] or view['independence_verified'])
+        for private in ('boat', 'paper', 'fixture'):
+            self.assertNotIn(private, json.dumps(view))
+        self.e.file.with_suffix('.lock').touch()
+        with self.assertRaises(ValueError):
+            lumen.isolation_report(self.root)
+        with self.assertRaises(ValueError):
+            lumen.isolation_report(self.root / 'unavailable')
+
+    def test_isolation_fails_if_audit_changes(self):
+        from unittest.mock import patch
+        before = lumen.audit(self.root)
+        with patch.object(lumen, 'audit', side_effect=[before, []]), self.assertRaises(ValueError):
+            lumen.isolation_report(self.root)
+        with patch.object(lumen, 'audit', return_value=[dict(before[0], digest='0' * 64)]), self.assertRaises(ValueError):
+            lumen.isolation_report(self.root)
+
     def test_truncation_and_tamper(self):
         original = self.e.file.read_bytes()
         self.e.add(*self.step)

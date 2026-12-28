@@ -211,6 +211,78 @@ def manifest(root):
                 for p in root.rglob('*') if p.is_file() and '.git' not in p.relative_to(root).parts}))
 
 
+def _overlap(rows):
+    """Compare three linkage assumptions; never assign a training/evaluation split."""
+    from collections import Counter, defaultdict
+    sizes = Counter()
+    assets, anchors, labels = (defaultdict(set) for _ in range(3))
+    for row in rows:
+        group = row['group']
+        sizes[group] += 1
+        if row['asset']:
+            assets[row['asset']].add(group)
+        key = row['evidence']
+        if re.fullmatch(r'ref-[0-9a-f]{48}', key):
+            anchors[key].add(group)
+        else:
+            labels[key].add(group)
+    parent = {g: g for g in sizes}
+    weight = dict(sizes)
+
+    def find(g):
+        while parent[g] != g:
+            parent[g] = parent[parent[g]]
+            g = parent[g]
+        return g
+
+    def merge(index):
+        for groups in index.values():
+            members = iter(groups)
+            a = find(next(members))
+            for g in members:
+                b = find(g)
+                if a != b:
+                    if weight[a] < weight[b]:
+                        a, b = b, a
+                    parent[b] = a
+                    weight[a] += weight.pop(b)
+        return dict(shared_keys=sum(len(v) > 1 for v in index.values()), components=len(weight),
+                    event_counts=sorted(weight.values(), reverse=True))
+
+    return dict(groups=len(sizes), events=sum(sizes.values()), by_image=merge(assets),
+                plus_ref=merge(anchors), plus_labels=merge(labels), training='hold',
+                split_authorized=False, independence_verified=False)
+
+
+def isolation_report(root):
+    root = Path(root)
+    files = root / 'episodes'
+    if not files.is_dir() or any(files.glob('*.lock')):
+        raise ValueError('busy or missing')
+    before = audit(root)
+    if not before:
+        raise ValueError('empty')
+    rows = []
+    for item in before:
+        batch = read(files / (item['episode'] + '.jsonl'))
+        if digest(b''.join(pack(row) + b'\n' for row in batch)) != item['digest']:
+            raise ValueError('changed')
+        rows.extend(batch)
+    result = _overlap(rows)
+    if before != audit(root) or any(files.glob('*.lock')):
+        raise ValueError('changed')
+    return dict(result, state='checked', episodes=len(before))
+
+
 if __name__ == '__main__':
     import sys
-    print(json.dumps(audit(sys.argv[1])))
+    if len(sys.argv) == 3 and sys.argv[1] == '--isolation':
+        try:
+            print(json.dumps(isolation_report(sys.argv[2])))
+        except Exception:
+            print(json.dumps(dict(state='unavailable', training='hold', split_authorized=False, independence_verified=False)))
+            sys.exit(1)
+    elif len(sys.argv) == 2 and not sys.argv[1].startswith('-'):
+        print(json.dumps(audit(sys.argv[1])))
+    else:
+        sys.exit(2)
