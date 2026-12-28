@@ -50,6 +50,31 @@ public class OfflineCatalogTests
         finally { dir.Delete(true); }
     }
 
+    [Fact] public void InquiryHistoryCanOnlyRemoveMethodsWithinItsBinding()
+    {
+        var profile = Card with { TaskChecks = Enum.GetNames<TaskDomain>() };
+        var seed = TaskInquiry.Plan(profile);
+        Assert.Equal(9, seed.Questions.Length);
+        var gaps = seed.Questions.SelectMany(q => q.Methods.Select(m => new InquiryGap(q.Domain, m, "unavailable"))).ToArray();
+        var full = new InquiryHistory(seed.Binding, gaps);
+        var blocked = TaskInquiry.Plan(profile, full);
+        Assert.All(blocked.Questions, q => Assert.Equal("unresolved", q.Next));
+        Assert.False(blocked.IdleConfirmed);
+        Assert.False(blocked.ActionAuthorized);
+        Assert.True(blocked.ReviewRequired);
+        var one = TaskInquiry.Plan(profile, new(seed.Binding, [new("Playback", "main-controls", "timeout")]));
+        Assert.DoesNotContain("main-controls", one.Questions.Single(q => q.Domain == "Playback").Methods);
+        Assert.Equal(gaps.Length - 1, one.Questions.Sum(q => q.Methods.Length));
+        Assert.Throws<InvalidDataException>(() => TaskInquiry.Plan(Card));
+        Assert.Throws<InvalidDataException>(() => TaskInquiry.Plan(profile with { ReviewedVersion = "other" }));
+        Assert.Throws<InvalidDataException>(() => TaskInquiry.Plan(profile with { Id = "other" }, full));
+        Assert.Throws<InvalidDataException>(() => TaskInquiry.Plan(profile with { TaskChecks = ["Edit"] }, full));
+        foreach (InquiryGap[] bad in new InquiryGap[][] { [null!], [gaps[0], gaps[0]],
+            [new("Playback", "sync-roster", "unavailable")], [new("Playback", "main-controls", "authorized")],
+            [new("playback", "media-clock", "timeout")] })
+            Assert.Throws<InvalidDataException>(() => TaskInquiry.Plan(profile, new(seed.Binding, bad)));
+    }
+
     [Fact] public void TaskChecksAreReviewedQuestionsNotExecutionFields()
     {
         var original = OfflineCatalog.Decode(Encode(Card)).Profiles.Single();

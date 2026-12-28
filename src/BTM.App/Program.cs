@@ -14,6 +14,10 @@ internal static class Program
         if (args is ["--transfer-plan"]) return PreferenceReplay.Report(plan: true);
         if (args is ["--transfer-review"]) return PreferenceReplay.Report(transfer: true);
         if (args is ["--preference-review"]) return PreferenceReplay.Report();
+        if (args.Any(a => a.StartsWith("--catalog-inquiry", StringComparison.OrdinalIgnoreCase)) &&
+            args is not ["--catalog-inquiry" or "--catalog-inquiry-replay", _]) return 2;
+        if (args is ["--catalog-inquiry", var inquiryId]) return CatalogInquiry.Report(inquiryId, false);
+        if (args is ["--catalog-inquiry-replay", var replayId]) return CatalogInquiry.Report(replayId, true);
         if (args is ["--catalog-sketch", var sketchId]) return CatalogDiscovery.Sketch(sketchId);
         if (args is ["--catalog-suggest", var product, var intent]) return CatalogDiscovery.Report(product, intent);
         if (args is ["--catalog-intake", var intakeId]) return CatalogIntake.Report(intakeId);
