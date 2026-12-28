@@ -57,6 +57,7 @@ internal sealed class CatalogDesk : Form
             quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
+        NativePreference.AddTo(commands);
         commands.Controls.AddRange([preferences, reload, check, checklist, protect, close, menu, follow, finish, launch]);
         preferences.Click += (_, _) => ShowPreference();
         list.ItemActivate += (_, _) => ShowPreference();

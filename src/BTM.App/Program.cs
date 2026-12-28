@@ -10,6 +10,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Contains("--saved-close")) return args is ["--saved-close"] ? NativePreference.Report() : 2;
         if (args is ["--upload-review"]) return PreferenceReplay.Report(upload: true);
         if (args is ["--transfer-plan"]) return PreferenceReplay.Report(plan: true);
         if (args is ["--transfer-review"]) return PreferenceReplay.Report(transfer: true);
