@@ -2,7 +2,7 @@ namespace BTM.Core;
 
 public enum SurfaceIntent { Settings, General, LoginPreference, Exit }
 public enum SurfaceRole { Command, MenuItem, Label, Tab, Toggle, Other }
-public sealed record PublicControl(string Label, SurfaceRole Role, int Container, bool Enabled, bool? Checked);
+public sealed record PublicControl(string Label, SurfaceRole Role, int Container, bool Enabled, bool? Checked, bool? Selected = null);
 public sealed record SurfaceAdvice(string Status, string Tool, string? Label = null, bool? Checked = null)
 {
     public bool ActionAuthorized => false;

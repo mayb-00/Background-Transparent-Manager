@@ -17,6 +17,7 @@ internal sealed class CatalogDesk : Form
     private CatalogRuntime.Launcher? launcher;
     private CatalogRuntime.HomeWitness? witness;
     private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
+    private readonly Button quiet = new() { Text = "静候变化", AutoSize = true };
     private CancellationTokenSource? observing;
     private bool busy;
     private DeskRow? Selected => list.SelectedItems.Count == 1 ? list.SelectedItems[0].Tag as DeskRow : null;
@@ -34,7 +35,8 @@ internal sealed class CatalogDesk : Form
         if (quick)
         {
             reload.Text = "快速预览";
-            commands.Controls.Add(verify);
+            commands.Controls.AddRange([verify, quiet]);
+            quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
         commands.Controls.AddRange([reload, check, close, menu, follow, finish, launch]);
@@ -75,6 +77,36 @@ internal sealed class CatalogDesk : Form
         Shown += async (_, _) => await Run(null);
         FormClosing += (_, e) => { if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
     }
+    private async Task WaitForChange()
+    {
+        if (busy || Selected is not { Current: true } row || row.Pins.Length == 0) return;
+        using var source = new CancellationTokenSource();
+        observing = source;
+        busy = true; commands.Enabled = list.Enabled = false;
+        observe.Enabled = true; observe.Text = "停止静候";
+        status.Text = "正在复核本次实例…";
+        string message;
+        try
+        {
+            IProgress<string> progress = new Progress<string>(s => { if (observing == source) status.Text = s; });
+            var result = await Task.Run(() => QuietObservation.Wait(row.Profile, 90, source.Token, row,
+                (count, _) => progress.Report($"只读等待 {count} 个原实例退出或登录项通知，最长 90 秒，不会结束进程。")));
+            source.Token.ThrowIfCancellationRequested();
+            string reason = result.Wake switch { "member-exit" => "原实例退出", "run-key" => "系统登录项通知", _ => "静候到期" };
+            message = reason + " · " + (result.State switch
+            {
+                "empty-sample" => "一次未见组件，可再间隔复查。",
+                "same-sample" => "当前实例未变。",
+                "subset-sample" => "部分原实例仍在，保留。",
+                _ => "实例、窗口或状态变化，请重新核对。"
+            });
+        }
+        catch (OperationCanceledException) { message = "已停止静候，未操作应用。"; }
+        catch (Exception e) when (e is not OutOfMemoryException) { message = "无法确认，保留。"; }
+        finally { observing = null; busy = false; observe.Text = "用后跟随"; }
+        await Run(null, single: true);
+        if (Selected?.Current == true) status.Text = message;
+    }
     private static DeskPin? ParentCandidate(DeskRow? row) => row?.Current == true ? row.Profile.Pair?.Select(row.Profile, row.Pins) : null;
     private static string Describe(UseStep step) => step switch
     {
@@ -86,7 +118,7 @@ internal sealed class CatalogDesk : Form
         UseStep.Expired => "跟随已到期，未确认退出。",
         _ => "采样不全、实例或状态变化，停止跟随。"
     };
-    private static LoginEvidence LoginHint(DeskRow row)
+    internal static LoginEvidence LoginHint(DeskRow row)
     {
         if (!row.Current || row.Root == null) return new(LoginSignal.Unknown, 0);
         try
@@ -105,6 +137,7 @@ internal sealed class CatalogDesk : Form
     {
         var row = Selected;
         verify.Enabled = row != null;
+        quiet.Enabled = row?.Current == true && row.Pins.Length is > 0 and <= 60;
         check.Enabled = row?.Current == true;
         close.Enabled = row?.Window != null;
         menu.Enabled = row?.Current == true && row.Pins.Length > 0 && row.Profile.MenuExit.Length > 0;

@@ -12,7 +12,7 @@ internal static class CatalogDiscovery
 
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(nint h, int index);
 
-    private static SurfaceAdvice Read(string id, SurfaceIntent intent)
+    private static object Read(string id, SurfaceIntent intent, bool route)
     {
         var profile = CatalogRuntime.Load().Profiles.Single(p => p.Id == id);
         var row = CatalogRuntime.Inspect(profile);
@@ -47,7 +47,10 @@ internal static class CatalogDiscovery
                     bool? value = null;
                     if (role == SurfaceRole.Toggle && control.TryGetCurrentPattern(TogglePattern.Pattern, out var pattern))
                         value = ((TogglePattern)pattern).Current.ToggleState switch { ToggleState.On => true, ToggleState.Off => false, _ => null };
-                    items.Add(new(text, role, container, node.IsEnabled, value));
+                    bool? selected = null;
+                    if (role == SurfaceRole.Tab && control.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection))
+                        selected = ((SelectionItemPattern)selection).Current.IsSelected;
+                    items.Add(new(text, role, container, node.IsEnabled, value, selected));
                 }
             }
             // Compact native popups often wrap each label in its own non-interactive Group.
@@ -66,16 +69,18 @@ internal static class CatalogDiscovery
         if (!row.Pins.OrderBy(p => p.Id).SequenceEqual(current.Pins.OrderBy(p => p.Id)) || GetForegroundWindow() != h ||
             GetWindowThreadProcessId(h, out int pid) != thread || pid != owner || !original.SequenceEqual(AutomationElement.FromHandle(h).GetRuntimeId()))
             throw new InvalidDataException();
+        if (route) return ResearchRoute.Login(profile.Name, items, true, small);
         return SurfaceStudy.Suggest(intent, profile.Name, items, true, small);
     }
 
     internal static int Report(string id, string query)
     {
         using var output = new StreamWriter(Console.OpenStandardOutput());
-        if (!Enum.TryParse<SurfaceIntent>(query, true, out var intent) || !Enum.IsDefined(intent)) return 2;
+        bool route = query == "LoginRoute";
+        if (!Enum.TryParse<SurfaceIntent>(route ? "LoginPreference" : query, true, out var intent) || !Enum.IsDefined(intent)) return 2;
         try
         {
-            var task = Task.Run(() => Read(id, intent));
+            var task = Task.Run(() => Read(id, intent, route));
             var advice = task.WaitAsync(TimeSpan.FromSeconds(9)).GetAwaiter().GetResult();
             output.WriteLine(JsonSerializer.Serialize(advice));
             return 0;
