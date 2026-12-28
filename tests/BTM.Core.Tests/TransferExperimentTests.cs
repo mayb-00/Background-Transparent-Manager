@@ -22,6 +22,30 @@ public class TransferExperimentTests
     }
 
     [Fact]
+    public void CompilePredictsBothResumeOrdersWithoutGrantingAuthority()
+    {
+        foreach (var first in new[] { 0, 1 })
+        {
+            TransferStep[] proposal = [Steps[0], Steps[1], Steps[2], new(1, TransferMove.Pause),
+                new(first, TransferMove.Resume), new(first, TransferMove.Finish),
+                new(1 - first, TransferMove.Resume), new(1 - first, TransferMove.Finish)];
+            var payload = TransferExperiment.Compile(proposal);
+            Assert.Equal(payload, TransferExperiment.Compile(proposal));
+            using var doc = System.Text.Json.JsonDocument.Parse(payload);
+            Assert.False(doc.RootElement.GetProperty("ActionAuthorized").GetBoolean());
+            var frames = doc.RootElement.GetProperty("Expected");
+            Assert.Equal(8, frames.GetArrayLength());
+            Assert.Equal((int)TransferState.Paused, frames[3][first].GetInt32());
+            Assert.Equal((int)TransferState.Active, frames[4][first].GetInt32());
+            Assert.Equal((int)TransferState.Paused, frames[4][1 - first].GetInt32());
+            Assert.Equal((int)TransferState.Complete, frames[7][first].GetInt32());
+        }
+        Assert.Throws<InvalidDataException>(() => TransferExperiment.Compile([.. Steps, new(0, (TransferMove)100)]));
+        Assert.Throws<InvalidDataException>(() => TransferExperiment.Compile([Steps[0], Steps[0], .. Steps[1..]]));
+        Assert.Throws<InvalidDataException>(() => TransferExperiment.Compile(Steps[..5]));
+    }
+
+    [Fact]
     public void TwelveStepsIsAnInclusiveLimit()
     {
         TransferStep[] pair = [Steps[2], Steps[4]];

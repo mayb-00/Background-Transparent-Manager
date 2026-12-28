@@ -10,6 +10,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--transfer-plan"]) return PreferenceReplay.Report(plan: true);
         if (args is ["--transfer-review"]) return PreferenceReplay.Report(transfer: true);
         if (args is ["--preference-review"]) return PreferenceReplay.Report();
         if (args is ["--catalog-suggest", var product, var intent]) return CatalogDiscovery.Report(product, intent);

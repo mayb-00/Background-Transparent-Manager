@@ -41,6 +41,16 @@ public static class TransferExperiment
 
     public static bool IsBounded(TransferStep[] proposal) => Expected(proposal) != null;
 
+    // No free-form values, host identifiers, or commands. Fingerprint the complete normalized prediction.
+    public static byte[] Compile(TransferStep[] proposal)
+    {
+        if (proposal is not { Length: >= 4 and <= 12 }) throw new InvalidDataException();
+        var steps = proposal.ToArray();
+        var predictions = Expected(steps) ?? throw new InvalidDataException();
+        var normalized = new { Schema = 1, Steps = steps, Expected = predictions, ActionAuthorized = false };
+        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(normalized);
+    }
+
     public static TransferVerdict Review(TransferStep[] proposal, TransferObservation[] observations)
     {
         var expected = Expected(proposal);

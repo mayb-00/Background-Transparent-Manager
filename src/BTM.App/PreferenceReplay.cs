@@ -8,7 +8,7 @@ internal static class PreferenceReplay
 {
     private sealed record TransferTrial(TransferStep[] Steps, TransferObservation[] Frames);
 
-    internal static int Report(bool transfer = false)
+    internal static int Report(bool transfer = false, bool plan = false)
     {
         using var writer = new StreamWriter(Console.OpenStandardOutput());
         try
@@ -23,6 +23,14 @@ internal static class PreferenceReplay
                 AllowDuplicateProperties = false, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true,
                 UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, MaxDepth = transfer ? 6 : 4
             };
+            if (plan)
+            {
+                var steps = JsonSerializer.Deserialize<TransferStep[]>(bytes.AsSpan(0, length), options) ?? throw new InvalidDataException();
+                var payload = TransferExperiment.Compile(steps);
+                var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
+                writer.WriteLine(JsonSerializer.Serialize(new { Plan = JsonSerializer.Deserialize<JsonElement>(payload), Digest = digest, ActionAuthorized = false }));
+                return 0;
+            }
             if (transfer)
             {
                 var trial = JsonSerializer.Deserialize<TransferTrial>(bytes.AsSpan(0, length), options) ?? throw new InvalidDataException();
@@ -38,7 +46,7 @@ internal static class PreferenceReplay
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            writer.WriteLine(transfer ? JsonSerializer.Serialize(new TransferVerdict("invalid", 0, [])) :
+            writer.WriteLine(transfer || plan ? JsonSerializer.Serialize(new TransferVerdict("invalid", 0, [])) :
                 JsonSerializer.Serialize(new CourseVerdict("invalid", "research.stop")));
             return 2;
         }
