@@ -117,6 +117,8 @@
 !/tools/catalog/EditionWriter.cs
 !/tools/research.py
 !/tools/field_course.py
+!/tools/research_queue.py
+!/tests/test_research_queue.py
 !/tests/test_field_course.py
 !/tools/research_probe.py
 !/tools/research_guard.py

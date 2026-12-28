@@ -137,6 +137,7 @@ internal static partial class CatalogRuntime
             using var file = File.OpenRead(Path.Combine(row.Root!, root.File));
             CheckTree(row);
             await Task.Delay(2500);
+            AudioActivity.RequireNoActiveAudio(row);
             var live = Refresh(row) with { Witness = row.Witness };
             CheckTree(live);
             if (held.Values.Any(p => p.HasExited) || approval.ConsumeTree(live.Pins, row.Witness?.Original, row.Witness?.Document == true) != root) throw new InvalidOperationException();

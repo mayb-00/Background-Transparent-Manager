@@ -252,6 +252,7 @@ internal static partial class CatalogRuntime
             CheckIndependent(process);
             if (!Refresh(row).Pins.SequenceEqual(row.Pins)) throw new InvalidOperationException();
             await Task.Delay(2000);
+            AudioActivity.RequireNoActiveAudio(row);
             var live = Refresh(row);
             CheckIndependent(process);
             if (Pin(process, path, image) != root || !HasOnlyExpectedWindows(root.Id, 0) ||
@@ -308,6 +309,7 @@ internal static partial class CatalogRuntime
             if (!Valid()) throw new InvalidDataException();
             if (action == DeskAction.CloseWindow)
             {
+                AudioActivity.RequireNoActiveAudio(row);
                 approval.Consume(Refresh(row).Pins);
                 int parent = launcher == null ? 0 : ObservedParent.Read(p);
                 var window = (nint)pin.Window;
@@ -331,6 +333,7 @@ internal static partial class CatalogRuntime
                     if (StudyLibrary.Load(true).Any(pair => pair.Rule.Components.Any(c =>
                         Path.GetFileName(c.File).Equals(instance.File, Eq)))) throw new InvalidDataException();
                     CheckIndependent(p);
+                    AudioActivity.RequireNoActiveAudio(row);
                     var live = Refresh(row);
                     // Not atomic with Windows service changes. Fail on either side of the slow full scan.
                     approval.ConsumeResidual(live.Pins, () =>

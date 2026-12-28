@@ -17,6 +17,9 @@ internal sealed class CatalogDesk : Form
     private CatalogRuntime.Launcher? launcher;
     private CatalogRuntime.HomeWitness? witness;
     private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
+    private readonly Button activity = new() { Text = "核对先存任务", AutoSize = true };
+    private readonly Button continuous = new() { Text = "连续复查", AutoSize = true };
+    private bool policyRunning, closeAfterPolicy;
     private readonly Button quiet = new() { Text = "静候变化", AutoSize = true };
     private CancellationTokenSource? observing;
     private bool busy;
@@ -35,7 +38,19 @@ internal sealed class CatalogDesk : Form
         if (quick)
         {
             reload.Text = "快速预览";
-            commands.Controls.AddRange([verify, quiet]);
+            commands.Controls.AddRange([verify, quiet, continuous, activity]);
+            activity.Click += async (_, _) =>
+            {
+                if (busy || Selected is not { Current: true } row || row.Pins.Length == 0) return;
+                busy = true; commands.Enabled = list.Enabled = false;
+                try
+                {
+                    var intake = await CatalogIntake.Inspect(row);
+                    status.Text = intake.Review.Description + " " + intake.Evidence.Summary;
+                }
+                finally { busy = false; commands.Enabled = list.Enabled = true; ShowDetails(); }
+            };
+            continuous.Click += async (_, _) => await Continuous();
             quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
@@ -75,7 +90,47 @@ internal sealed class CatalogDesk : Form
         launch.Click += async (_, _) => await Run(null, start: true);
         FormClosed += (_, _) => { launcher?.Dispose(); witness?.Dispose(); };
         Shown += async (_, _) => await Run(null);
-        FormClosing += (_, e) => { if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
+        FormClosing += (_, e) =>
+        {
+            if (policyRunning)
+            {
+                closeAfterPolicy = true;
+                observing?.Cancel();
+            }
+            if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
+        };
+    }
+    private static async Task<TaskEvidence> ReadActivity(DeskRow row)
+    {
+        try { return await Task.Run(() => AudioActivity.Check(row)).WaitAsync(TimeSpan.FromSeconds(10)); }
+        catch (TimeoutException) { return new(AudioFact.Unknown); }
+    }
+    private async Task Continuous()
+    {
+        if (busy || Selected is not { Current: true } row || row.Pins.Length != 0) return;
+        using var source = new CancellationTokenSource();
+        observing = source;
+        busy = policyRunning = true;
+        commands.Enabled = list.Enabled = false;
+        observe.Enabled = true;
+        observe.Text = "撤销连续复查";
+        status.Text = "仅本窗口生效，最多 30 分钟或 32 轮。不启动、关闭或结束应用。";
+        string message;
+        try
+        {
+            IProgress<CatalogPolicy.Update> progress = new Progress<CatalogPolicy.Update>(u =>
+            {
+                if (observing == source && !source.IsCancellationRequested) status.Text = u.Describe() + "  ·  最长 30 分钟";
+            });
+            var result = await Task.Run(() => CatalogPolicy.Run(row, 1800, source.Token, progress.Report));
+            message = source.IsCancellationRequested ? "已撤销连续复查。" : result.Describe();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { message = "连续复查已停止，请重新核验。"; }
+        finally { policyRunning = busy = false; observing = null; observe.Text = "用后跟随"; }
+        if (IsDisposed || Disposing) return;
+        if (closeAfterPolicy) { Close(); return; }
+        await Run(null, single: true);
+        if (Selected?.Current == true) status.Text = message;
     }
     private async Task WaitForChange()
     {
@@ -140,6 +195,8 @@ internal sealed class CatalogDesk : Form
     {
         var row = Selected;
         verify.Enabled = row != null;
+        activity.Enabled = row?.Current == true && row.Pins.Length > 0;
+        continuous.Enabled = row?.Current == true && row.Pins.Length == 0;
         quiet.Enabled = row?.Current == true && row.Pins.Length is > 0 and <= 60;
         check.Enabled = row?.Current == true;
         close.Enabled = row?.Window != null;
@@ -189,6 +246,8 @@ internal sealed class CatalogDesk : Form
                 };
                 if (MessageBox.Show(this, $"{target.Profile.Name} · {target.Profile.Version}\n{detail}\n\n程序不能自动确认所有任务。确认没有编辑、会议、传输或同步，仅授权本次操作？",
                     "核对现有实例", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                var evidence = await ReadActivity(target);
+                if (evidence.Protect) { status.Text = evidence.Summary; return; }
                 status.Text = action == DeskAction.RequestExit ? "请展开目标应用原生菜单，不要重复点击。" : "正在复核实例…";
                 result = await Task.Run(() => CatalogRuntime.Execute(target, action.Value, approval, launcher));
             }

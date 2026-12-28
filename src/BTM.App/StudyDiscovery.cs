@@ -23,8 +23,23 @@ internal static class StudyDiscovery
     private static extern SafeFileHandle CreateToolhelp32Snapshot(uint flags, uint id);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool Process32FirstW(SafeFileHandle snapshot, ref Entry entry);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern bool Process32NextW(SafeFileHandle snapshot, ref Entry entry);
+
+    // Wake hint only. No match means keep waiting, not that the application is absent.
+    internal static bool WakeHint(HashSet<string> names, CancellationToken stop)
+    {
+        using var snapshot = CreateToolhelp32Snapshot(2, 0);
+        var entry = new Entry { Size = (uint)Marshal.SizeOf<Entry>() };
+        if (snapshot.IsInvalid || !Process32FirstW(snapshot, ref entry)) throw new IOException();
+        do
+        {
+            stop.ThrowIfCancellationRequested();
+            if (names.Contains(entry.File)) return true;
+        } while (Process32NextW(snapshot, ref entry));
+        if (Marshal.GetLastPInvokeError() != 18) throw new IOException(); // ERROR_NO_MORE_FILES
+        return false;
+    }
 
     // Explicit, bounded inventory. No execution or recursive traversal through links.
     internal static ComponentDraft Nearby(StudyRule card, StudyRule[] library, CancellationToken cancel)

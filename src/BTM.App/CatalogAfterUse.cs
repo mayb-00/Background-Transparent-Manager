@@ -61,6 +61,7 @@ internal static partial class CatalogRuntime
                     Pin(children.Single(p => p.Id == pin.Id), Path.Combine(row.Root!, pin.File), row.Profile.Images.Single(i => i.File == pin.File), true) == pin);
             }
             var target = children.Single(p => p.Id == selected.Id);
+            AudioActivity.RequireNoActiveAudio(row);
             if (!Exact() || approval.ConsumeParent(Refresh(row).Pins, Exact) != selected) throw new InvalidOperationException();
             target.Kill(false);
             await target.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(4));

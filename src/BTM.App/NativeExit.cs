@@ -31,6 +31,7 @@ internal static class NativeExit
             var item = matches[0];
             var id = item.GetRuntimeId();
             var parent = TreeWalker.RawViewWalker.GetParent(item)?.GetRuntimeId();
+            AudioActivity.RequireNoActiveAudio(row);
             var now = CatalogRuntime.Refresh(row);
             // A menu can become the process's main handle, but must not replace a lost window.
             var oldWindow = (nint)row.Pins.Single(old => old.Id == pid).Window;
