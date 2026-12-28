@@ -12,12 +12,13 @@ internal static class CatalogArrivals
             ids.Length is < 2 or > 13 || ids.Distinct().Count() != ids.Length) return 2;
         using var output = new StreamWriter(Console.OpenStandardOutput()) { AutoFlush = true };
         var clock = Stopwatch.StartNew();
-        int scans = 0;
+        var window = new ScanWindow();
+        ScanWindow.Summary? timing = null;
         var run = Guid.NewGuid().ToString("N");
         bool partial = false;
         void Emit(string? id, string state, int? count = null) => output.WriteLine(JsonSerializer.Serialize(new
         {
-            run, id, state, count, scans, ms = clock.ElapsedMilliseconds, cause = "unknown", actionAuthorized = false
+            run, id, state, count, scans = window.Count, ms = clock.ElapsedMilliseconds, cause = "unknown", actionAuthorized = false, timing
         }));
         try
         {
@@ -36,6 +37,7 @@ internal static class CatalogArrivals
             if (waiting.Count == 0) { Emit(null, "no-targets"); return 1; }
             var batch = new ArrivalBatch(waiting.Select(x => (x.Key, Path.GetFileName(x.Value.Profile.Images[0].File))).ToArray());
             Emit(null, "armed", waiting.Count);
+            var active = Stopwatch.StartNew();
             using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
             var token = budget.Token;
             DeskPin[]? Inspect(string id)
@@ -51,7 +53,7 @@ internal static class CatalogArrivals
                 {
                     batch.ReopenDue(clock.ElapsedMilliseconds);
                     var hints = StudyDiscovery.ArrivalHints(batch, token);
-                    scans++;
+                    window.Sample(active.ElapsedMilliseconds);
                     pending.UnionWith(hints);
                     foreach (var (id, follow) in late.ToArray())
                     {
@@ -103,7 +105,9 @@ internal static class CatalogArrivals
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            var summary = window.Measure(seconds * 1000L, active.ElapsedMilliseconds);
             foreach (var id in waiting.Keys) Emit(id, pending.Contains(id) ? "hint-expired" : "deadline");
+            timing = summary;
             partial |= pending.Count > 0;
             Emit(null, waiting.Count == 0 ? "finished" : "expired");
             return partial ? 1 : 0;

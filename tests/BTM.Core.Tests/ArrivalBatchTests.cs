@@ -3,6 +3,30 @@ using Xunit;
 
 public class ArrivalBatchTests
 {
+    [Theory]
+    [InlineData(299996, false)]
+    [InlineData(299999, false)]
+    [InlineData(300000, true)]
+    [InlineData(300001, true)]
+    public void ActualWindowDoesNotRoundEarlyTimeoutUp(long elapsed, bool reached)
+    {
+        var window = new ScanWindow();
+        Assert.Null(window.Measure(300000, elapsed).SpanMs);
+        window.Sample(4);
+        var single = window.Measure(300000, elapsed);
+        Assert.Equal(0L, single.SpanMs);
+        Assert.Null(single.LongestGapMs);
+        window.Sample(5011);
+        window.Sample(10012);
+        var summary = window.Measure(300000, elapsed);
+        Assert.Equal(reached, summary.ReachedDuration);
+        Assert.Equal(5007L, summary.LongestGapMs);
+        Assert.Equal(3, summary.Completed);
+        Assert.Equal(elapsed, summary.FirstDelayMs + summary.SpanMs + summary.TailMs);
+        Assert.Throws<ArgumentOutOfRangeException>(() => window.Sample(10011));
+        Assert.Throws<InvalidDataException>(() => window.Measure(300000, 10011));
+    }
+
     [Fact]
     public void SharedNamesWakeEachProfileOnce()
     {
