@@ -13,6 +13,43 @@ public class OfflineCatalogTests
     private static readonly DeskPin Only = new(12, 25, "helper.exe", 0);
     private static byte[] Encode(params OfflineProfile[] profiles) => JsonSerializer.SerializeToUtf8Bytes(new OfflineCatalog(1, profiles));
 
+    [Theory]
+    [InlineData(0, 0, "not-found")]
+    [InlineData(0, 1, "scope")]
+    [InlineData(1, 0, "unique")]
+    [InlineData(1, 1, "scope")]
+    [InlineData(2, 0, "ambiguous")]
+    [InlineData(2, 1, "ambiguous")]
+    public void OtherVolumesAreNotSilentlyIgnored(int direct, int uncertain, string result) =>
+        Assert.Equal(result, ImageReview.Scope(direct, uncertain));
+
+    [Fact] public void UnusedImageChangesAreNotPassedToSignatureChecks()
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            var raw = new byte[] { 1, 2, 3 };
+            var stamp = Card.Images[1] with { Digest = Convert.ToHexString(SHA256.HashData(raw)) };
+            var card = Card with { Images = [Card.Images[0], stamp] };
+            var path = Path.Combine(dir.FullName, stamp.File);
+            bool called = false;
+            ImageReview Inspect() => ImageReview.Inspect(dir.FullName, card, 1, (_, _) => called = true);
+            Assert.Equal("missing", Inspect().State);
+            File.WriteAllBytes(path, [3, 2, 1]);
+            Assert.Equal("changed", Inspect().State);
+            Assert.False(called);
+            File.WriteAllBytes(path, raw);
+            Assert.Equal("signer", ImageReview.Inspect(dir.FullName, card, 1, (_, _) => false).State);
+            var result = Inspect();
+            Assert.True(called);
+            Assert.Equal("matched", result.State);
+            Assert.False(result.ActionAuthorized);
+            var escape = card with { Images = [stamp with { File = Path.Combine("..", "file") }] };
+            Assert.Equal("scope", ImageReview.Inspect(dir.FullName, escape, 0, (_, _) => true).State);
+        }
+        finally { dir.Delete(true); }
+    }
+
     [Fact] public void TaskChecksAreReviewedQuestionsNotExecutionFields()
     {
         var original = OfflineCatalog.Decode(Encode(Card)).Profiles.Single();
