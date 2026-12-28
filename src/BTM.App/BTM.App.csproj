@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="../BTM.Core/BTM.Core.csproj" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
+    <EmbeddedResource Condition="'$(LoginRoutes)' != ''" Include="$(LoginRoutes)" LogicalName="BTM.Login.routes" />
     <EmbeddedResource Condition="'$(ShellCard)' != ''" Include="$(ShellCard)" LogicalName="BTM.Shell.card" />
     <EmbeddedResource Condition="'$(CloseCard)' != ''" Include="$(CloseCard)" LogicalName="BTM.Close.card" />
     <EmbeddedResource Condition="'$(EditionPin)' != ''" Include="$(EditionPin)" LogicalName="BTM.Edition.pin" />

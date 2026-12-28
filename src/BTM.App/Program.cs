@@ -10,6 +10,7 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Contains("--catalog-login")) return args is ["--catalog-login", var loginId] ? CatalogLogin.Report(loginId) : 2;
         if (args.Contains("--shell-entry")) return args is ["--shell-entry", var entryId] ? ShellEntryReader.Report(entryId) : 2;
         if (args.Contains("--saved-close")) return args is ["--saved-close"] ? NativePreference.Report() : 2;
         if (args is ["--upload-review"]) return PreferenceReplay.Report(upload: true);

@@ -60,7 +60,24 @@ internal sealed class CatalogDesk : Form
             quiet.Click += async (_, _) => await WaitForChange();
             verify.Click += async (_, _) => await Run(null, single: true);
         }
-        commands.Controls.AddRange([shellEntry, receiptButton]);
+        var login = new Button { Text = "开机启动…", AutoSize = true };
+        commands.Controls.AddRange([login, shellEntry, receiptButton]);
+        login.Click += async (_, _) =>
+        {
+            if (busy || Selected is not { } row) return;
+            busy = true; commands.Enabled = list.Enabled = false;
+            try
+            {
+                string message;
+                try { message = await Task.Run(() => CatalogLogin.Describe(row.Profile)); }
+                catch (Exception e) when (e is not OutOfMemoryException) { message = "读取未完成，登录登记和应用设置均未确认。"; }
+                if (!IsDisposed && !Disposing)
+                    MessageBox.Show(this, message, row.Profile.Name + " · 开机启动", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            finally { busy = false; commands.Enabled = list.Enabled = true; ShowDetails(); }
+        };
+        list.SelectedIndexChanged += (_, _) => login.Enabled = Selected != null;
+        login.Enabled = false;
         receiptButton.Click += (_, _) =>
         {
             if (!busy && lastReceipt != null)
@@ -221,7 +238,10 @@ internal sealed class CatalogDesk : Form
     };
     internal static LoginEvidence LoginHint(DeskRow row)
     {
-        if (!row.Current || row.Root == null) return new(LoginSignal.Unknown, 0);
+        return row.Current && row.Root != null ? ReadLogin(row.Profile, row.Root) : new(LoginSignal.Unknown, 0);
+    }
+    internal static LoginEvidence ReadLogin(OfflineProfile profile, string root)
+    {
         try
         {
             const string prefix = @"Software\Microsoft\Windows\CurrentVersion\";
@@ -230,7 +250,7 @@ internal sealed class CatalogDesk : Form
             var overlays = (approved?.GetValueNames() ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var values = (run?.GetValueNames() ?? []).Select(name =>
                 (run!.GetValue(name, null, Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string ?? "", overlays.Contains(name)));
-            return LoginEvidence.Inspect(row.Profile.Images.Select(i => Path.Combine(row.Root, i.File)), values);
+            return LoginEvidence.Inspect(profile.Images.Select(i => Path.Combine(root, i.File)), values);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { return new(LoginSignal.Unknown, 0); }
     }

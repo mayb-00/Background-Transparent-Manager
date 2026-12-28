@@ -5,8 +5,9 @@ namespace BTM.App;
 
 internal static class CatalogDrift
 {
-    private static (string State, ImageReview[] Images) Inspect(OfflineProfile profile)
+    internal static (string State, ImageReview[] Images) Inspect(OfflineProfile profile, out string? verifiedRoot)
     {
+        verifiedRoot = null;
         try
         {
             var roots = new List<string>();
@@ -33,8 +34,10 @@ internal static class CatalogDrift
             if (roots.Count != 1) return (scope, []);
             var images = Enumerable.Range(0, profile.Images.Length)
                 .Select(i => ImageReview.Inspect(roots[0], profile, i, WindowsApi.SignedBy)).ToArray();
-            return (scope != "unique" ? scope : images.Any(r => r.State != "matched") ? "review-images" :
-                profile.Current ? "files-match" : "review-behavior", images);
+            string state = scope != "unique" ? scope : images.Any(r => r.State != "matched") ? "review-images" :
+                profile.Current ? "files-match" : "review-behavior";
+            if (state == "files-match") verifiedRoot = roots[0];
+            return (state, images);
         }
         catch (Exception e) when (e is not OutOfMemoryException) { return ("unavailable", []); }
     }
@@ -49,7 +52,7 @@ internal static class CatalogDrift
             bool complete = true;
             foreach (var profile in book.Profiles.Where(p => ids.Length == 0 || ids.Contains(p.Id)))
             {
-                var (state, images) = Inspect(profile);
+                var (state, images) = Inspect(profile, out _);
                 output.WriteLine(JsonSerializer.Serialize(new { profile.Id, State = state, Expected = profile.Images.Length,
                     Images = images, BehaviorVerified = false, ActionAuthorized = false }));
                 complete &= state == "files-match";
