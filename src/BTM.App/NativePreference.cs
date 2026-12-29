@@ -99,7 +99,7 @@ internal static class NativePreference
     internal static void AddTo(FlowLayoutPanel commands)
     {
         if (Profile is not { } card) return;
-        var button = new Button { Text = card.Name + " · 读取关闭设置…", AutoSize = true };
+        var button = new Button { Text = card.Name + " · 调整关闭设置…", AutoSize = true };
         commands.Controls.Add(button);
         button.Click += async (_, _) =>
         {
@@ -108,14 +108,55 @@ internal static class NativePreference
             {
                 var mode = await Task.Run(() => Read(card));
                 if (button.IsDisposed || button.FindForm() is not { Visible: true } owner) return;
-                string value = mode switch
+                using var dialog = new Form
                 {
-                    CloseMode.Confirm => "弹窗确认",
-                    CloseMode.Direct => "直接退出",
-                    _ => "未确认。请在原应用核对版本和设置。"
+                    Text = card.Name + " · 关闭设置向导", StartPosition = FormStartPosition.CenterParent,
+                    ClientSize = new Size(510, 320), MinimizeBox = false, MaximizeBox = false,
+                    FormBorderStyle = FormBorderStyle.FixedDialog, AutoScaleMode = AutoScaleMode.Font,
+                    AutoScaleDimensions = new SizeF(7, 15)
                 };
-                MessageBox.Show(owner, $"{card.Scope} · 已保存的关闭设置：{value}\n\n适配版本 {card.Version}\n原应用路径：{card.Route}\n\n只读，不代表运行中的临时选择。未启动或修改应用。",
-                    card.Name + " · 原生设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 1, AutoScroll = true };
+                dialog.Controls.Add(layout);
+                Label Line(string text)
+                {
+                    var label = new Label { AutoSize = true, Text = text, Margin = new Padding(4, 6, 4, 6), UseMnemonic = false };
+                    layout.Controls.Add(label);
+                    return label;
+                }
+                Line($"{card.Scope} · 适配版本 {card.Version}\n{card.Route}");
+                var values = Line("");
+                var hint = Line("");
+                Line("请在原应用中选择并保存，再点下方复查。\n见微只读保存值，不代改，不判断运行效果。\n初值仅在此窗口保留，关闭向导不会撤销设置。");
+                var check = new Button { Text = "复查保存值", AutoSize = true };
+                layout.Controls.Add(check);
+                var guide = new CloseGuide();
+                static string NameOf(CloseMode value) => value switch
+                {
+                    CloseMode.Confirm => "弹窗确认", CloseMode.Direct => "直接退出", _ => "未确认"
+                };
+                void ShowReading(CloseMode value)
+                {
+                    var reading = guide.Observe(value);
+                    values.Text = $"本次初值：{NameOf(guide.Initial)}　最近读到：{NameOf(value)}";
+                    hint.Text = reading switch
+                    {
+                        GuideReading.Initial => $"如需改变，另一选项为「{NameOf(guide.Alternative)}」。",
+                        GuideReading.Alternative => $"已读到不同的保存值。\n如需还原，选回「{NameOf(guide.Initial)}」并保存，再复查。",
+                        GuideReading.BackAtInitial => "保存值已回到本次初值。",
+                        _ => "无法核实。请核对版本与设置，暂不判断变更。"
+                    };
+                }
+                ShowReading(mode);
+                check.Click += async (_, _) =>
+                {
+                    check.Enabled = false;
+                    hint.Text = "正在重新核对…";
+                    var current = await Task.Run(() => Read(card));
+                    if (dialog.IsDisposed || !dialog.Visible) return;
+                    ShowReading(current);
+                    check.Enabled = true;
+                };
+                dialog.ShowDialog(owner);
             }
             finally { if (!button.IsDisposed) button.Enabled = true; }
         };
