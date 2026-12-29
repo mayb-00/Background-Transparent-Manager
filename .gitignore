@@ -59,6 +59,8 @@
 !/docs/ui-research.md
 !/docs/product-charter.md
 !/tools/setting_discovery.py
+!/tools/setting_strings.py
+!/tests/test_setting_strings.py
 !/tests/test_setting_discovery.py
 !/tools/ui_route.py
 !/tests/test_ui_route.py
