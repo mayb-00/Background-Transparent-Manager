@@ -180,26 +180,36 @@ internal sealed class CatalogDesk : Form
         using var source = new CancellationTokenSource();
         observing = source;
         busy = policyRunning = true;
-        commands.Enabled = list.Enabled = false;
+        commands.Enabled = false;
         observe.Enabled = true;
-        observe.Text = "撤销连续复查";
-        status.Text = "仅本窗口生效，最多 30 分钟或 32 轮。不启动、关闭或结束应用。";
+        string target = row.Profile.Name;
+        observe.Text = $"撤销连续复查 · {target}";
+        status.Text = $"复查：{target} · 最多 30 分钟或 32 轮。可浏览其他档案，不会切换复查对象。";
+        ShowDetails();
         string message;
         try
         {
             IProgress<CatalogPolicy.Update> progress = new Progress<CatalogPolicy.Update>(u =>
             {
-                if (observing == source && !source.IsCancellationRequested) status.Text = u.Describe() + "  ·  最长 30 分钟";
+                if (observing == source && !source.IsCancellationRequested && !IsDisposed && !Disposing)
+                    status.Text = $"复查：{target} · {u.Describe()} · 最长 30 分钟";
             });
             var result = await Task.Run(() => CatalogPolicy.Run(row, 1800, source.Token, progress.Report));
             message = source.IsCancellationRequested ? "已撤销连续复查。" : result.Describe();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { message = "连续复查已停止，请重新核验。"; }
-        finally { policyRunning = busy = false; observing = null; observe.Text = "用后跟随"; }
+        finally
+        {
+            policyRunning = busy = false;
+            observing = null;
+            if (!IsDisposed && !Disposing) observe.Text = "用后跟随";
+        }
         if (IsDisposed || Disposing) return;
         if (closeAfterPolicy) { Close(); return; }
-        await Run(null, single: true);
-        if (Selected?.Current == true) status.Text = message;
+        bool same = Selected?.Profile.Id == row.Profile.Id;
+        await Run(null, single: same);
+        if (!IsDisposed && !Disposing && list.Items.Count != 0)
+            status.Text = $"复查：{target} · {message}" + (same ? "" : " 当前列表为预览，需重新核验。");
     }
     private async Task WaitForChange()
     {
@@ -281,6 +291,13 @@ internal sealed class CatalogDesk : Form
     private void ShowDetails()
     {
         var row = Selected;
+        if (policyRunning)
+        {
+            // Browsing must not trigger probes or retarget the in-flight policy.
+            notes.Text = row == null ? "选择一项浏览档案，不会切换复查对象。" :
+                $"浏览：{row.Profile.Name} · 仅显示档案说明，列表不是实时状态。\n{row.Profile.Guide}";
+            return;
+        }
         shellEntry.Visible = row != null && ShellEntryReader.Product == row.Profile.Id;
         preferences.Enabled = checklist.Enabled = verify.Enabled = row != null;
         activity.Enabled = row?.Current == true && row.Pins.Length > 0;
@@ -413,7 +430,12 @@ internal sealed class CatalogDesk : Form
                 launcher?.Observe(e);
                 var item = new ListViewItem(new[] { e.Profile.Name, e.Profile.Version, e.Verified ? e.Pins.Length.ToString() : "—", e.State }) { Tag = e };
                 list.Items.Add(item);
-                if (e.Profile.Id == row?.Profile.Id) item.Selected = true;
+                if (e.Profile.Id == row?.Profile.Id)
+                {
+                    item.Selected = true;
+                    item.Focused = true;
+                    item.EnsureVisible();
+                }
             }
             status.Text = result;
         }
