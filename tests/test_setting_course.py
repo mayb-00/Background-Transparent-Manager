@@ -30,6 +30,39 @@ class CourseTests(unittest.TestCase):
         return dict(role=role, pid=pid, model='gpt-6.3-astra', provider='openai', ok=True,
                     tools=0, rc=0, thinking='medium', stop='stop', reply=json.dumps(dict(challenge=self.challenge, pick=pick)))
 
+    def test_auto_directory_without_page_or_dictionary_terms(self):
+        static = self.root / 'ui'
+        static.mkdir()
+        (static / 'panel.xml').write_bytes(b'<Page><CheckBox Text="Start" /></Page>')
+        for lang, text in [('english', 'Run on startup'), ('schinese', '开机时运行')]:
+            (static / ('menu_' + lang + '.json')).write_bytes(c.sd.encode({'one': text}))
+        job = self.root / 'auto'
+        job.mkdir()
+        (job / 'study.json').write_bytes(c.sd.encode({k: v for k, v in self.m.items() if k != 'sources'}))
+        c.run(job, 'freeze', resources=static)
+        q = c.load((job / 'frozen.json').read_bytes())['question']
+        self.challenge = q['challenge']
+        self.assertEqual({'Start', '开机时运行'}, {row['label'] for row in q['choices']})
+        self.assertTrue(all(r['page'] is None for r in q['choices']))
+        pick = next(row['index'] for row in q['choices'] if row['label'] == 'Start')
+        for i, role in enumerate(('a', 'b'), 1):
+            (job / (role + '.json')).write_bytes(c.sd.encode(self.member(role, i, pick)))
+        digest = c.run(job, 'review', resources=static)
+        file = static / 'panel.xml'
+        original = file.read_bytes()
+        file.write_bytes(original + b' ')
+        with self.assertRaises(ValueError):
+            c.run(job, 'export', digest, static)
+        file.write_bytes(original)
+        (static / 'another.xml').write_bytes(b'<Page/>')
+        with self.assertRaises(ValueError):
+            c.run(job, 'export', digest, static)
+        (static / 'another.xml').unlink()
+        c.run(job, 'export', digest, static)
+        fact, = c.load((job / 'facts.json').read_bytes())
+        self.assertEqual('Layout', fact['Source'])
+        self.assertNotIn('panel', fact['Finding'])
+
     def test_round_trip(self):
         digest = c.run(self.root, 'review')
         self.assertFalse((self.root / 'facts.json').exists())

@@ -62,6 +62,12 @@
 !/tools/setting_strings.py
 !/tools/setting_course.py
 !/tests/test_setting_course.py
+!/tools/setting_sources.py
+!/tools/setting_terms.py
+!/tools/contract_check.py
+!/tests/test_setting_sources.py
+!/tests/test_setting_terms.py
+!/tests/test_contract_check.py
 !/tests/test_setting_strings.py
 !/tests/test_setting_discovery.py
 !/tools/ui_route.py

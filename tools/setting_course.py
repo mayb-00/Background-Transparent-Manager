@@ -8,11 +8,13 @@ import stat
 import sys
 
 if __package__:
-    from . import setting_discovery as sd, setting_strings as strings
+    from . import setting_discovery as sd, setting_strings as strings, setting_sources, setting_terms
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import setting_discovery as sd
     import setting_strings as strings
+    import setting_sources
+    import setting_terms
 
 
 def check(ok):
@@ -39,25 +41,36 @@ def read(path, limit=65536):
     return data
 
 
-def material(root):
+def material(root, resources=None):
     declaration = read(root / 'study.json')
     m = load(declaration)
-    fields(m, 'name version image topic wish sources')
+    keys = 'name version image topic wish'
+    fields(m, keys + (' sources' if resources is None else ''))
     check(len(sd.label(m['name'])) <= 80 and len(sd.label(m['version'])) <= 64)
     sd.stamp(m['image'])
     sd.label(m['wish'])
     check(m['topic'] in ('Settings', 'Startup', 'Background'))
-    check(type(m['sources']) is list and 1 <= len(m['sources']) <= 16)
     choices = []
     hashes = [sd.sha(declaration)]
+    if resources is not None:
+        check(resources.is_absolute() and '..' not in resources.parts and resources.resolve() != root.resolve())
+        for parent in resources.parents:
+            check(not parent.is_symlink() and not getattr(parent.lstat(), 'st_file_attributes', 0) & 1024)
+        sources = setting_sources.scan(resources)
+        queries = setting_terms.terms(m['wish'])
+        m['sources'] = [dict(kind=k, page=None) if k == 'layout' else dict(kind=k, terms=queries)
+                        for k, _ in sources]
+        hashes.append(sd.sha(sd.encode([[p.name for p in paths] for _, paths in sources])))
+    check(type(m['sources']) is list and 1 <= len(m['sources']) <= 16)
     for n, spec in enumerate(m['sources']):
         def take(suffix):
-            raw = read(root / f'{n}.{suffix}', 2097152)
+            path = root / f'{n}.{suffix}' if resources is None else sources[n][1][int(suffix == 'second')]
+            raw = read(path, 2097152)
             hashes.append(sd.sha(raw))
             return raw
         if spec['kind'] == 'layout':
             fields(spec, 'kind page')
-            page = sd.label(spec['page'])
+            page = sd.label(spec['page']) if resources is None else None
             choices.extend(dict(label=text, page=page, source='Layout', role=role)
                            for role, text in sd.resource(take('xml')))
         else:
@@ -71,9 +84,11 @@ def material(root):
     return m, choices, sd.sha(sd.encode([m, hashes, choices]))
 
 
-def prepare(root, nonce):
+def prepare(root, nonce, resources=None):
     check(type(nonce) is str and re.fullmatch('[a-f0-9]{32}', nonce))
-    manifest, rows, stamp = material(root)
+    manifest, rows, stamp = material(root, resources)
+    if resources is not None:
+        check(material(root, resources)[2] == stamp)
     order = sorted(range(len(rows)), key=lambda i: sd.sha(sd.encode([nonce, stamp, i])))
     rows = [rows[i] for i in order]
     challenge = sd.sha(sd.encode([stamp, nonce, order]))[:24]
@@ -97,10 +112,10 @@ def receipt(raw, question):
     return r['role'], r['pid'], pick
 
 
-def assess(root, frozen, receipts):
+def assess(root, frozen, receipts, resources=None):
     check(len(receipts) == 2)
     data = load(frozen)
-    expected, m, rows = prepare(root, data['nonce'])
+    expected, m, rows = prepare(root, data['nonce'], resources)
     check(sd.encode(expected) == frozen)
     a, b = [receipt(raw, expected['question']) for raw in receipts]
     check(a[0] != b[0] and a[1] != b[1])
@@ -113,21 +128,26 @@ def assess(root, frozen, receipts):
     name = selected['label']
     if sum(row['label'] == name for row in rows) != 1:
         return packet
-    finding = ('在「' + selected['page'] + '」的布局里看到「' + name + '」。'
-               if selected['page'] else '存在「' + name + '」这条界面文案，不代表有可用的开关。')
+    if selected['source'] == 'Layout':
+        where = '「' + selected['page'] + '」的' if selected['page'] else '应用的'
+        finding = '在' + where + '布局里看到「' + name + '」。'
+    else:
+        finding = '存在「' + name + '」这条界面文案，不代表有可用的开关。'
     fact = dict(Name=m['name'], Version=m['version'], Topic=m['topic'], Source=selected['source'],
                 Finding=finding, Limit='当前界面是否提供、实际取值和作用范围。')
     return dict(packet, state='candidate', fact=fact)
 
 
-def run(root, mode, approval=None):
+def run(root, mode, approval=None, resources=None):
+    if resources is not None:
+        check(not root.resolve().is_relative_to(resources.resolve()))
     if mode == 'freeze':
-        current, _, _ = prepare(root, secrets.token_hex(16))
+        current, _, _ = prepare(root, secrets.token_hex(16), resources)
         target, value = 'frozen.json', current
     else:
         frozen = read(root / 'frozen.json', 262144)
         receipts = [read(root / name) for name in ('a.json', 'b.json')]
-        packet = assess(root, frozen, receipts)
+        packet = assess(root, frozen, receipts, resources)
         if mode == 'review':
             target, value = 'candidate.json', packet
         else:
@@ -147,5 +167,6 @@ if __name__ == '__main__':
     parser.add_argument('folder', type=Path)
     parser.add_argument('mode', choices=('freeze', 'review', 'export'))
     parser.add_argument('--approved')
+    parser.add_argument('--resources', type=Path, help='Approved static UI directory, not an application or user data root')
     args = parser.parse_args()
-    print(run(args.folder, args.mode, args.approved))
+    print(run(args.folder, args.mode, args.approved, args.resources))
