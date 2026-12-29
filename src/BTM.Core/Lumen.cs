@@ -40,6 +40,24 @@ public sealed class LumenLibrary
 
     public string[] Names => facts.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
 
+    public LumenFact[] SearchSettings(string keyword, LumenTopic? topic = null)
+    {
+        if (keyword is null || keyword.Length > 80 || keyword.Any(char.IsControl) ||
+            topic is not (null or LumenTopic.Settings or LumenTopic.Startup))
+            return [];
+
+        bool showAll = string.IsNullOrWhiteSpace(keyword);
+        return facts.Where(f => f.Topic is LumenTopic.Settings or LumenTopic.Startup)
+            .Where(f => topic is null || f.Topic == topic)
+            .Where(f => showAll || f.Name.Contains(keyword, StringComparison.OrdinalIgnoreCase) ||
+                f.Finding.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+            .Distinct()
+            .OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(f => f.Version, StringComparer.Ordinal)
+            .ThenBy(f => f.Topic)
+            .ToArray();
+    }
+
     public LumenAnswer Find(LumenQuery query)
     {
         string next = query.Topic switch

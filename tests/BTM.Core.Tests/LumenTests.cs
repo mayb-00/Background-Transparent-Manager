@@ -30,6 +30,48 @@ public class LumenTests
     }
 
     [Fact]
+    public void SearchMatchesLiteralNameOrFindingOnlyWithinAllowedTopics()
+    {
+        var settings = A with { Name = "MyTool.*Pro", Topic = LumenTopic.Settings, SourceReference = "Guide" };
+        var startup = A with { Finding = "Enable TOOL.* option" };
+        var background = settings with { Topic = LumenTopic.Background };
+        var library = new LumenLibrary([background, startup, settings]);
+
+        Assert.Equal(new[] { settings, startup }, library.SearchSettings("tOoL.*"));
+        Assert.Equal(settings, Assert.Single(library.SearchSettings("tool", LumenTopic.Settings)));
+        Assert.Equal(startup, Assert.Single(library.SearchSettings("tool", LumenTopic.Startup)));
+        Assert.Empty(library.SearchSettings("", LumenTopic.Background));
+        Assert.Empty(library.SearchSettings("", (LumenTopic)99));
+        foreach (var keyword in new[] { "^My", "2.1", "Guide", "未知", "Dictionary", "Startup" })
+            Assert.Empty(library.SearchSettings(keyword));
+        Assert.Equal(background, Assert.Single(library.Find(new(settings.Name, null, background.Topic)).Evidence));
+    }
+
+    [Fact]
+    public void SearchOrdersByNameVersionAndTopicAndKeepsDistinctTiesInInputOrder()
+    {
+        var first = A with { Name = "alpha", Version = "9" };
+        var startup = A with { Name = "Beta" };
+        var settings = startup with { Topic = LumenTopic.Settings };
+        var cited = settings with { SourceReference = "Guide" };
+        var later = settings with { Version = "2.10" };
+        var library = new LumenLibrary([later, startup, cited, first, settings, cited with { }]);
+
+        Assert.Equal(new[] { first, cited, settings, startup, later }, library.SearchSettings("   "));
+    }
+
+    [Fact]
+    public void SearchValidatesBeforeWhitespaceHandlingAndReturnsAllMatches()
+    {
+        string text = new('x', 81);
+        var library = new LumenLibrary(Enumerable.Range(0, 256).Select(i => A with { Name = $"Tool{i}", Finding = text }));
+        Assert.Equal(256, library.SearchSettings("").Length);
+        Assert.Equal(256, library.SearchSettings(text[..80]).Length);
+        foreach (var invalid in new[] { text, new string(' ', 81), "\t", "\r\n", "\u0085" })
+            Assert.Empty(library.SearchSettings(invalid));
+    }
+
+    [Fact]
     public async Task ReferencesStayInLocalEvidenceOnly()
     {
         var fact = A with { Source = LumenSource.Documentation, SourceReference = "Guide · 123" };

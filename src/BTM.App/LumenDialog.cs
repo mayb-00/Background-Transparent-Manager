@@ -77,9 +77,41 @@ internal sealed class LumenDialog : Form
         layout.Controls.Add(result, 0, 3);
         var back = new Button { Text = "返回", DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Right, AutoSize = true };
         CancelButton = back;
-        layout.Controls.Add(back, 0, 4);
+        var footer = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1 };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var search = new Button { Text = "跨软件找设置… (Ctrl+F)", AutoSize = true, Anchor = AnchorStyles.Left,
+            Enabled = !demo && !failed };
+        search.Click += (_, _) => Search();
+        footer.Controls.Add(search, 0, 0);
+        footer.Controls.Add(back, 1, 0);
+        layout.Controls.Add(footer, 0, 4);
         Controls.Add(layout);
         ShowAnswer(LumenTopic.Settings);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData != (Keys.Control | Keys.F) || demo || failed) return base.ProcessCmdKey(ref msg, keyData);
+        Search();
+        return true;
+    }
+
+    private void Search()
+    {
+        using var finder = new SettingFinder(library);
+        if (finder.ShowDialog(this) != DialogResult.OK || finder.Selected is not { } fact) return;
+        names.Text = fact.Name;
+        ShowAnswer(fact.Topic);
+        result.Focus();
+    }
+
+    internal static string Explain(LumenFact f)
+    {
+        var source = f.Source switch { LumenSource.Layout => "界面资源", LumenSource.Observation => "历史观察",
+            LumenSource.Documentation => "公开说明", _ => "语言资源" };
+        var reference = f.SourceReference is null ? "" : $"\r\n资料出处：{f.SourceReference}";
+        return $"{source}   /   {f.Version}\r\n{f.Finding}\r\n尚未确认：{f.Limit}{reference}";
     }
 
     private static IEnumerable<LumenFact> LoadFacts()
@@ -106,13 +138,7 @@ internal sealed class LumenDialog : Form
             answer.Evidence.Count == 0 ? "此名称与问题没有匹配的本地记录。" :
             "按名称查到历史资料，未核对本机版本。";
         var lines = new List<string> { heading + "  ·  " + note };
-        foreach (var f in answer.Evidence)
-        {
-            var source = f.Source switch { LumenSource.Layout => "界面资源", LumenSource.Observation => "历史观察",
-                LumenSource.Documentation => "公开说明", _ => "语言资源" };
-            var reference = f.SourceReference is null ? "" : $"\r\n资料出处：{f.SourceReference}";
-            lines.Add($"{source}   /   {f.Version}\r\n{f.Finding}\r\n尚未确认：{f.Limit}{reference}");
-        }
+        lines.AddRange(answer.Evidence.Select(Explain));
         lines.Add("可以这样核对\r\n" + answer.NextStep);
         lines.Add("本页未启动应用、读取设置或执行清理。");
         result.Text = string.Join("\r\n\r\n", lines);
