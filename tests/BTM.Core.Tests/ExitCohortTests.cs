@@ -10,6 +10,50 @@ public class ExitCohortTests
     private static readonly DeskPin Root = new(1, 20, "main.exe", 88, 5);
     private static readonly DeskPin Child = new(2, 25, "child.exe", 0, 0, 1);
     private static ExitCohort Start() => new(Profile, [], [Root, Child], [Child, Root], 1, 10);
+    private static ExitCohort Counted() => new(Profile, [], [Root, Child], [Child, Root], 1, 10, new(3, 3));
+
+    [Theory]
+    [InlineData(4, 3)]
+    [InlineData(3, 2)]
+    [InlineData(2, 2)]
+    public void RequiresExclusiveOriginalFixtureJob(int total, int active) =>
+        Assert.Throws<InvalidDataException>(() => new ExitCohort(Profile, [], [Root, Child], [Root, Child],
+            1, 10, new((uint)total, (uint)active)));
+
+    [Fact]
+    public void CounterCanOnlyVetoAndCannotReplaceIdentity()
+    {
+        foreach (var counts in new FixtureJobCounts?[] { null, new(4, 2), new(2, 2), new(3, 3) })
+        {
+            var c = Counted();
+            Assert.Equal(CohortState.Settling, c.ObserveExit(100, 20, Root, 0, [Child], false, new(3, 2)));
+            Assert.Equal(CohortState.Retained, c.ObserveExit(5100, 20, Root, 0, [Child], false, counts));
+            Assert.Null(c.TakeForReview(5101, [Child], false, new(3, 2)));
+        }
+        Assert.Equal(CohortState.Retained, Counted().ObserveExit(100, 20, Root, 0, [Child], false));
+        Assert.Equal(CohortState.Retained, Counted().ObserveExit(100, 20, Root, 0,
+            [Child with { Created = 40 }], false, new(3, 2)));
+        Assert.Equal(CohortState.Retained, Start().ObserveExit(100, 20, Root, 0, [Child], false, new(3, 2)));
+    }
+
+    [Fact]
+    public void FinalHandoffCannotDowngradeOrIgnoreAnInterveningPulse()
+    {
+        static ExitCohort Candidate()
+        {
+            var c = Counted();
+            Assert.Equal(CohortState.Settling, c.ObserveExit(100, 20, Root, 0, [Child], false, new(3, 2)));
+            Assert.Equal(CohortState.ReviewSingle, c.ObserveExit(5100, 20, Root, 0, [Child], false, new(3, 2)));
+            Assert.False(c.ActionAuthorized);
+            return c;
+        }
+        var missing = Candidate();
+        Assert.Null(missing.TakeForReview(5101, [Child], false));
+        Assert.Null(missing.TakeForReview(5102, [Child], false, new(3, 2)));
+        Assert.Null(Candidate().TakeForReview(5101, [Child], false, new(4, 2)));
+        Assert.Equal(Child, Candidate().TakeForReview(5101, [Child], false, new(3, 2)));
+    }
+
     private static ExitCohort Ready()
     {
         var c = Start();

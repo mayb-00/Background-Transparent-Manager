@@ -1,5 +1,8 @@
 namespace BTM.Core;
 
+// Only for an isolated fixture job containing the observer itself plus its observed generation.
+public readonly record struct FixtureJobCounts(uint Total, uint Active);
+
 public enum CohortState { Watching, Settling, AlreadyEmpty, ReviewSingle, Retained, Revoked, Spent }
 
 // One observed generation. Inputs are trusted adapter observations, not model text or an IPC contract.
@@ -10,6 +13,7 @@ public sealed class ExitCohort
     private readonly DeskPin main, child;
     private readonly DepartureWitness witness;
     private readonly long start;
+    private readonly uint? fixedTotal;
     private long last, exitAt = -1;
     private CohortState state = CohortState.Watching;
     public bool ActionAuthorized => false;
@@ -28,6 +32,19 @@ public sealed class ExitCohort
             child.File.Equals(main.File, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
         start = last = startedMs;
     }
+
+    // The trusted host checks membership and samples the same private job throughout. Counts are vetoes only.
+    public ExitCohort(OfflineProfile profile, DeskPin[] baseline, DeskPin[] first, DeskPin[] second,
+        int observedParent, long startedMs, FixtureJobCounts initial)
+        : this(profile, baseline, first, second, observedParent, startedMs)
+    {
+        if (initial.Total != first.Length + 1 || initial.Active != initial.Total) throw new InvalidDataException();
+        fixedTotal = initial.Total;
+    }
+
+    private bool Consistent(FixtureJobCounts? counts, DeskPin[]? pins) => fixedTotal == null
+        ? counts == null
+        : counts is { } sample && pins != null && sample.Total == fixedTotal && sample.Active == pins.Length + 1;
 
     private bool Fresh(long now) => now >= last && now - start < 90000;
 
@@ -50,13 +67,17 @@ public sealed class ExitCohort
     }
 
     public CohortState ObserveExit(long now, long signalMs, DeskPin? explicitExit, int? heldExitCode,
-        DeskPin[]? remaining, bool protectedOrUnknown)
+        DeskPin[]? remaining, bool protectedOrUnknown) =>
+        ObserveExit(now, signalMs, explicitExit, heldExitCode, remaining, protectedOrUnknown, null);
+
+    public CohortState ObserveExit(long now, long signalMs, DeskPin? explicitExit, int? heldExitCode,
+        DeskPin[]? remaining, bool protectedOrUnknown, FixtureJobCounts? counts)
     {
         lock (gate)
         {
             if (state is not (CohortState.Watching or CohortState.Settling))
                 return state == CohortState.ReviewSingle ? state = CohortState.Retained : state;
-            if (!Fresh(now) || explicitExit != main || heldExitCode != 0 || protectedOrUnknown ||
+            if (!Consistent(counts, remaining) || !Fresh(now) || explicitExit != main || heldExitCode != 0 || protectedOrUnknown ||
                 signalMs < start || signalMs > now || (exitAt == -1
                     ? now - signalMs > 1500 : signalMs != exitAt || now - last > 6500))
                 return state = CohortState.Retained;
@@ -72,12 +93,15 @@ public sealed class ExitCohort
         }
     }
 
-    public DeskPin? TakeForReview(long now, DeskPin[]? current, bool protectedOrUnknown)
+    public DeskPin? TakeForReview(long now, DeskPin[]? current, bool protectedOrUnknown) =>
+        TakeForReview(now, current, protectedOrUnknown, null);
+
+    public DeskPin? TakeForReview(long now, DeskPin[]? current, bool protectedOrUnknown, FixtureJobCounts? counts)
     {
         lock (gate)
         {
             bool matched = state == CohortState.ReviewSingle && Fresh(now) && now - last < 1000 &&
-                !protectedOrUnknown && current is [var only] && only == child;
+                Consistent(counts, current) && !protectedOrUnknown && current is [var only] && only == child;
             if (state is CohortState.ReviewSingle or CohortState.Watching or CohortState.Settling)
                 state = matched ? CohortState.Spent : CohortState.Retained;
             return matched ? child : null;
