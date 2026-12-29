@@ -75,6 +75,13 @@ internal sealed class NativeSettingsDialog : Form
         Choice("核对开机登记").Click += async (_, _) => await Read(() => CatalogLogin.Describe(profile));
         if (reminder)
             Choice("读取营销提醒").Click += async (_, _) => await Read(() => NativePreference.ReminderText(profile));
+        if (CatalogNotes.HasRecord(profile))
+            Choice("核对版本与记录").Click += async (_, _) => await Read(() =>
+            {
+                string note = CatalogNotes.Describe(profile);
+                return note.Length == 0 ? "未能核对当前安装与档案，暂不显示记录。" :
+                    $"{profile.Name} · 适配版本 {profile.EvidenceVersion}" + note;
+            });
         ShowText(overview);
     }
 
