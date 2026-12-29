@@ -1,11 +1,12 @@
 """Resolve two raw text replies after the controller verifies member identities."""
 import json
 
-from .setting_discovery import unique
+from .setting_discovery import label, unique
+from .setting_pool import _key
 from .setting_questions import _check, _fields, _hex, _text
 
 
-def _items(raw, challenge, labels):
+def _items(raw, challenge, label_keys):
     _check(type(raw) is str)
     try:
         reply = json.loads(raw, object_pairs_hook=unique)
@@ -19,11 +20,12 @@ def _items(raw, challenge, labels):
     for item in items:
         _fields(item, 'index topic wish')
         index = item['index']
-        _check(type(index) is int and 0 <= index < len(labels) and index not in seen)
+        _check(type(index) is int and 0 <= index < len(label_keys) and index not in seen)
         seen.add(index)
         _check(item['topic'] in ('Settings', 'Startup'))
-        _check(_text(item['wish']) not in labels)
-    return items
+        key = _key(label(_text(item['wish'])))
+        _check(key not in label_keys and not any(mark in key for mark in ('■', '◆', '已隐藏')))
+        yield item, key
 
 
 def resolve(labels: list[str], challenge: str, replies: list[str]) -> dict:
@@ -31,12 +33,13 @@ def resolve(labels: list[str], challenge: str, replies: list[str]) -> dict:
     _check(type(labels) is list and all(type(label) is str for label in labels))
     _hex(challenge, 24)
     _check(type(replies) is list and len(replies) == 2)
+    label_keys = [_key(text) for text in labels]
     first = {}
     wishes = {}
     conflicts = set()
     total = duplicates = 0
     for raw in replies:
-        for item in _items(raw, challenge, labels):
+        for item, key in _items(raw, challenge, label_keys):
             total += 1
             index = item['index']
             if index not in first:
@@ -47,7 +50,7 @@ def resolve(labels: list[str], challenge: str, replies: list[str]) -> dict:
                 conflicts.add(index)
 
             # Even a redundant or disputed proposal can implicate another index.
-            previous = wishes.setdefault(item['wish'], index)
+            previous = wishes.setdefault(key, index)
             if previous != index:
                 conflicts.update((previous, index))
 

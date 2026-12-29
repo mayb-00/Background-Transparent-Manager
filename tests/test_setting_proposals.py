@@ -43,6 +43,23 @@ class ProposalTests(unittest.TestCase):
         self.assertEqual(resolve(LABELS, CHALLENGE, replies),
                          dict(total=4, duplicates=1, conflicts=[0, 1, 3], accepted=[]))
 
+    def test_normalized_label_copy_at_another_index(self):
+        labels = ['Ａuto  Start', '通知']
+        with self.assertRaises(ValueError):
+            resolve(labels, CHALLENGE, [reply(proposal(1, 'auto START')), reply()])
+
+    def test_normalized_conflict_preserves_original_survivor(self):
+        keep = proposal(2, '开启 DARK  Mode')
+        replies = [reply(keep, proposal(3, '关闭 ＡPP  提醒')),
+                   reply(proposal(1, '关闭 app 提醒'))]
+        self.assertEqual(resolve(LABELS, CHALLENGE, replies),
+                         dict(total=3, duplicates=0, conflicts=[1, 3], accepted=[keep]))
+
+    def test_masked_or_nonprintable_wishes(self):
+        for wish in ('关闭■提醒', '关闭◆提醒', '关闭已隐藏提醒', '关闭\u00a0提醒', '关闭\u200b提醒'):
+            with self.subTest(wish=wish), self.assertRaises(ValueError):
+                resolve(LABELS, CHALLENGE, [reply(), reply(proposal(1, wish))])
+
     def test_identical_proposals(self):
         item = proposal(1, '不要发出声音')
         self.assertEqual(resolve(LABELS, CHALLENGE, [reply(item)] * 2),
