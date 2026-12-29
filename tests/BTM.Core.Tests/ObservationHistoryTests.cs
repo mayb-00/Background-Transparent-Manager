@@ -14,12 +14,14 @@ public class ObservationHistoryTests
         history.Record("甲", true, ended, "已撤销连续复查。");
         Assert.Equal("甲", history.Target);
         Assert.Contains("连续复查", history.Details);
+        Assert.Contains("轮数不是清理次数", history.Details);
         Assert.Contains("06:07:08", history.Details);
         Assert.Null(new ObservationHistory().Details);
         history.Record("乙", false, ended.AddMinutes(1), ObservationHistory.Result("incomplete", null));
         Assert.Equal("乙", history.Target);
         Assert.DoesNotContain("甲", history.Details);
         Assert.DoesNotContain("撤销", history.Details);
+        Assert.DoesNotContain("计数规则", history.Details);
         Assert.Contains("单次静候", history.Details);
         Assert.Contains("未能确认", history.Details);
         Assert.Contains("不是当前状态", history.Details);

@@ -5,6 +5,36 @@ public class ObservationPolicyTests
 {
     private static readonly DeskPin Pin = new(10, 20, "paper.exe", 30);
 
+    [Theory]
+    [InlineData(0, "retained")]
+    [InlineData(ObservationPolicy.LifetimeMs, "expired")]
+    public void LateCancelPreservesTerminalResult(int ms, string expected)
+    {
+        var policy = new ObservationPolicy();
+        Assert.Equal(expected, policy.Consider(ms, null));
+        policy.Cancel();
+        policy.Cancel();
+        Assert.Equal(expected, policy.State);
+    }
+
+    [Fact]
+    public void CancellingDuringNextRoundPreservesOnlyCompletedObservations()
+    {
+        var policy = new ObservationPolicy();
+        for (int i = 0; i < 3; i++)
+        {
+            var sample = Pin with { Created = 100 + i };
+            var start = i * 10000;
+            policy.Consider(start, [sample]);
+            Assert.Equal("observing", policy.Consider(start + 2100, [sample]));
+            if (i < 2) policy.Outcome(start + 8000, "member-exit", "twice-empty");
+        }
+        policy.Cancel();
+        Assert.Equal("cancelled", policy.Outcome(28000, "member-exit", "twice-empty"));
+        Assert.Equal(2, policy.Completed);
+        Assert.False(policy.ActionAuthorized);
+    }
+
     [Fact]
     public void NewRoundNeedsANewStableGroup()
     {

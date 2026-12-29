@@ -9,6 +9,9 @@ internal static class CatalogPolicy
     internal sealed record Update(string State, string Reason, int Completed, long Ms, int? Count)
     {
         public bool ActionAuthorized => false;
+        internal string FinalSummary() => State == "cancelled"
+            ? $"已撤销连续复查。已复核 {Completed} 轮。"
+            : Describe();
         internal string Describe() => $"已复核 {Completed} 轮 · " + (State switch
         {
             "waiting" => "等待应用出现，不启动应用。",

@@ -46,5 +46,8 @@ public sealed class ObservationPolicy
         return State = ++Completed >= Limit ? "expired" : "waiting";
     }
 
-    public void Cancel() => State = "cancelled";
+    public void Cancel()
+    {
+        if (State is not ("retained" or "expired" or "cancelled")) State = "cancelled";
+    }
 }

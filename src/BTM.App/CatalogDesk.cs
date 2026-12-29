@@ -206,9 +206,10 @@ internal sealed class CatalogDesk : Form
                     status.Text = $"复查：{target} · {u.Describe()} · 最长 30 分钟";
             });
             var result = await Task.Run(() => CatalogPolicy.Run(row, 1800, source.Token, progress.Report));
-            message = source.IsCancellationRequested ? "已撤销连续复查。" : result.Describe();
+            // A late stop click cannot change a terminal observation already recorded by the worker.
+            message = result.FinalSummary();
         }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { message = "连续复查已停止，请重新核验。"; }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { message = "连续复查已停止，未取得最终轮数，请重新核验。"; }
         finally
         {
             policyRunning = busy = false;

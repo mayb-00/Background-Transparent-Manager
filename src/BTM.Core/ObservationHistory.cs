@@ -22,6 +22,8 @@ public sealed class ObservationHistory
             ObservationMode.Interval => "间隔复查",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
+        if (kind == ObservationMode.Continuous)
+            summary += "\n\n计数规则：原实例退出触发复查，间隔两次未见受审组件才计一轮。轮数不是清理次数。";
         Target = target;
         Details = $"{target} · {mode}\n结束时间：{ended:yyyy-MM-dd HH:mm:ss zzz}\n\n{summary}\n\n" +
             "这是本窗口的只读历史，不是当前状态。未执行清理，不能据此结束进程。";
