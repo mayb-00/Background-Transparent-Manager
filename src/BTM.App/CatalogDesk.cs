@@ -349,6 +349,7 @@ internal sealed class CatalogDesk : Form
         {
             DeskAction.FinishResidual => new ResidualProgress(),
             DeskAction.RequestExit => ResidualProgress.ForMenu(),
+            DeskAction.CloseWindow => ResidualProgress.ForClose(),
             _ => null
         };
         bool selectedOnly = quick && (single || action != null || recheck || manual || start);
@@ -478,7 +479,8 @@ internal sealed class CatalogDesk : Form
         {
             if (receipt != null && row != null)
             {
-                string subject = receipt.IsMenu ? $"原生菜单「{row.Profile.MenuExit}」" : row.Profile.Residual;
+                string subject = receipt.IsMenu ? $"原生菜单「{row.Profile.MenuExit}」" :
+                    receipt.IsClose ? "请求关窗" : row.Profile.Residual;
                 lastReceipt = $"{row.Profile.Name} · {subject}\n\n{receipt.Detail}";
                 receiptButton.Visible = true;
             }

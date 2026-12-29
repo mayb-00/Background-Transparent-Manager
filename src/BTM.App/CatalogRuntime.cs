@@ -311,6 +311,7 @@ internal static partial class CatalogRuntime
         else
         {
             if (receipt != null) receipt.Phase = "核对原进程与文件";
+            if (action == DeskAction.CloseWindow && receipt is not { IsClose: true }) throw new InvalidDataException();
             var pin = action switch { DeskAction.CloseWindow => row.Window, DeskAction.FinishResidual when row.CanFinish => row.Pins.Single(),
                 _ => null } ?? throw new InvalidDataException();
             using var p = Process.GetProcessById(pin.Id);
@@ -322,13 +323,20 @@ internal static partial class CatalogRuntime
             if (!Valid()) throw new InvalidDataException();
             if (action == DeskAction.CloseWindow)
             {
+                receipt!.Phase = "核对音频、实例和授权";
                 AudioActivity.RequireNoActiveAudio(row);
                 approval.Consume(Refresh(row).Pins);
                 int parent = launcher == null ? 0 : ObservedParent.Read(p);
                 var window = (nint)pin.Window;
-                if (!Valid() || !HasOnlyExpectedWindows(pin.Id, window) || !IsWindowEnabled(window) || GetWindowThreadProcessId(window, out int pid) == 0 ||
-                    pid != pin.Id || !PostMessage(window, 0x0010, 0, 0)) throw new InvalidOperationException("关闭请求未确认。请核查原窗口。");
-                launcher?.NoteClose(row, pin, parent);
+                receipt.Phase = "最终核对原窗口与线程";
+                if (!Valid() || !HasOnlyExpectedWindows(pin.Id, window) || !IsWindowEnabled(window))
+                    throw new InvalidOperationException();
+                uint thread = GetWindowThreadProcessId(window, out int pid);
+                if (!DeskApproval.SameWindowOwner(pin, pid, thread)) throw new InvalidOperationException();
+                receipt.EnterCall();
+                bool posted = PostMessage(window, 0x0010, 0, 0);
+                receipt.Posted(posted);
+                if (posted) launcher?.NoteClose(row, pin, parent);
             }
             else
             {

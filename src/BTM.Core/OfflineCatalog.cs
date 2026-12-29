@@ -105,6 +105,9 @@ public sealed class DeskApproval
             throw new InvalidDataException();
         snapshot = pins.OrderBy(p => p.Id).ToArray();
     }
+    public static bool SameWindowOwner(DeskPin pin, int owner, uint thread) =>
+        pin.Window != 0 && owner > 0 && owner == pin.Id && thread != 0 && thread == pin.WindowThread;
+
     public static bool InTime(long elapsed) => elapsed is >= 0 and < 60000;
     public void Claim(OfflineProfile target, string? folder, DeskAction requested)
     {
