@@ -388,32 +388,43 @@ internal static partial class CatalogRuntime
         await Task.Delay(1200);
         return await Recheck(row, launcher, postedReview);
     }
-    internal static async Task<string> FollowManualExit(DeskRow row, Launcher? launcher)
+    internal static async Task<string> FollowManualExit(DeskRow row, Launcher? launcher, CancellationToken token,
+        IProgress<string> progress)
     {
         long until = Environment.TickCount64 + 35000;
-        while (Environment.TickCount64 < until)
+        while (until - Environment.TickCount64 is > 0 and var remaining)
         {
-            await Task.Delay(2000);
+            await Task.Delay((int)Math.Min(2000, remaining), token);
+            token.ThrowIfCancellationRequested();
+            if (Environment.TickCount64 >= until) break;
             var next = Inspect(row.Profile);
             launcher?.Observe(next);
-            if (!next.Current || next.Root != row.Root) continue;
+            token.ThrowIfCancellationRequested();
+            if (!next.Current || next.Root != row.Root) return "应用身份未能确认，已停止引导。";
+            if (Environment.TickCount64 >= until) break;
             var step = DeskReview.Follow(row.Profile, row.Pins, next.Pins);
             if (step == ManualStep.Stop) return "出现新实例或身份变化，已停止观察，请刷新。";
-            if (step == ManualStep.Recheck) break;
+            if (step != ManualStep.Recheck) continue;
+            progress.Report("已进入两次间隔复查。停止引导不会撤销你在原应用中的操作。");
+            return "自行退出复核：" + await Recheck(row, launcher, token: token);
         }
-        return "自行退出复核：" + await Recheck(row, launcher);
+        return "35 秒引导已到期，未确认退出。请按需重新核验。";
     }
-    internal static async Task<string> Recheck(DeskRow row, Launcher? launcher = null, LauncherReview? postedReview = null)
+    internal static async Task<string> Recheck(DeskRow row, Launcher? launcher = null, LauncherReview? postedReview = null,
+        CancellationToken token = default)
     {
         DeskPin[]? Sample(DeskRow snapshot) => row.Root != null && snapshot.Current && snapshot.Root == row.Root ? snapshot.Pins : null;
+        token.ThrowIfCancellationRequested();
         var first = Inspect(row.Profile);
         long start = Environment.TickCount64;
         if (postedReview == null) launcher?.Observe(first);
-        await Task.Delay(5200);
+        await Task.Delay(5200, token);
+        token.ThrowIfCancellationRequested();
         var last = Inspect(row.Profile);
         long end = Environment.TickCount64;
         if (postedReview == null) launcher?.Observe(last);
         else postedReview.Complete(Sample(first), start, Sample(last), end);
+        token.ThrowIfCancellationRequested();
         string result = DeskReview.Compare(Sample(row), Sample(first), Sample(last), end - start) switch
         {
             DeskOutcome.TwiceEmpty => "间隔复查均未见已知组件。",

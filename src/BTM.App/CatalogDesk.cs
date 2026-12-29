@@ -28,7 +28,7 @@ internal sealed class CatalogDesk : Form
     private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
     private readonly Button activity = new() { Text = "核对先存任务", AutoSize = true };
     private readonly Button continuous = new() { Text = "连续复查", AutoSize = true };
-    private bool policyRunning, closeAfterPolicy;
+    private bool policyRunning, closeAfterObservation;
     private readonly Button quiet = new() { Text = "静候变化", AutoSize = true };
     private CancellationTokenSource? observing;
     private bool busy;
@@ -47,12 +47,7 @@ internal sealed class CatalogDesk : Form
         if (quick)
         {
             reload.Text = "快速预览";
-            commands.Controls.AddRange([verify, quiet, continuous, activity, historyButton]);
-            historyButton.Click += (_, _) =>
-            {
-                if (!busy && history.Details is { } details)
-                    MessageBox.Show(this, details, "上次观察 · 非当前状态", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            };
+            commands.Controls.AddRange([verify, quiet, continuous, activity]);
             activity.Click += async (_, _) =>
             {
                 if (busy || Selected is not { Current: true } row || row.Pins.Length == 0) return;
@@ -69,7 +64,12 @@ internal sealed class CatalogDesk : Form
             verify.Click += async (_, _) => await Run(null, single: true);
         }
         var login = new Button { Text = "开机启动…", AutoSize = true };
-        commands.Controls.AddRange([login, shellEntry, receiptButton]);
+        commands.Controls.AddRange([historyButton, login, shellEntry, receiptButton]);
+        historyButton.Click += (_, _) =>
+        {
+            if (!busy && history.Details is { } details)
+                MessageBox.Show(this, details, "上次观察 · 非当前状态", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
         login.Click += async (_, _) =>
         {
             if (busy || Selected is not { } row) return;
@@ -144,30 +144,20 @@ internal sealed class CatalogDesk : Form
         Controls.AddRange([list, notes, commands, observe, status]);
         observe.Click += async (_, _) =>
         {
-            if (observing != null) { observing.Cancel(); return; }
-            if (busy || Selected is not { Current: true } target || target.Pins.Length == 0) return;
-            status.Text = "只读跟随当前实例，最多 90 秒。请在原应用中自行操作，见微不会代为退出。";
-            using var source = new CancellationTokenSource();
-            observing = source;
-            busy = true; commands.Enabled = list.Enabled = false; observe.Text = "停止跟随";
-            string result;
-            try
+            if (observing != null)
             {
-                var progress = new Progress<UseStep>(step => { if (observing == source) status.Text = Describe(step); });
-                result = Describe(await Task.Run(() => CatalogRuntime.Watch(target, progress, source.Token)));
+                observing.Cancel();
+                status.Text = "已请求停止观察，等待当前核验结束。不影响原应用中的操作。";
+                return;
             }
-            catch (OperationCanceledException) { result = "已停止跟随，未操作应用。"; }
-            catch (Exception e) when (e is not OutOfMemoryException) { result = "观察异常，保留。"; }
-            finally { busy = false; observing = null; observe.Text = "用后跟随"; }
-            await Run(null, single: quick);
-            status.Text = result;
+            await Follow(false);
         };
         list.SelectedIndexChanged += (_, _) => ShowDetails();
         reload.Click += async (_, _) => await Run(null);
         check.Click += async (_, _) => await Run(null, true);
         close.Click += async (_, _) => await Run(DeskAction.CloseWindow);
         menu.Click += async (_, _) => await Run(DeskAction.RequestExit);
-        follow.Click += async (_, _) => await Run(null, manual: true);
+        follow.Click += async (_, _) => await Follow(true);
         finish.Click += async (_, _) => await Run(Selected is { } row && launcher?.Ready(row) == true
             ? DeskAction.FinishLauncher : ParentCandidate(Selected) != null ? DeskAction.FinishParent : Selected?.TreeRoot != null ? DeskAction.FinishTreeRoot : DeskAction.FinishResidual);
         launch.Click += async (_, _) => await Run(null, start: true);
@@ -175,10 +165,10 @@ internal sealed class CatalogDesk : Form
         Shown += async (_, _) => await Run(null);
         FormClosing += (_, e) =>
         {
-            if (policyRunning)
+            if (observing != null)
             {
-                closeAfterPolicy = true;
-                observing?.Cancel();
+                closeAfterObservation = true;
+                observing.Cancel();
             }
             if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true;
         };
@@ -188,9 +178,9 @@ internal sealed class CatalogDesk : Form
         try { return await Task.Run(() => AudioActivity.Check(row)).WaitAsync(TimeSpan.FromSeconds(10)); }
         catch (TimeoutException) { return new(AudioFact.Unknown); }
     }
-    private void RememberObservation(string target, bool continuous, string summary)
+    private void RememberObservation(string target, ObservationMode mode, string summary)
     {
-        history.Record(target, continuous, DateTimeOffset.Now, summary);
+        history.Record(target, mode, DateTimeOffset.Now, summary);
         historyButton.Text = $"上次观察 · {history.Target}…";
         historyButton.Visible = true;
     }
@@ -226,12 +216,58 @@ internal sealed class CatalogDesk : Form
             if (!IsDisposed && !Disposing) observe.Text = "用后跟随";
         }
         if (IsDisposed || Disposing) return;
-        if (closeAfterPolicy) { Close(); return; }
-        RememberObservation(target, true, message);
+        if (closeAfterObservation) { Close(); return; }
+        RememberObservation(target, ObservationMode.Continuous, message);
         bool same = Selected?.Profile.Id == row.Profile.Id;
         await Run(null, single: same);
         if (!IsDisposed && !Disposing && list.Items.Count != 0)
             status.Text = $"复查：{target} · {message}" + (same ? "" : " 当前列表为预览，需重新核验。");
+    }
+    private async Task Follow(bool guided)
+    {
+        if (busy || Selected is not { Current: true } row || row.Pins.Length == 0 || guided && !follow.Enabled) return;
+        using var source = new CancellationTokenSource();
+        observing = source;
+        busy = true;
+        commands.Enabled = list.Enabled = false;
+        observe.Enabled = true;
+        observe.Text = guided ? "停止引导" : "停止跟随";
+        status.Text = guided ? "请在 35 秒内自行从原应用退出。见微只观察，随后可能进行两次复查。" : "只读跟随，最长 90 秒。见微不会代为退出。";
+        void Report(string text)
+        {
+            if (observing == source && !source.IsCancellationRequested && !IsDisposed && !Disposing) status.Text = text;
+        }
+        string message;
+        try
+        {
+            if (guided)
+            {
+                var progress = new Progress<string>(Report);
+                message = await Task.Run(() => CatalogRuntime.FollowManualExit(row, launcher, source.Token, progress));
+            }
+            else
+            {
+                var progress = new Progress<UseStep>(s => Report(Describe(s)));
+                message = Describe(await Task.Run(() => CatalogRuntime.Watch(row, progress, source.Token, launcher)));
+            }
+            source.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested)
+        {
+            message = guided ? "已停止引导，不会撤销你在原应用中的操作。" : "已停止跟随，未操作应用。";
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { message = "未能确认，观察已停止。"; }
+        finally
+        {
+            observing = null;
+            busy = false;
+            if (!IsDisposed && !Disposing) observe.Text = "用后跟随";
+        }
+        if (IsDisposed || Disposing) return;
+        if (closeAfterObservation) { Close(); return; }
+        RememberObservation(row.Profile.Name, guided ? ObservationMode.Guided : ObservationMode.Following, message);
+        await Run(null, single: quick);
+        if (!IsDisposed && !Disposing && Selected?.Profile.Id == row.Profile.Id) status.Text = message;
     }
     private async Task WaitForChange()
     {
@@ -244,7 +280,7 @@ internal sealed class CatalogDesk : Form
         string message;
         try
         {
-            IProgress<string> progress = new Progress<string>(s => { if (observing == source) status.Text = s; });
+            IProgress<string> progress = new Progress<string>(s => { if (observing == source && !source.IsCancellationRequested && !IsDisposed && !Disposing) status.Text = s; });
             var result = await Task.Run(() => QuietObservation.Wait(row.Profile, 90, source.Token, row,
                 (count, _) => progress.Report(row.Window != null ? $"只读等待原窗口变化、{count} 个原实例退出或登录项通知，最长 90 秒。" :
                     $"只读等待 {count} 个原实例退出或登录项通知，最长 90 秒。"), follow: true, window: row.Window != null));
@@ -256,7 +292,8 @@ internal sealed class CatalogDesk : Form
         catch (Exception e) when (e is not OutOfMemoryException) { message = "无法确认，保留。"; }
         finally { observing = null; busy = false; if (!IsDisposed && !Disposing) observe.Text = "用后跟随"; }
         if (IsDisposed || Disposing) return;
-        RememberObservation(row.Profile.Name, false, message);
+        if (closeAfterObservation) { Close(); return; }
+        RememberObservation(row.Profile.Name, ObservationMode.Quiet, message);
         await Run(null, single: true);
         if (!IsDisposed && !Disposing && Selected?.Current == true) status.Text = message;
     }
@@ -341,7 +378,7 @@ internal sealed class CatalogDesk : Form
         notes.Text = row == null ? "只检查已适配路径；未知、共享或版本变化时保留。选择一行查看详情。" :
             (tracked ? "已核对本次启动器及已关闭的子窗口。仅在无任务时单独确认收尾。" : row.Profile.Guide) + "\n" + (row.Current ? LoginHint(row).Summary + "  ·  " : "") + (row.ExternalNames > 0 ? $"另卷同名项已排除 {row.ExternalNames}  ·  " : "") + string.Join("  ·  ", row.Pins.GroupBy(p => Path.GetFileName(p.File)).Select(g => $"{g.Key} × {g.Count()}"));
     }
-    private async Task Run(DeskAction? action, bool recheck = false, bool manual = false, bool start = false, bool single = false)
+    private async Task Run(DeskAction? action, bool recheck = false, bool start = false, bool single = false)
     {
         if (busy) return;
         var row = Selected;
@@ -352,8 +389,8 @@ internal sealed class CatalogDesk : Form
             DeskAction.CloseWindow => ResidualProgress.ForClose(),
             _ => null
         };
-        bool selectedOnly = quick && (single || action != null || recheck || manual || start);
-        if ((selectedOnly || action != null || recheck || manual || start) && row == null) return;
+        bool selectedOnly = quick && (single || action != null || recheck || start);
+        if ((selectedOnly || action != null || recheck || start) && row == null) return;
         busy = true; commands.Enabled = list.Enabled = false;
         try
         {
@@ -420,11 +457,6 @@ internal sealed class CatalogDesk : Form
                     receipt.Followup = "操作或复查中断，未取得完整结果。请先复查，不要重复派发。";
                     result = receipt.Summary + " 范围复查未完成。";
                 }
-            }
-            if (manual)
-            {
-                status.Text = "请在 35 秒内按上方说明自行退出，见微只观察并复查，不操作应用。";
-                result = await Task.Run(() => CatalogRuntime.FollowManualExit(row!, launcher));
             }
             if (recheck) result = await Task.Run(() => CatalogRuntime.Recheck(row!, launcher));
             if (quick && !selectedOnly) result = "仅供定位，不代表已退出或身份通过。请选择一项再点击「核验选中」。";

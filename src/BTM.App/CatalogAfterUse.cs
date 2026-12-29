@@ -73,7 +73,7 @@ internal static partial class CatalogRuntime
         }
     }
 
-    internal static async Task<UseStep> Watch(DeskRow row, IProgress<UseStep> progress, CancellationToken token)
+    internal static async Task<UseStep> Watch(DeskRow row, IProgress<UseStep> progress, CancellationToken token, Launcher? launcher = null)
     {
         if (!row.Current || row.Root == null) return UseStep.Retain;
         var watch = new UseWatch(row.Profile, row.Pins);
@@ -82,6 +82,7 @@ internal static partial class CatalogRuntime
         {
             token.ThrowIfCancellationRequested();
             var next = Inspect(row.Profile);
+            launcher?.Observe(next);
             token.ThrowIfCancellationRequested();
             var step = watch.FollowUser(Environment.TickCount64 - start, next.Current && next.Root == row.Root ? next.Pins : null);
             progress.Report(step);

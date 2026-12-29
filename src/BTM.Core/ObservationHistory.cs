@@ -1,14 +1,26 @@
 namespace BTM.Core;
 
+public enum ObservationMode { Quiet, Continuous, Guided, Following }
+
 // One desk window owns this slot. Never retain a process identity, action ticket or live selection.
 public sealed class ObservationHistory
 {
     public string? Target { get; private set; }
     public string? Details { get; private set; }
 
-    public void Record(string target, bool continuous, DateTimeOffset ended, string summary)
+    public void Record(string target, bool continuous, DateTimeOffset ended, string summary) =>
+        Record(target, continuous ? ObservationMode.Continuous : ObservationMode.Quiet, ended, summary);
+
+    public void Record(string target, ObservationMode kind, DateTimeOffset ended, string summary)
     {
-        string mode = continuous ? "连续复查" : "单次静候";
+        string mode = kind switch
+        {
+            ObservationMode.Quiet => "单次静候",
+            ObservationMode.Continuous => "连续复查",
+            ObservationMode.Guided => "引导退出",
+            ObservationMode.Following => "用后跟随",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind))
+        };
         Target = target;
         Details = $"{target} · {mode}\n结束时间：{ended:yyyy-MM-dd HH:mm:ss zzz}\n\n{summary}\n\n" +
             "这是本窗口的只读历史，不是当前状态。未执行清理，不能据此结束进程。";

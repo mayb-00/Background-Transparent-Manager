@@ -25,6 +25,20 @@ public class ObservationHistoryTests
         Assert.Contains("不是当前状态", history.Details);
     }
 
+    [Theory]
+    [InlineData(ObservationMode.Guided, "引导退出")]
+    [InlineData(ObservationMode.Following, "用后跟随")]
+    [InlineData(ObservationMode.Quiet, "单次静候")]
+    [InlineData(ObservationMode.Continuous, "连续复查")]
+    public void KeepsOriginalTargetAndObservationMode(ObservationMode mode, string label)
+    {
+        var history = new ObservationHistory();
+        history.Record("初始应用", mode, DateTimeOffset.UnixEpoch, "未确认退出");
+        Assert.Contains("初始应用 · " + label, history.Details);
+        Assert.Contains("未确认退出", history.Details);
+        Assert.Contains("不能据此结束进程", history.Details);
+    }
+
     [Fact]
     public void PartialAndReappearanceAreNotCleanExitOrPermission()
     {
