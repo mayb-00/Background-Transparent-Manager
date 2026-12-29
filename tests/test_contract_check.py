@@ -25,6 +25,7 @@ class ContractTests(unittest.TestCase):
         self.entry = dict(file='data/sample.bin',
                           sha256=hashlib.sha256(self.file.read_bytes()).hexdigest())
         self.item = dict(id='A', claim='claim', accept='yes', reject='no',
+                         dependencies='none', authorization='read only',
                          status='passed', evidence=[self.entry])
         self.doc = dict(goal='test', items=[self.item])
 
@@ -69,6 +70,23 @@ class ContractTests(unittest.TestCase):
                     self.invoke(2)
         del self.item['accept']
         self.invoke(2)
+
+    def test_required_item_text(self):
+        second = dict(self.item, id='B', status='open', evidence=[])
+        self.doc['items'].append(second)
+        for field in ('dependencies', 'authorization'):
+            with self.subTest(field=field, missing=True), patch.dict(second):
+                del second[field]
+                self.invoke(2)
+            for value in ('', ' \t', None, ['text']):
+                with self.subTest(field=field, value=value), patch.dict(second, {field: value}):
+                    self.invoke(2)
+
+    def test_non_string_status(self):
+        for value in (None, 1, ['open'], {}):
+            with self.subTest(status=value):
+                self.item['status'] = value
+                self.invoke(2)
 
     def test_paths(self):
         for name in (str(self.file), '/root', 'C:sample.bin', r'\\server\share',

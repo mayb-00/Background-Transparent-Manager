@@ -1,4 +1,5 @@
 import json
+import pyexpat
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -30,15 +31,38 @@ class CourseTests(unittest.TestCase):
         return dict(role=role, pid=pid, model='gpt-6.3-astra', provider='openai', ok=True,
                     tools=0, rc=0, thinking='medium', stop='stop', reply=json.dumps(dict(challenge=self.challenge, pick=pick)))
 
-    def test_auto_directory_without_page_or_dictionary_terms(self):
+    def auto_directory(self):
         static = self.root / 'ui'
         static.mkdir()
-        (static / 'panel.xml').write_bytes(b'<Page><CheckBox Text="Start" /></Page>')
         for lang, text in [('english', 'Run on startup'), ('schinese', '开机时运行')]:
             (static / ('menu_' + lang + '.json')).write_bytes(c.sd.encode({'one': text}))
         job = self.root / 'auto'
         job.mkdir()
         (job / 'study.json').write_bytes(c.sd.encode({k: v for k, v in self.m.items() if k != 'sources'}))
+        return job, static
+
+    def test_auto_dictionary_only(self):
+        job, static = self.auto_directory()
+        c.run(job, 'freeze', resources=static)
+        q = c.load((job / 'frozen.json').read_bytes())['question']
+        self.assertEqual([('开机时运行', None)], [(r['label'], r['page']) for r in q['choices']])
+        self.challenge = q['challenge']
+        for i, role in enumerate(('a', 'b'), 1):
+            (job / (role + '.json')).write_bytes(c.sd.encode(self.member(role, i, q['choices'][0]['index'])))
+        digest = c.run(job, 'review', resources=static)
+        c.run(job, 'export', digest, static)
+        fact, = c.load((job / 'facts.json').read_bytes())
+        self.assertEqual('Dictionary', fact['Source'])
+        self.assertIn('开机时运行', fact['Finding'])
+
+    def test_auto_directory_without_page_or_dictionary_terms(self):
+        job, static = self.auto_directory()
+        (static / 'panel.xml').write_bytes(b'<Page><CheckBox Text="Start" /></Page>')
+        if pyexpat.version_info < (2, 7, 2):
+            with self.assertRaises(ValueError):
+                c.run(job, 'freeze', resources=static)
+            self.assertFalse((job / 'frozen.json').exists())
+            return
         c.run(job, 'freeze', resources=static)
         q = c.load((job / 'frozen.json').read_bytes())['question']
         self.challenge = q['challenge']

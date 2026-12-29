@@ -65,13 +65,13 @@ def check(path):
     seen = set()
     counts = dict(open=0, blocked=0, passed=0, drift=0)
     for item in doc['items']:
-        fields(item, 'id claim accept reject status evidence')
+        fields(item, 'id claim accept reject dependencies authorization status evidence')
         key = text(item['id'])
         require(key not in seen)
         seen.add(key)
-        for field in ('claim', 'accept', 'reject'):
+        for field in ('claim', 'accept', 'reject', 'dependencies', 'authorization'):
             text(item[field])
-        status = item['status']
+        status = text(item['status'])
         require(status in ('open', 'blocked', 'passed'))
         counts[status] += 1
         entries = item['evidence']
