@@ -406,18 +406,21 @@ internal static partial class CatalogRuntime
             if (step == ManualStep.Stop) return "出现新实例或身份变化，已停止观察，请刷新。";
             if (step != ManualStep.Recheck) continue;
             progress.Report("已进入两次间隔复查。停止引导不会撤销你在原应用中的操作。");
-            return "自行退出复核：" + await Recheck(row, launcher, token: token);
+            return "自行退出复核：" + await Recheck(row, launcher, token: token, progress: progress);
         }
         return "35 秒引导已到期，未确认退出。请按需重新核验。";
     }
     internal static async Task<string> Recheck(DeskRow row, Launcher? launcher = null, LauncherReview? postedReview = null,
-        CancellationToken token = default)
+        CancellationToken token = default, IProgress<string>? progress = null)
     {
+        if (postedReview != null && (token.CanBeCanceled || progress != null)) throw new InvalidOperationException();
         DeskPin[]? Sample(DeskRow snapshot) => row.Root != null && snapshot.Current && snapshot.Root == row.Root ? snapshot.Pins : null;
         token.ThrowIfCancellationRequested();
         var first = Inspect(row.Profile);
         long start = Environment.TickCount64;
         if (postedReview == null) launcher?.Observe(first);
+        token.ThrowIfCancellationRequested();
+        progress?.Report("首次采样已结束，正在等待第二次采样。尚无复查结论。");
         await Task.Delay(5200, token);
         token.ThrowIfCancellationRequested();
         var last = Inspect(row.Profile);

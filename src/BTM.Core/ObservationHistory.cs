@@ -1,6 +1,6 @@
 namespace BTM.Core;
 
-public enum ObservationMode { Quiet, Continuous, Guided, Following }
+public enum ObservationMode { Quiet, Continuous, Guided, Following, Interval }
 
 // One desk window owns this slot. Never retain a process identity, action ticket or live selection.
 public sealed class ObservationHistory
@@ -19,6 +19,7 @@ public sealed class ObservationHistory
             ObservationMode.Continuous => "连续复查",
             ObservationMode.Guided => "引导退出",
             ObservationMode.Following => "用后跟随",
+            ObservationMode.Interval => "间隔复查",
             _ => throw new ArgumentOutOfRangeException(nameof(kind))
         };
         Target = target;

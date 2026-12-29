@@ -29,6 +29,7 @@ public class ObservationHistoryTests
     [InlineData(ObservationMode.Guided, "引导退出")]
     [InlineData(ObservationMode.Following, "用后跟随")]
     [InlineData(ObservationMode.Quiet, "单次静候")]
+    [InlineData(ObservationMode.Interval, "间隔复查")]
     [InlineData(ObservationMode.Continuous, "连续复查")]
     public void KeepsOriginalTargetAndObservationMode(ObservationMode mode, string label)
     {
