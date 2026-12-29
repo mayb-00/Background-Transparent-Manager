@@ -63,6 +63,12 @@
 !/tools/setting_course.py
 !/tests/test_setting_course.py
 !/tools/setting_sources.py
+!/tools/setting_batch.py
+!/tools/setting_questions.py
+!/tools/setting_inbox.py
+!/tests/test_setting_batch.py
+!/tests/test_setting_questions.py
+!/tests/test_setting_inbox.py
 !/tools/setting_terms.py
 !/tools/contract_check.py
 !/tests/test_setting_sources.py

@@ -1,5 +1,13 @@
 # 自主研究引擎与陌生应用评测
 
+## 一次研究同一应用的多个问题
+
+受信主控在独占目录放置 `batch.json`。例如 `{"name":"示例应用","version":"1.0","image":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","prefix":"sample01","questions":[{"wish":"电脑开机时运行","topic":"Startup"},{"wish":"隐藏天气","topic":"Settings"}]}`。主控独立核对实际版本及主程序摘要并替换示例值。1–8 题，前缀每轮唯一。每阶段与下节共用同一 `--resources` 目录、受审格式及运行时限制。
+
+1. `python -I tools/setting_batch.py JOB freeze --resources ABS_UI`。只在主控确认 `tasks.json` 无敏感内容后交给 Swarm MAX 2.0 的 prepare.py，保留全部题及顺序；工作树基线选干净项目。每题两人，text 模式不使用工具。遮盖应用名，含路径分隔符的标签隐藏并禁止入库。自动检查不等于隐私审核。
+2. 主控核对真实进程和回执，用 `power.py WAVE deliver INBOX ROLE...` 导出全部角色。`python -I tools/setting_batch.py JOB review --resources ABS_UI --inbox INBOX` 在原任务目录重算题目，按角色、进程、挑战核对完整交付，输出 `review.json` 及其摘要。不接受其他题的回执，遗漏整批拒绝，不一致或停止保留为未解决。工具不认证成员身份，不执行任何回复。
+3. 主控对照原文、版本、覆盖与真值逐条审核，全部候选可接受才执行 `python -I tools/setting_batch.py JOB export --resources ABS_UI --inbox INBOX --approved SHA256`。重算通过后只将候选事实去重输出为 `facts.json`，无合格项拒绝导出。导入已有库时还需检查跨批次重复和总容量。使用独占文件而非多文件事务；中断时保留现场，勿覆盖或重放。工具不启动应用或模型。
+
 ## 直接从一组界面资源定位设置
 
 使用 `python -I tools/setting_course.py <独占任务目录> freeze --resources <已审核静态资源目录绝对路径>`。与下节相同，但 `study.json` 只保留 name、version、image、topic、wish，**不要**指定 sources、页面名、文件或关键词。review 和 export 均带相同 `--resources`。首轮和每次复算都重新枚举、解析两次，并将入选文件名、内容、候选与意图词绑定；文件增加、删改、改名导致已支持集合变化时拒绝旧题。可信静止目录下使用，不是原子快照。

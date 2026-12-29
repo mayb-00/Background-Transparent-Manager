@@ -41,8 +41,11 @@ def read(path, limit=65536):
     return data
 
 
-def material(root, resources=None):
-    declaration = read(root / 'study.json')
+def material(root, resources=None, *, declaration=None):
+    if declaration is None:
+        declaration = read(root / 'study.json')
+    else:
+        check(resources is not None)
     m = load(declaration)
     keys = 'name version image topic wish'
     fields(m, keys + (' sources' if resources is None else ''))
@@ -84,11 +87,11 @@ def material(root, resources=None):
     return m, choices, sd.sha(sd.encode([m, hashes, choices]))
 
 
-def prepare(root, nonce, resources=None):
+def prepare(root, nonce, resources=None, *, declaration=None):
     check(type(nonce) is str and re.fullmatch('[a-f0-9]{32}', nonce))
-    manifest, rows, stamp = material(root, resources)
+    manifest, rows, stamp = material(root, resources, declaration=declaration)
     if resources is not None:
-        check(material(root, resources)[2] == stamp)
+        check(material(root, resources, declaration=declaration)[2] == stamp)
     order = sorted(range(len(rows)), key=lambda i: sd.sha(sd.encode([nonce, stamp, i])))
     rows = [rows[i] for i in order]
     challenge = sd.sha(sd.encode([stamp, nonce, order]))[:24]
@@ -112,10 +115,10 @@ def receipt(raw, question):
     return r['role'], r['pid'], pick
 
 
-def assess(root, frozen, receipts, resources=None):
+def assess(root, frozen, receipts, resources=None, *, declaration=None):
     check(len(receipts) == 2)
     data = load(frozen)
-    expected, m, rows = prepare(root, data['nonce'], resources)
+    expected, m, rows = prepare(root, data['nonce'], resources, declaration=declaration)
     check(sd.encode(expected) == frozen)
     a, b = [receipt(raw, expected['question']) for raw in receipts]
     check(a[0] != b[0] and a[1] != b[1])
