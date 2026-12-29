@@ -12,8 +12,10 @@ internal static class NativeExit
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
 
     // Let the user expose the native menu. Never drive Explorer by coordinates or press through a confirmation.
-    internal static async Task WaitForMenu(DeskRow row, DeskApproval approval)
+    internal static async Task WaitForMenu(DeskRow row, DeskApproval approval, ResidualProgress receipt)
     {
+        if (!receipt.IsMenu) throw new InvalidDataException();
+        receipt.Phase = "未确认唯一可调用的菜单项";
         string label = row.Profile.MenuExit;
         if (label.Length == 0 || row.Pins.Length == 0) throw new InvalidDataException();
         long deadline = Environment.TickCount64 + 18000;
@@ -60,10 +62,14 @@ internal static class NativeExit
             uint popupThread = GetWindowThreadProcessId(h, out int popupOwner);
             if (popupThread == 0 || popupOwner != pid || !IsWindowVisible(h) || GetForegroundWindow() != h)
                 throw new InvalidDataException();
+            if (pattern is not InvokePattern invoke) throw new InvalidDataException();
+            receipt.Phase = "最终核对菜单和授权";
             approval.ConsumeMenu(now.Pins, pid, h.ToInt64(), popupThread, originalThread);
-            ((InvokePattern)pattern).Invoke();
+            receipt.EnterCall();
+            invoke.Invoke();
+            receipt.Returned();
             return;
         }
-        throw new InvalidOperationException("未确认唯一可调用的退出项。请自行从原生菜单退出，再复查。");
+        throw new InvalidOperationException("未确认唯一可调用的退出项。");
     }
 }

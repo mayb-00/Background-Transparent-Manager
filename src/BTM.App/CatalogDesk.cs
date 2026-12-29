@@ -345,7 +345,12 @@ internal sealed class CatalogDesk : Form
     {
         if (busy) return;
         var row = Selected;
-        var receipt = action == DeskAction.FinishResidual ? new ResidualProgress() : null;
+        var receipt = action switch
+        {
+            DeskAction.FinishResidual => new ResidualProgress(),
+            DeskAction.RequestExit => ResidualProgress.ForMenu(),
+            _ => null
+        };
         bool selectedOnly = quick && (single || action != null || recheck || manual || start);
         if ((selectedOnly || action != null || recheck || manual || start) && row == null) return;
         busy = true; commands.Enabled = list.Enabled = false;
@@ -395,7 +400,14 @@ internal sealed class CatalogDesk : Form
                 if (receipt != null) receipt.Phase = "授权与互斥核对";
                 try
                 {
-                    result = await Task.Run(() => CatalogRuntime.Execute(target, action.Value, approval, launcher, receipt));
+                    var execution = Task.Run(() => CatalogRuntime.Execute(target, action.Value, approval, launcher, receipt));
+                    if (receipt?.MenuAttempt is { } attempt)
+                    {
+                        await Task.WhenAny(execution, attempt);
+                        if (!execution.IsCompleted && !IsDisposed && !Disposing)
+                            status.Text = $"{target.Profile.Name} · 已尝试调用退出菜单，等待结果和复查。请查看原应用提示，不要重复操作。";
+                    }
+                    result = await execution;
                     if (receipt != null)
                     {
                         receipt.Followup = result;
@@ -466,7 +478,8 @@ internal sealed class CatalogDesk : Form
         {
             if (receipt != null && row != null)
             {
-                lastReceipt = $"{row.Profile.Name} · {row.Profile.Residual}\n\n{receipt.Detail}";
+                string subject = receipt.IsMenu ? $"原生菜单「{row.Profile.MenuExit}」" : row.Profile.Residual;
+                lastReceipt = $"{row.Profile.Name} · {subject}\n\n{receipt.Detail}";
                 receiptButton.Visible = true;
             }
             busy = false; commands.Enabled = list.Enabled = true; ShowDetails();

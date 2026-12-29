@@ -300,11 +300,12 @@ internal static partial class CatalogRuntime
         }
         else if (action == DeskAction.RequestExit)
         {
-            try { await NativeExit.WaitForMenu(row, approval); }
+            if (receipt is not { IsMenu: true }) throw new InvalidDataException();
+            try { await NativeExit.WaitForMenu(row, approval, receipt); }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                await Task.Delay(1200);
-                return "菜单未确认，请核对后自行退出。" + await Recheck(row);
+                // A provider can throw after delivering the command. Keep the exact call stage
+                // and fall through to the same read-only recheck, never suggest a second exit.
             }
         }
         else
