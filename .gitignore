@@ -57,6 +57,9 @@
 !/tools/workflow.py
 !/docs/workflow.md
 !/docs/ui-research.md
+!/docs/product-charter.md
+!/tools/setting_discovery.py
+!/tests/test_setting_discovery.py
 !/tools/ui_route.py
 !/tests/test_ui_route.py
 !/docs/field-guide.md

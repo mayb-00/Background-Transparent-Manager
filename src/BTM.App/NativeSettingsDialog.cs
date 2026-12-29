@@ -75,6 +75,8 @@ internal sealed class NativeSettingsDialog : Form
         Choice("核对开机登记").Click += async (_, _) => await Read(() => CatalogLogin.Describe(profile));
         if (reminder)
             Choice("读取营销提醒").Click += async (_, _) => await Read(() => NativePreference.ReminderText(profile));
+        if (CatalogNotes.HasHints(profile))
+            Choice("查找更多设置").Click += async (_, _) => await Read(() => CatalogNotes.Settings(profile));
         if (CatalogNotes.HasRecord(profile))
             Choice("核对版本与记录").Click += async (_, _) => await Read(() =>
             {
