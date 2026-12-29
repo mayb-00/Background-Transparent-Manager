@@ -32,7 +32,8 @@ def collect(folder: Path, prefix: str, snapshots: list[dict]) -> list[tuple[byte
             delivered, pid, _ = course.receipt(raw, question)
         except KeyError as exc:
             raise ValueError('incomplete receipt') from exc
-        course.check(course.load(raw).get('profile') == 'text')
+        receipt = course.load(raw)
+        course.check(receipt.get('profile') == 'text' and receipt.get('thinking') == 'medium')
         course.check(delivered == role and pid not in pids)
         pids.add(pid)
         return raw

@@ -28,7 +28,7 @@ class InboxTests(unittest.TestCase):
             for side, pick, pid in [('b', 'stop', 2), ('a', 0, 1)]:
                 role = f'job-{i}{side}'
                 receipt = dict(role=role, pid=2*i + pid, profile='text', provider='openai',
-                               model='gpt-6.3-astra', thinking='low', tools=0, rc=0, ok=True,
+                               model='gpt-6.3-astra', thinking='medium', tools=0, rc=0, ok=True,
                                stop='stop', reply=json.dumps(dict(challenge=challenge, pick=pick)))
                 self.path(role).write_bytes(json.dumps(receipt, indent=2).encode() + b'\n')
 
@@ -57,6 +57,13 @@ class InboxTests(unittest.TestCase):
             with self.subTest(change=change):
                 last.write_bytes(course.sd.encode({**original, **change}))
                 self.reject()
+
+    def test_reject_low_thinking(self):
+        path = self.path('job-1b')
+        receipt = course.load(path.read_bytes())
+        receipt['thinking'] = 'low'
+        path.write_bytes(course.sd.encode(receipt))
+        self.reject()
 
     def test_duplicate_outer_key(self):
         path = self.path('job-0a')

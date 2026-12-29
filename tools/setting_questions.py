@@ -73,5 +73,8 @@ def jobs(prefix: str, name: str, snapshots: list[dict]) -> list[dict]:
         data = dict(challenge=challenge, wish=mask(question['wish']), choices=choices)
         task = _INSTRUCTION + json.dumps(data, ensure_ascii=False, separators=(',', ':'))
         for suffix in 'ab':
-            tasks.append(dict(role=f'{prefix}{number}{suffix}', profile='text', thinking='medium', task=task))
+            role = f'{prefix}{number}{suffix}'
+            # Choose a neutral prefix: the generated role is visible to the reviewer.
+            _check(not literal.search(role))
+            tasks.append(dict(role=role, profile='text', thinking='medium', task=task))
     return tasks

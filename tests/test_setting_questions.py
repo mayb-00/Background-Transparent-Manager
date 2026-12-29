@@ -60,6 +60,13 @@ class QuestionTests(unittest.TestCase):
                 jobs('q', name, batch[:1])
         self.assertEqual(len(jobs('q', 'App', [frozen(labels=['x'*96]*256)])), 2)
 
+    def test_application_name_in_generated_role(self):
+        batch = [frozen(), frozen(1)]
+        for name in ('ApP', 'P1B'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                jobs('quiz-app', name, batch)
+        self.assertEqual(len(jobs('quiz-app', 'App Player', batch)), 4)
+
     def test_schema(self):
         for level, key, bad in [(0, 'nonce', 'z'*32), (0, 'stamp', None), (1, 'challenge', 'a'*23),
                                 (1, 'choices', []), (1, 'choices', [{}]*257), (1, 'wish', 'x'*97),
