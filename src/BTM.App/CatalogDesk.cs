@@ -424,9 +424,9 @@ internal sealed class CatalogDesk : Form
             if (manual)
             {
                 status.Text = "请在 35 秒内按上方说明自行退出，见微只观察并复查，不操作应用。";
-                result = await Task.Run(() => CatalogRuntime.FollowManualExit(row!));
+                result = await Task.Run(() => CatalogRuntime.FollowManualExit(row!, launcher));
             }
-            if (recheck) result = await Task.Run(() => CatalogRuntime.Recheck(row!));
+            if (recheck) result = await Task.Run(() => CatalogRuntime.Recheck(row!, launcher));
             if (quick && !selectedOnly) result = "仅供定位，不代表已退出或身份通过。请选择一项再点击「核验选中」。";
             status.Text = quick && !selectedOnly ? "正在读取路径提示…" : "正在核验知识包、安装身份和现存实例…";
             var entries = await Task.Run(() =>

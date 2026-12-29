@@ -210,6 +210,7 @@ internal static partial class CatalogRuntime
         private readonly DeskPin root;
         private readonly string folder, id, digest;
         private DeskPin? closed;
+        private LauncherReview? review;
         private int parent;
         private bool spent;
         private readonly long started = Environment.TickCount64;
@@ -240,17 +241,24 @@ internal static partial class CatalogRuntime
         internal void Observe(DeskRow row)
         {
             if (row.Profile.Id != id || spent) return;
-            if (!Matches(row) || closed != null && row.Pins.Length != 1) spent = true;
+            review?.Observe(row.Pins);
+            if (!Matches(row) || review is { MayReview: false }) spent = true;
         }
-        internal void NoteClose(DeskRow row, DeskPin child, int observedParent)
+        internal LauncherReview? NoteClose(DeskRow row, DeskPin child, int observedParent, long postedAt)
         {
-            if (Matches(row) && child.Id != root.Id && observedParent == root.Id && child.File == root.File)
+            if (row.Profile.Id != id || spent) return null;
+            if (review != null || !Matches(row) || child.Id == root.Id || observedParent != root.Id ||
+                child.File != root.File || child.Created <= root.Created || child != row.Window)
             {
-                closed = child;
-                parent = observedParent;
+                spent = true;
+                return null;
             }
+            closed = child;
+            parent = observedParent;
+            return review = new LauncherReview(root, postedAt);
         }
-        internal bool Ready(DeskRow row) => closed != null && row.Pins.Length == 1 && Matches(row);
+        internal bool Ready(DeskRow row) => review?.MayReview == true && closed != null &&
+            row.Pins.Length == 1 && Matches(row);
         internal async Task Finish(DeskRow row, DeskApproval approval)
         {
             if (!Ready(row)) throw new InvalidOperationException();
@@ -276,6 +284,7 @@ internal static partial class CatalogRuntime
     internal static async Task<string> Execute(DeskRow row, DeskAction action, DeskApproval approval, Launcher? launcher,
         ResidualProgress? receipt = null)
     {
+        LauncherReview? postedReview = null;
         approval.Claim(row.Profile, row.Root, action);
         using var user = WindowsIdentity.GetCurrent();
         if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) throw new InvalidOperationException("请使用普通权限。");
@@ -336,7 +345,7 @@ internal static partial class CatalogRuntime
                 receipt.EnterCall();
                 bool posted = PostMessage(window, 0x0010, 0, 0);
                 receipt.Posted(posted);
-                if (posted) launcher?.NoteClose(row, pin, parent);
+                if (posted) postedReview = launcher?.NoteClose(row, pin, parent, Environment.TickCount64);
             }
             else
             {
@@ -377,31 +386,35 @@ internal static partial class CatalogRuntime
         }
         // Never dispatch twice. Process teardown may race the first read; settle before reobserving.
         await Task.Delay(1200);
-        return await Recheck(row);
+        return await Recheck(row, launcher, postedReview);
     }
-    internal static async Task<string> FollowManualExit(DeskRow row)
+    internal static async Task<string> FollowManualExit(DeskRow row, Launcher? launcher)
     {
         long until = Environment.TickCount64 + 35000;
         while (Environment.TickCount64 < until)
         {
             await Task.Delay(2000);
             var next = Inspect(row.Profile);
+            launcher?.Observe(next);
             if (!next.Current || next.Root != row.Root) continue;
             var step = DeskReview.Follow(row.Profile, row.Pins, next.Pins);
             if (step == ManualStep.Stop) return "出现新实例或身份变化，已停止观察，请刷新。";
             if (step == ManualStep.Recheck) break;
         }
-        return "自行退出复核：" + await Recheck(row);
+        return "自行退出复核：" + await Recheck(row, launcher);
     }
-    internal static async Task<string> Recheck(DeskRow row)
+    internal static async Task<string> Recheck(DeskRow row, Launcher? launcher = null, LauncherReview? postedReview = null)
     {
         DeskPin[]? Sample(DeskRow snapshot) => row.Root != null && snapshot.Current && snapshot.Root == row.Root ? snapshot.Pins : null;
         var first = Inspect(row.Profile);
         long start = Environment.TickCount64;
+        if (postedReview == null) launcher?.Observe(first);
         await Task.Delay(5200);
-        long elapsed = Environment.TickCount64 - start;
         var last = Inspect(row.Profile);
-        return DeskReview.Compare(Sample(row), Sample(first), Sample(last), elapsed) switch
+        long end = Environment.TickCount64;
+        if (postedReview == null) launcher?.Observe(last);
+        else postedReview.Complete(Sample(first), start, Sample(last), end);
+        string result = DeskReview.Compare(Sample(row), Sample(first), Sample(last), end - start) switch
         {
             DeskOutcome.TwiceEmpty => "间隔复查均未见已知组件。",
             DeskOutcome.LateExit => "稍后已退出，建议再次复查。",
@@ -409,5 +422,6 @@ internal static partial class CatalogRuntime
             DeskOutcome.Changed => "出现新实例或身份变化，已保留，未追清。",
             _ => "采样或身份信息不完整，请刷新后重新复查。"
         };
+        return postedReview is { MayReview: false } ? result + " 本次跟踪未通过双次核对，不提供启动器收尾。" : result;
     }
 }
