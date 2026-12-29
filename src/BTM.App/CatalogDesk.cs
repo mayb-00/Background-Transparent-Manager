@@ -522,6 +522,8 @@ internal sealed class CatalogDesk : Form
                 receiptButton.Visible = true;
             }
             busy = false; commands.Enabled = list.Enabled = true; ShowDetails();
+            // Disabling all controls during a refresh can leave the active form with no keyboard target.
+            if (ActiveForm == this && !ContainsFocus && list.CanFocus && list.Items.Count > 0) list.Focus();
         }
     }
     internal static int Report(bool preview = false)
