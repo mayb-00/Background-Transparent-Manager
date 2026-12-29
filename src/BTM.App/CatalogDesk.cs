@@ -91,12 +91,23 @@ internal sealed class CatalogDesk : Form
         commands.Controls.AddRange([preferences, reload, check, checklist, protect, close, menu, follow, finish, launch]);
         preferences.Click += (_, _) => ShowPreference();
         list.ItemActivate += (_, _) => ShowPreference();
-        checklist.Click += (_, _) =>
+        checklist.Click += async (_, _) =>
         {
             if (busy || Selected is not { } row) return;
-            MessageBox.Show(this, TaskChecklist.Describe(row.Profile.TaskChecks) +
-                "\n\n这是知识库提示，不是当前任务检测结果。清单之外的任务也需要保留。\n\n" + row.Profile.Guide,
-                row.Profile.Name + " · 适配版本 " + row.Profile.ReviewedVersion, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            busy = true; commands.Enabled = list.Enabled = false;
+            try
+            {
+                var note = await Task.Run(() => CatalogNotes.Describe(row.Profile));
+                if (IsDisposed || Disposing) return;
+                MessageBox.Show(this, TaskChecklist.Describe(row.Profile.TaskChecks) +
+                    "\n\n这是知识库提示，不是当前任务检测结果。清单之外的任务也需要保留。\n\n" + row.Profile.Guide + note,
+                    row.Profile.Name + " · 适配版本 " + row.Profile.ReviewedVersion, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            finally
+            {
+                busy = false;
+                if (!IsDisposed && !Disposing) { commands.Enabled = list.Enabled = true; ShowDetails(); }
+            }
         };
         protect.Click += (_, _) =>
         {

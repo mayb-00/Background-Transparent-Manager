@@ -12,7 +12,7 @@ internal static class CatalogKeep
 {
     private const string Key = @"Software\BTM\CatalogKeep";
     internal const string Lease = @"Local\BTM.OfflineDesk";
-    private static string Binding(OfflineProfile profile) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(profile)));
+    internal static string Binding(OfflineProfile profile) => Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(profile)));
 
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int RegOpenKeyExW(nint hive, string path, uint options, uint access, out SafeRegistryHandle key);
