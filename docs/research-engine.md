@@ -1,5 +1,19 @@
 # 自主研究引擎与陌生应用评测
 
+## 从设置资源到 Lumen 本地知识
+
+一题一个可信、静止、独占的本机暂存目录。主控先核本机安装、文件版本、发布者和主映像 SHA256，核对适用性与公开资料；只复制审过的非个人界面资源，不把用户配置、整份资源、路径或回执发给成员。下例是合成声明 `study.json`，`image` 在真实研究时替换为独立核验的主映像摘要。
+
+```json
+{"name":"示例应用","version":"1.0","image":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","topic":"Startup","wish":"随电脑启动","sources":[{"kind":"layout","page":"常规"},{"kind":"dictionary","terms":["启动","startup"]}]}
+```
+
+`topic` 可为 Settings、Startup、Background。按来源数组的零基下标放入示例中的 `0.xml`（UTF-8、Expat ≥ 2.7.2）、`1.first` 与 `1.second`（同键双语词典，第二份为展示语言）。只支持有限布局与平面 JSON 或可提取的字符串字面量，不运行脚本；脚本注释、翻译差异、重复文案均可能误导。截断拒绝。文件与目录均由主控提供，不接收模型指定的路径。
+
+1. `python -I tools/setting_course.py <目录> freeze`。核 `frozen.json` 的 `question`；只向两名独立成员提供脱敏题面，保留顺序、编号与挑战，要求各返回 `{ "challenge":"题中值", "pick":0 }` 或将 `pick` 置为 `"stop"`。多义、缺项、复合目标应停止。主控核原始进程、任务、模型和零工具回执，分别复制为 `a.json`、`b.json`。不同角色与 PID 的本地复核并非身份证明；必须保留真实调度证据。
+2. `python -I tools/setting_course.py <目录> review`。对照 `candidate.json` 与独立真值、原文、相邻项、原始版本及最新来源。拒绝项不进入知识。不自动批准命令输出的摘要。
+3. 只有主控审核后，独立记录候选 SHA256，再次核本机主映像和资源与暂存副本一致。`python -I tools/setting_course.py <目录> export --approved <已核候选摘要>` 会在新进程重建题面、复核两个回执及整份候选，独占写入 `facts.json`。供私有 `LumenFacts` 构建复核，不生成开关状态、操作或训练许可。工具本身不读取安装目录；资源与真实安装的对应关系由主控负责。中断后保留原件并核实，禁止覆盖重放。
+
 ## Lumen 评测隔离诊断
 
 对可信、静止的本地素材目录运行 `python -I tools/lumen.py --isolation <目录>`。仅输出聚合计数；不分配样本、不读取外部题库、不训练。以应用组为单位，先按同一图片摘要合并，再累计合并同一 `ref-` 加 48 位十六进制证据名，再合并其他同名标签。`shared_keys` 仅计本层跨原始组的不同键，`event_counts` 是累计合并后各连通分量的事件数。普通标签可能只是共同步骤，不是相同来源证据；未发现重复也不证明独立，仍须另审版本、别名、近似图与题库污染。首尾检查不能排除并发变化后恢复。状态 `checked` 仅表示完成诊断，`unavailable` 不给计数；都保留 `training=hold`、`split_authorized=false`、`independence_verified=false`。

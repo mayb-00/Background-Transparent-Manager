@@ -60,6 +60,8 @@
 !/docs/product-charter.md
 !/tools/setting_discovery.py
 !/tools/setting_strings.py
+!/tools/setting_course.py
+!/tests/test_setting_course.py
 !/tests/test_setting_strings.py
 !/tests/test_setting_discovery.py
 !/tools/ui_route.py
