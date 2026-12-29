@@ -1,6 +1,8 @@
 """Local multi-question settings research. Never runs models or changes application settings."""
 import argparse
 import hashlib
+import os
+import re
 import stat
 from copy import deepcopy
 from pathlib import Path
@@ -9,7 +11,7 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import setting_course as c, setting_inbox, setting_questions, setting_locator
+from tools import setting_course as c, setting_inbox, setting_questions, setting_locator, setting_version
 
 
 def save(path, value):
@@ -36,26 +38,62 @@ def tasks(prefix, name, frozen):
     return setting_questions.jobs(prefix, name, safe), hidden
 
 
-def from_entry(root, entry, spec):
+def entry_digest(root, entry):
     # Controller-approved stationary local installation. Never load the executable.
     c.check(entry.suffix.lower() == '.exe' and entry.is_absolute() and '..' not in entry.parts)
     c.check(entry.parent != entry.parent.parent and not root.resolve().is_relative_to(entry.parent.resolve()))
-    resources = setting_locator.locate(entry.parent, spec['version'])
+    for parent in reversed(entry.parents):
+        c.check(stat.S_ISDIR(c.setting_sources._metadata(parent).st_mode))
     info = c.setting_sources._metadata(entry)
     c.check(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 512 << 20)
     with entry.open('rb') as stream:
-        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    c.check(digest == spec['image'])
-    return resources
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def identify(root, entry):
+    image = entry_digest(root, entry)
+    version = setting_version.file_version(entry)
+    identity = dict(version=version, image=image, entryVersion=version)
+    # A bootstrap executable can have a different version from the packaged UI.
+    # Never infer the active release from sorting names or timestamps.
+    with os.scandir(entry.parent) as children:
+        for n, child in enumerate(children, 1):
+            c.check(n <= 8192)
+            if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){3}', child.name):
+                continue
+            folder = entry.parent / child.name
+            c.check(stat.S_ISDIR(c.setting_sources._metadata(folder).st_mode))
+            peer = folder / entry.name
+            try:
+                peer.lstat()
+            except FileNotFoundError:
+                continue
+            c.check('subjectImage' not in identity)
+            digest = entry_digest(root, peer)
+            c.check(setting_version.file_version(peer) == child.name and entry_digest(root, peer) == digest)
+            identity.update(version=child.name, subjectImage=digest)
+    return identity
+
+
+def from_entry(root, entry, spec):
+    c.check(entry_digest(root, entry) == spec['image'])
+    return setting_locator.locate(entry.parent, spec['version'])
 
 
 def run(root, resources, phase, inbox=None, approved=None, *, entry=None):
     c.check((resources is None) != (entry is None))
     raw = c.read(root / 'batch.json')
     spec = c.load(raw)
+    detected = {}
+    if entry is not None and type(spec) is dict and set(spec) == {'name', 'prefix', 'questions'}:
+        identity = identify(root, entry)
+        detected = dict(identity=identity)
+        spec.update(version=identity['version'], image=identity['image'])
     c.fields(spec, 'name version image prefix questions')
     if entry is not None:
         resources = from_entry(root, entry, spec)
+        if 'subjectImage' in detected.get('identity', {}):
+            c.check(resources.is_relative_to(entry.parent / spec['version']))
     c.check(resources.is_absolute() and not root.resolve().is_relative_to(resources.resolve()))
     questions = spec['questions']
     c.check(type(questions) is list and 1 <= len(questions) <= 8)
@@ -67,15 +105,20 @@ def run(root, resources, phase, inbox=None, approved=None, *, entry=None):
     prefix = spec['prefix']
     stamp = c.sd.sha(raw)
     if entry is not None:
-        stamp = c.sd.sha(c.sd.encode([stamp, str(entry), str(resources)]))
+        binding = [stamp, str(entry), str(resources)]
+        if detected:
+            binding.append(detected['identity'])
+        stamp = c.sd.sha(c.sd.encode(binding))
     if phase == 'freeze':
         frozen = [c.prepare(root, secrets.token_hex(16), resources, declaration=d)[0] for d in declarations]
         work, hidden = tasks(prefix, spec['name'], frozen)
-        save(root / 'frozen.json', dict(batch=stamp, frozen=frozen))
+        save(root / 'frozen.json', dict(batch=stamp, frozen=frozen, **detected))
         return save(root / 'tasks.json', work)
     c.check(phase in ('review', 'export') and inbox is not None)
     data = c.load(c.read(root / 'frozen.json', 4 << 20))
-    c.fields(data, 'batch frozen')
+    c.fields(data, 'batch frozen identity' if detected else 'batch frozen')
+    if detected:
+        c.check(data['identity'] == detected['identity'])
     frozen = data['frozen']
     c.check(data['batch'] == stamp and len(frozen) == len(declarations))
     work, hidden = tasks(prefix, spec['name'], frozen)
