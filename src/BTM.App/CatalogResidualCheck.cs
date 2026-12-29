@@ -43,7 +43,7 @@ internal static partial class CatalogRuntime
             using var file = File.OpenRead(path);
             using var process = Process.GetProcessById(pin.Id);
             _ = process.SafeHandle;
-            bool Same() => Pin(process, path, stamp, profile.Tree != null || profile.Pair != null) == pin;
+            bool Same() => Pin(process, path, stamp, NeedsParent(profile, stamp)) == pin;
             if (!Same()) return End(false);
             stage = "membership";
             if (!Refresh(row).Pins.SequenceEqual(row.Pins)) return End(false);

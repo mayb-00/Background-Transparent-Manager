@@ -81,6 +81,11 @@ internal static partial class CatalogRuntime
         if (p.HasExited) throw new InvalidDataException();
         return pin;
     }
+    // Keep collection and final validation identical. Even a plain single-residual
+    // profile needs its original parent evidence for a future generation-bound handoff.
+    private static bool NeedsParent(OfflineProfile profile, ImageStamp image) =>
+        profile.Tree != null || profile.Pair != null || image.File == profile.Residual;
+
     internal static DeskRow Inspect(OfflineProfile profile)
     {
         string? root = null;
@@ -120,7 +125,7 @@ internal static partial class CatalogRuntime
                     if (!path.StartsWith(root + "\\", Eq)) continue;
                     var image = profile.Images.Single(i => Path.Combine(root, i.File).Equals(path, Eq));
                     if (seen.Add(image.File)) Verify(root, image);
-                    pins.Add(Pin(p, path, image, profile.Tree != null || profile.Pair != null));
+                    pins.Add(Pin(p, path, image, NeedsParent(profile, image)));
                 }
             }
             finally { foreach (var p in all) p.Dispose(); }
@@ -328,7 +333,7 @@ internal static partial class CatalogRuntime
             var image = row.Profile.Images.Single(i => i.File == pin.File);
             var path = Path.Combine(row.Root, pin.File);
             using var stableFile = File.OpenRead(path);
-            bool Valid() => Pin(p, path, image, row.Profile.Tree != null || row.Profile.Pair != null) == pin;
+            bool Valid() => Pin(p, path, image, NeedsParent(row.Profile, image)) == pin;
             if (!Valid()) throw new InvalidDataException();
             if (action == DeskAction.CloseWindow)
             {
