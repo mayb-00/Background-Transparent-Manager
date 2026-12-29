@@ -18,6 +18,8 @@ internal sealed class CatalogDesk : Form
     private CatalogRuntime.HomeWitness? witness;
     private readonly Button observe = new() { Text = "用后跟随", AutoSize = true };
     private string? lastReceipt;
+    private readonly ObservationHistory history = new();
+    private readonly Button historyButton = new() { AutoSize = true, Visible = false, UseMnemonic = false };
     private readonly Button receiptButton = new() { Text = "上次单项回执…", AutoSize = true, Visible = false };
     private readonly Button shellEntry = new() { Text = "系统附加入口…", Visible = false, AutoSize = true };
     private readonly Button reminder = new() { Text = "营销提醒（只读）…", Visible = false, AutoSize = true };
@@ -45,7 +47,12 @@ internal sealed class CatalogDesk : Form
         if (quick)
         {
             reload.Text = "快速预览";
-            commands.Controls.AddRange([verify, quiet, continuous, activity]);
+            commands.Controls.AddRange([verify, quiet, continuous, activity, historyButton]);
+            historyButton.Click += (_, _) =>
+            {
+                if (!busy && history.Details is { } details)
+                    MessageBox.Show(this, details, "上次观察 · 非当前状态", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            };
             activity.Click += async (_, _) =>
             {
                 if (busy || Selected is not { Current: true } row || row.Pins.Length == 0) return;
@@ -181,6 +188,13 @@ internal sealed class CatalogDesk : Form
         try { return await Task.Run(() => AudioActivity.Check(row)).WaitAsync(TimeSpan.FromSeconds(10)); }
         catch (TimeoutException) { return new(AudioFact.Unknown); }
     }
+    private void RememberObservation(string target, bool continuous, string summary)
+    {
+        history.Record(target, continuous, DateTimeOffset.Now, summary);
+        historyButton.Text = $"上次观察 · {history.Target}…";
+        historyButton.Visible = true;
+    }
+
     private async Task Continuous()
     {
         if (busy || Selected is not { Current: true } row || row.Pins.Length != 0) return;
@@ -213,6 +227,7 @@ internal sealed class CatalogDesk : Form
         }
         if (IsDisposed || Disposing) return;
         if (closeAfterPolicy) { Close(); return; }
+        RememberObservation(target, true, message);
         bool same = Selected?.Profile.Id == row.Profile.Id;
         await Run(null, single: same);
         if (!IsDisposed && !Disposing && list.Items.Count != 0)
@@ -235,23 +250,15 @@ internal sealed class CatalogDesk : Form
                     $"只读等待 {count} 个原实例退出或登录项通知，最长 90 秒。"), follow: true, window: row.Window != null));
             source.Token.ThrowIfCancellationRequested();
             string reason = result.Wake switch { "window-change" => "原窗口变化", "member-exit" => "原实例退出", "run-key" => "系统登录项通知", _ => "静候到期" };
-            message = reason + " · " + (result.State switch
-            {
-                "twice-empty" => "间隔两次未见受审组件。",
-                "reappeared" => "空样本后再次出现，保留新实例。",
-                "window-gone-group-present" => "两次未见主窗，原组仍在。请核对任务和托盘，不自动退出。",
-                "remaining" => "间隔复查仍有实例，任务未核实，保留。",
-                "empty-sample" => "一次未见组件，可再间隔复查。",
-                "same-sample" => "当前实例未变。",
-                "subset-sample" => "部分原实例仍在，保留。",
-                _ => "实例、窗口或状态变化，请重新核对。"
-            });
+            message = reason + " · " + ObservationHistory.Result(result.State, result.Count);
         }
         catch (OperationCanceledException) { message = "已停止静候，未操作应用。"; }
         catch (Exception e) when (e is not OutOfMemoryException) { message = "无法确认，保留。"; }
-        finally { observing = null; busy = false; observe.Text = "用后跟随"; }
+        finally { observing = null; busy = false; if (!IsDisposed && !Disposing) observe.Text = "用后跟随"; }
+        if (IsDisposed || Disposing) return;
+        RememberObservation(row.Profile.Name, false, message);
         await Run(null, single: true);
-        if (Selected?.Current == true) status.Text = message;
+        if (!IsDisposed && !Disposing && Selected?.Current == true) status.Text = message;
     }
     private static DeskPin? ParentCandidate(DeskRow? row) => row?.Current == true ? row.Profile.Pair?.Select(row.Profile, row.Pins) : null;
     private static string Describe(UseStep step) => step switch

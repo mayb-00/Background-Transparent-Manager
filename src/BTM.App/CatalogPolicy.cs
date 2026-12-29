@@ -17,7 +17,7 @@ internal static class CatalogPolicy
             "background" => $"原主窗已隐藏，原组 {Count} 项仍在。任务未知，继续只读观察。",
             "cancelled" => "已撤销本次观察。",
             "expired" => "本次观察已到期。",
-            _ when Reason == "reappeared" => "复查时应用重现，已停止，保留新实例。",
+            "retained" when Reason is "remaining" or "reappeared" => ObservationHistory.Result(Reason, Count),
             _ => "身份、实例或采样不确定，已停止并保留。"
         });
     }
