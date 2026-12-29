@@ -28,6 +28,21 @@ public class ComponentRhythmTests
     }
 
     [Fact]
+    public void CountsOnlySingleChecksWithinAnEntryBlock()
+    {
+        const string probe = "Example::check";
+        byte[] skip = "03-01\t23:30:01.000\t42\tExample::check\t(6):decision not show\n"u8.ToArray();
+        byte[] other = "03-02\t00:00:04.000\t42\tExample::check\t(6):other\n"u8.ToArray();
+        Assert.Null(ComponentRhythm.Measure([.. First, .. skip, .. Second], Marker)!.SingleSkipBlocks);
+        Assert.Equal(1, ComponentRhythm.Measure([.. skip, .. First, .. skip, .. Second, .. other], Marker, probe)!.SingleSkipBlocks);
+        var mixed = ComponentRhythm.Measure([.. First, .. skip, .. skip, .. Second, .. "unrelated not show\n"u8], Marker, probe)!;
+        Assert.Equal(0, mixed.SingleSkipBlocks);
+        Assert.False(mixed.DisplayVerified || mixed.ActionAuthorized);
+        Assert.Null(ComponentRhythm.Measure([.. First, .. "bad Example::check\t(1):not show\n"u8, .. Second], Marker, probe));
+        Assert.Null(ComponentRhythm.Measure([.. First, .. Second], Marker, Marker));
+    }
+
+    [Fact]
     public void RejectsUnknownClockOrderingAndMalformedRecords()
     {
         foreach (byte[] bad in new byte[][] { [], First, [.. First, .. First], [.. Second, .. First],

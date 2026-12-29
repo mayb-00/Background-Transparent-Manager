@@ -15,7 +15,7 @@ internal static partial class NativePreference
     private sealed record Card(string Name, string Scope, string Route, string Root, string Image,
         string Version, string Publisher, string Digest, string Config, string Key, int Confirm, int Direct,
         RhythmCard? Rhythm = null, EditCard? Editor = null, ReminderCard? Reminder = null);
-    private sealed record RhythmCard(string Log, string Marker, string Image, string Digest);
+    private sealed record RhythmCard(string Log, string Marker, string Image, string Digest, string? Check = null);
 
     private static Card? Load()
     {
@@ -107,7 +107,7 @@ internal static partial class NativePreference
             try
             {
                 log.ReadExactly(data);
-                return ComponentRhythm.Measure(data, rule.Marker);
+                return ComponentRhythm.Measure(data, rule.Marker, rule.Check);
             }
             finally { CryptographicOperations.ZeroMemory(data); }
         }
@@ -131,7 +131,7 @@ internal static partial class NativePreference
             rhythm.Click += async (_, _) =>
             {
                 if (rhythm.FindForm() is not { Visible: true } parent || MessageBox.Show(parent,
-                    "只在本机读取此应用的推广组件日志，统计入口记录间隔。不会保存或上传日志。继续吗？",
+                    "只在本机读取此应用的推广组件日志，统计入口间隔和检查标记。不会保存或上传日志。继续吗？",
                     card.Name + " · 读取范围", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 rhythm.Enabled = false;
@@ -142,6 +142,8 @@ internal static partial class NativePreference
                     string description = result == null ? "记录不足、版本不符或读取受限，无法判断。" :
                         $"读到 {result.Starts} 条入口记录，{result.Intervals} 个相邻间隔中有 {result.NearHalfHour} 个接近 30 分钟（相差不超过 2 秒）。\n" +
                         (result.Regular ? "这些间隔都符合上述范围，不区分进程实例。" : "这段日志不足以确认稳定的半小时规律。");
+                    if (result?.SingleSkipBlocks is int skips)
+                        description += $"\n\n按入口分段，{skips} 段恰有一条指定检查记录且含「not show」字样。其余 {result.Starts - skips} 段不作推断。";
                     MessageBox.Show(parent, description + "\n\n入口记录不是广告展示次数。不能据此判断弹窗、启动来源或下次出现时间。未更改任何设置。",
                         card.Name + " · 推广组件记录", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
