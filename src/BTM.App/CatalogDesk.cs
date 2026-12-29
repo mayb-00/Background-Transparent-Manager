@@ -23,7 +23,7 @@ internal sealed class CatalogDesk : Form
     private readonly Button receiptButton = new() { Text = "上次单项回执…", AutoSize = true, Visible = false };
     private readonly Button shellEntry = new() { Text = "系统附加入口…", Visible = false, AutoSize = true };
     private readonly Button reminder = new() { Text = "营销提醒（只读）…", Visible = false, AutoSize = true };
-    private readonly Button preferences = new() { Text = "关闭按钮行为…", AutoSize = true };
+    private readonly Button preferences = new() { Text = "原生设置…", AutoSize = true };
     private readonly Button checklist = new() { Text = "任务清单", AutoSize = true };
     private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
     private readonly Button activity = new() { Text = "核对先存任务", AutoSize = true };
@@ -341,14 +341,8 @@ internal sealed class CatalogDesk : Form
     private void ShowPreference()
     {
         if (busy || Selected is not { } row) return;
-        var profile = row.Profile;
-        string route = profile.Current && profile.ClosePreference is { Route.Length: > 0 } hint
-            ? "在原应用中核对或调整：\n" + hint.Route
-            : "此档案尚未确认关闭选项的位置。请在原应用中核对。";
-        MessageBox.Show(this, "应用原生设置  ·  当前值未读取\n\n" + route +
-            "\n\n路径来自适配记录（" + profile.ReviewedVersion + "），不代表当前安装版本或设置。" +
-            "\n\n见微策略  ·  尊重应用原有行为\n如果 × 只是收起到托盘，见微不会把它当作退出。此页不会修改设置或启动应用。",
-            profile.Name + " · 关闭按钮行为", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        using var settings = new NativeSettingsDialog(row.Profile);
+        settings.ShowDialog(this);
     }
 
     private void ShowDetails()
