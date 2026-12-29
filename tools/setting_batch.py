@@ -38,10 +38,20 @@ def tasks(prefix, name, frozen):
     return setting_questions.jobs(prefix, name, safe), hidden
 
 
+def separate(root, source):
+    # Compare the actual directories, not just Windows path spellings.
+    if os.name == 'nt':
+        for path in (root.absolute(), source):
+            c.check(re.fullmatch('[A-Za-z]:', path.drive))
+    job = root.resolve(strict=True)
+    c.check(not any(parent.samefile(source) for parent in (job, *job.parents)))
+
+
 def entry_digest(root, entry):
     # Controller-approved stationary local installation. Never load the executable.
     c.check(entry.suffix.lower() == '.exe' and entry.is_absolute() and '..' not in entry.parts)
-    c.check(entry.parent != entry.parent.parent and not root.resolve().is_relative_to(entry.parent.resolve()))
+    c.check(entry.parent != entry.parent.parent)
+    separate(root, entry.parent)
     for parent in reversed(entry.parents):
         c.check(stat.S_ISDIR(c.setting_sources._metadata(parent).st_mode))
     info = c.setting_sources._metadata(entry)
@@ -62,7 +72,10 @@ def identify(root, entry):
             if not re.fullmatch(r'[0-9]+(?:\.[0-9]+){3}', child.name):
                 continue
             folder = entry.parent / child.name
-            c.check(stat.S_ISDIR(c.setting_sources._metadata(folder).st_mode))
+            mode = c.setting_sources._metadata(folder).st_mode
+            if stat.S_ISREG(mode):
+                continue
+            c.check(stat.S_ISDIR(mode))
             peer = folder / entry.name
             try:
                 peer.lstat()
@@ -94,7 +107,8 @@ def run(root, resources, phase, inbox=None, approved=None, *, entry=None):
         resources = from_entry(root, entry, spec)
         if 'subjectImage' in detected.get('identity', {}):
             c.check(resources.is_relative_to(entry.parent / spec['version']))
-    c.check(resources.is_absolute() and not root.resolve().is_relative_to(resources.resolve()))
+    c.check(resources.is_absolute())
+    separate(root, resources)
     questions = spec['questions']
     c.check(type(questions) is list and 1 <= len(questions) <= 8)
     declarations = []

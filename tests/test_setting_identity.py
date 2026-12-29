@@ -50,6 +50,34 @@ class IdentityTests(unittest.TestCase):
                     batch.run(self.job, None, 'review', self.job, entry=self.entry)
                 path.write_bytes(original)
 
+    def assert_install_job_rejected(self, *, extended_job=False, extended_entry=False):
+        job = self.job.rename(self.entry.parent / 'study')
+        root = Path('\\\\?\\' + str(job)) if extended_job else job
+        entry = Path('\\\\?\\' + str(self.entry)) if extended_entry else self.entry
+        with patch.object(batch.setting_version, 'file_version', self.version), self.assertRaises(ValueError):
+            batch.run(root, None, 'freeze', entry=entry)
+        self.assertEqual(list(job.iterdir()), [job / 'batch.json'])
+
+    def test_job_inside_install(self):
+        self.assert_install_job_rejected()
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows extended-length paths')
+    def test_extended_job_inside_plain_install(self):
+        self.assert_install_job_rejected(extended_job=True)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'Windows extended-length paths')
+    def test_plain_job_inside_extended_install(self):
+        self.assert_install_job_rejected(extended_entry=True)
+
+    def test_version_named_regular_file_ignored(self):
+        (self.entry.parent / '9.8.7.6').write_bytes(b'not a release')
+        with patch.object(batch.setting_version, 'file_version', self.version):
+            self.freeze()
+        frozen = json.loads((self.job / 'frozen.json').read_bytes())
+        self.assertEqual(frozen['identity']['version'], '4.3.2.1')
+        self.assertEqual(frozen['identity']['subjectImage'], batch.c.sd.sha(b'subject'))
+        self.assertTrue((self.job / 'tasks.json').is_file())
+
     def test_wrong_version_and_multiple_peers(self):
         with patch.object(batch.setting_version, 'file_version', return_value='1.0.0.0'), self.assertRaises(ValueError):
             self.freeze()
