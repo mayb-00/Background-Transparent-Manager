@@ -9,12 +9,12 @@ using System.Text.Json.Serialization;
 
 namespace BTM.App;
 
-internal static class NativePreference
+internal static partial class NativePreference
 {
     // Trusted build input, never a runtime path from a CLI argument or a discovered installation.
     private sealed record Card(string Name, string Scope, string Route, string Root, string Image,
         string Version, string Publisher, string Digest, string Config, string Key, int Confirm, int Direct,
-        RhythmCard? Rhythm = null);
+        RhythmCard? Rhythm = null, EditCard? Editor = null);
     private sealed record RhythmCard(string Log, string Marker, string Image, string Digest);
 
     private static Card? Load()
@@ -48,7 +48,7 @@ internal static class NativePreference
     [DllImport("kernel32.dll")]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoNative info);
 
-    private static FileStream Open(Card card, string relative, int max)
+    private static FileStream Open(Card card, string relative, int max, bool exclusive = false)
     {
         string root = card.Root;
         if (!Path.IsPathFullyQualified(root) || !char.IsAsciiLetter(root[0]) || root[1..3] != @":\" ||
@@ -58,7 +58,8 @@ internal static class NativePreference
         string path = Path.Combine(root, relative);
         for (string? current = path; current != null; current = Path.GetDirectoryName(current))
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) throw new IOException();
-        var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var file = exclusive ? File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)
+            : File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
             var final = new StringBuilder(1024);
@@ -172,10 +173,13 @@ internal static class NativePreference
                 Line($"{card.Scope} · 适配版本 {card.Version}\n{card.Route}");
                 var values = Line("");
                 var hint = Line("");
-                Line("请在原应用中选择并保存，再点下方复查。\n见微只读保存值，不代改，不判断运行效果。\n初值仅在此窗口保留，关闭向导不会撤销设置。");
+                Line(card.Editor == null
+                    ? "请在原应用中选择并保存，再点下方复查。\n见微只读保存值，不代改，不判断运行效果。\n初值仅在此窗口保留，关闭向导不会撤销设置。"
+                    : "可在原应用中选择并保存，或退出应用后由见微修改。\n本次初值仅供对照；还原以首次修改前的记录为准。\n关闭向导不会撤销设置。");
                 var check = new Button { Text = "复查保存值", AutoSize = true };
                 layout.Controls.Add(check);
                 var guide = new CloseGuide();
+                if (card.Editor != null) AddEditor(layout, dialog, card, check);
                 static string NameOf(CloseMode value) => value switch
                 {
                     CloseMode.Confirm => "弹窗确认", CloseMode.Direct => "直接退出", _ => "未确认"
