@@ -183,17 +183,25 @@ internal static partial class CatalogRuntime
         }, 0);
         return complete && found;
     }
-    private static void CheckIndependent(Process target)
+    private static void CheckIndependent(Process target, ResidualProgress? receipt = null)
     {
         // Verify no service registration currently owns this PID and no direct children are live.
+        if (receipt != null) receipt.Phase = "无法完成服务与子进程核对";
         dynamic locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator", true)!)!;
         dynamic services = locator.ConnectServer(".", @"root\cimv2");
-        foreach (var query in new[] { $"SELECT ProcessId FROM Win32_Service WHERE ProcessId={target.Id}",
-            $"SELECT ProcessId FROM Win32_Process WHERE ParentProcessId={target.Id}" })
+        foreach (var (query, label) in new[] {
+            ($"SELECT ProcessId FROM Win32_Service WHERE ProcessId={target.Id}", "系统服务关联"),
+            ($"SELECT ProcessId FROM Win32_Process WHERE ParentProcessId={target.Id}", "直接子进程记录") })
         {
+            if (receipt != null) receipt.Phase = $"未能核实{label}";
             dynamic result = services.ExecQuery(query);
-            if (result.Count != 0) throw new InvalidOperationException("检测到服务或子进程，保留。");
+            int count = result.Count;
+            if (count < 0) throw new InvalidDataException();
+            if (count == 0) continue;
+            if (receipt != null) receipt.Phase = $"检测到{label}，已保留";
+            throw new InvalidOperationException("检测到服务或子进程，保留。");
         }
+        if (receipt != null) receipt.Phase = "最终核对实例、窗口及授权时限";
     }
     // A launcher is never inferred from a host scan. Its handle lives only in the initiating desk.
     internal sealed class Launcher : IDisposable
@@ -338,7 +346,7 @@ internal static partial class CatalogRuntime
                     if (receipt != null) receipt.Phase = "核对共享组件与服务";
                     if (StudyLibrary.Load(true).Any(pair => pair.Rule.Components.Any(c =>
                         Path.GetFileName(c.File).Equals(instance.File, Eq)))) throw new InvalidDataException();
-                    CheckIndependent(p);
+                    CheckIndependent(p, receipt);
                     if (receipt != null) receipt.Phase = "核对音频与保护设置";
                     AudioActivity.RequireNoActiveAudio(row);
                     if (receipt != null) receipt.Phase = "最终核对实例、窗口及授权时限";
@@ -346,7 +354,7 @@ internal static partial class CatalogRuntime
                     // Not atomic with Windows service changes. Fail on either side of the slow full scan.
                     approval.ConsumeResidual(live.Pins, () =>
                     {
-                        CheckIndependent(p);
+                        CheckIndependent(p, receipt);
                         return Valid() && HasOnlyExpectedWindows(pin.Id, 0);
                     });
                     receipt?.EnterCall();
