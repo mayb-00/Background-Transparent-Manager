@@ -64,6 +64,12 @@
 !/tests/test_setting_course.py
 !/tools/setting_sources.py
 !/tools/setting_locator.py
+!/tools/setting_pool.py
+!/tools/setting_proposals.py
+!/tools/setting_agenda.py
+!/tests/test_setting_pool.py
+!/tests/test_setting_proposals.py
+!/tests/test_setting_agenda.py
 !/tools/setting_version.py
 !/tests/test_setting_identity.py
 !/tools/lumen_merge.py

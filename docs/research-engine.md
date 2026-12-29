@@ -8,6 +8,8 @@
 
 Windows `--entry` 也可在 `batch.json` 中同时省略 `version` 与 `image`，只给 `name`、`prefix` 和 `questions`。此时从已审入口文件读取固定四段 FileVersion 和 SHA-256（不代表签名或产品展示版本）。若安装根下四段数字目录里另有唯一同名程序，要求它的固定版本与目录相符、资源位于该目录内；保留入口及同名程序各自的版本与摘要，多个同名候选不自动择新。每阶段重新核对 `frozen.json` 中的 `identity`。仅说明静态材料对应的目录，不能证明哪个版本实际运行。仍需主控独立核对发行者、版本与用途，不以自动提取作为授权。
 
+无具体问题时，可先在纯布局目录用中性需求冻结一个快照，不投递该轮答题。`tools.setting_agenda.propose(snapshot, name, version, facts, prefix)` 接受其 `frozen[0]`、主控核定的软件名/版本、受审本地事实和本轮唯一中性前缀。去除遮罩、重复、短标签及已被同版 Finding 字面覆盖的项；这不判断语义重复。将返回的 jobs 用 `setting_batch.save` 保存，人工审核后投递两名独立 text 成员。`assemble` 接收相同参数以及保存的 jobs 字节和两份按角色顺序核实的回执字节，输出本地报告和新 `batch.json` 内容（无候选时为 None）。主题冲突或同需求多索引不选。另开空目录、核对新批次与版本，再走下列 `--entry` 流程。只传新匿名任务给另两名答题者，不传提议索引。新批次结果仍须逐项对照原提议、材料、版本及适用性；一致不代表实际可用或独立真值。
+
 1. `python -I tools/setting_batch.py JOB freeze --resources ABS_UI`。只在主控确认 `tasks.json` 无敏感内容后交给 Swarm MAX 2.0 的 prepare.py，保留全部题及顺序；工作树基线选干净项目。每题两人，text 模式不使用工具。遮盖应用名，含路径分隔符的标签隐藏并禁止入库。自动检查不等于隐私审核。
 2. 主控核对真实进程和回执，用 `power.py WAVE deliver INBOX ROLE...` 导出全部角色。`python -I tools/setting_batch.py JOB review --resources ABS_UI --inbox INBOX` 在原任务目录重算题目，按角色、进程、挑战核对完整交付，输出 `review.json` 及其摘要。不接受其他题的回执，遗漏整批拒绝，不一致或停止保留为未解决。工具不认证成员身份，不执行任何回复。
 3. 主控对照原文、版本、覆盖与真值逐条审核，全部候选可接受才执行 `python -I tools/setting_batch.py JOB export --resources ABS_UI --inbox INBOX --approved SHA256`。重算通过后只将候选事实去重输出为 `facts.json`，无合格项拒绝导出。导入已有库时，可运行 `python -I tools/lumen_merge.py NEW.json --input OLD.json OLD_SHA256 --input JOB/facts.json FACTS_SHA256`，仅限主控逐批审核过的静止文件。合并器校验字节摘要，按首次出现顺序去重，最多 256 条。同名同版本、主题、来源和结论下的限制或出处冲突，以及仅折叠名称后发生的同键碰撞，交回人工复核。不自动判断近义、互相矛盾或版本适用性；摘要不能代替审核。使用独占文件而非多文件事务；中断时保留现场，勿覆盖或重放。工具不启动应用或模型。

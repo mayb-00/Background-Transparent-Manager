@@ -100,13 +100,18 @@ def prepare(root, nonce, resources=None, *, declaration=None):
     return dict(nonce=nonce, stamp=stamp, question=prompt), manifest, rows
 
 
-def receipt(raw, question):
+def envelope(raw, limit):
     r = load(raw)
     check(type(r) is dict and r['provider'] == 'openai' and r['model'] == 'gpt-6.3-astra' and
           r['thinking'] in ('low', 'medium') and r['stop'] == 'stop' and r['ok'] is True and
           type(r['rc']) is int and type(r['tools']) is int and r['rc'] == r['tools'] == 0 and
           type(r['role']) is str and re.fullmatch('[a-z][a-z0-9-]{0,39}', r['role']) and
-          type(r['pid']) is int and r['pid'] > 0 and type(r['reply']) is str and len(r['reply']) <= 160)
+          type(r['pid']) is int and r['pid'] > 0 and type(r['reply']) is str and len(r['reply']) <= limit)
+    return r
+
+
+def receipt(raw, question):
+    r = envelope(raw, 160)
     answer = load(r['reply'])
     fields(answer, 'challenge pick')
     pick = answer['pick']
