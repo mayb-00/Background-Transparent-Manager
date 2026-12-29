@@ -57,9 +57,8 @@ internal static class ShellEntryReader
         const string mount = @"Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\";
         const string classes = @"Software\Classes\";
         string cls = @"CLSID\" + card.ClassId;
-        using var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64);
-        using var item = user.OpenSubKey(mount + card.ClassId);
-        using var overlay = user.OpenSubKey(classes + cls);
+        using var item = OpenOptional(RegistryHive.CurrentUser, RegistryView.Registry64, mount + card.ClassId);
+        using var overlay = OpenOptional(RegistryHive.CurrentUser, RegistryView.Registry64, classes + cls);
         if (item == null || overlay != null) return new(item != null, false, overlay != null, false, false);
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         using var merged = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Registry64);
@@ -74,10 +73,66 @@ internal static class ShellEntryReader
         catch (Exception e) when (e is not OutOfMemoryException) { return EntryReading.Unconfirmed; }
     }
 
+    [System.Runtime.InteropServices.DllImport("advapi32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true)]
+    private static extern int RegOpenKeyExW(nint root, string path,
+        int options, int access, out Microsoft.Win32.SafeHandles.SafeRegistryHandle result);
+
+    private static RegistryKey? OpenOptional(RegistryHive hive, RegistryView view, string path)
+    {
+        // Use the predefined pseudo-handle; RegistryKey.Handle can reopen the root with write access.
+        int error = RegOpenKeyExW((nint)(int)hive, path, 0, 0x20019 | (int)view, out var handle);
+        if (error == 0)
+        {
+            try { return RegistryKey.FromHandle(handle, view); }
+            catch { handle.Dispose(); throw; }
+        }
+        handle.Dispose();
+        if (error == 2) return null; // ERROR_FILE_NOT_FOUND only
+        throw new IOException();
+    }
+
+    private static MountReading Scope(string id, EntryReading? expected = null)
+    {
+        if (!Environment.Is64BitOperatingSystem || Profile is not { } card || card.Id != id)
+            return MountReading.Unconfirmed;
+        try
+        {
+            const string classes = @"Software\Classes\";
+            string cls = @"CLSID\" + card.ClassId;
+            string path = @"Software\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\" + card.ClassId;
+            (bool Present, bool Simple, bool Machine, bool Overlay) View(RegistryView view)
+            {
+                using var mount = OpenOptional(RegistryHive.CurrentUser, view, path);
+                using var duplicate = OpenOptional(RegistryHive.LocalMachine, view, path);
+                using var overlay = OpenOptional(RegistryHive.CurrentUser, view, classes + cls);
+                return (mount != null, mount is { ValueCount: 1, SubKeyCount: 0 } && Text(mount) == card.Label,
+                    duplicate != null, overlay != null);
+            }
+            MountReview Probe()
+            {
+                var x = View(RegistryView.Registry64);
+                var y = View(RegistryView.Registry32);
+                using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+                using var merged = RegistryKey.OpenBaseKey(RegistryHive.ClassesRoot, RegistryView.Registry64);
+                return new(x.Present, y.Present, x.Simple, y.Simple, x.Machine, y.Machine, x.Overlay || y.Overlay,
+                    Matches(machine, classes + cls, card) && Matches(merged, cls, card));
+            }
+            var scope = MountReview.Read(Probe(), Probe());
+            return expected switch
+            {
+                null => scope,
+                EntryReading.Registered when scope == MountReading.Matching => scope,
+                EntryReading.NotObserved when scope == MountReading.Missing => scope,
+                _ => MountReading.Unconfirmed
+            };
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return MountReading.Unconfirmed; }
+    }
+
     internal static int Report(string id)
     {
         var state = Inspect(id);
-        Console.WriteLine(JsonSerializer.Serialize(new { State = state.ToString(), VisibilityVerified = false,
+        Console.WriteLine(JsonSerializer.Serialize(new { State = state.ToString(), MountScope = Scope(id, state).ToString(), VisibilityVerified = false,
             ActionAuthorized = false }));
         return state == EntryReading.Unconfirmed ? 1 : 0;
     }
@@ -85,13 +140,44 @@ internal static class ShellEntryReader
     internal static void Show(Form owner, string id)
     {
         if (Profile is not { } card || card.Id != id) return;
-        string message = Inspect(id) switch
+        var state = Inspect(id);
+        string message = state switch
         {
             EntryReading.Registered => "已登记。打开和删除两项的登记值与适配记录相符。\n尚未验证删除效果和恢复方式。",
             EntryReading.NotObserved => "本次未读到此用户的对应登记，不能排除其他入口。",
             _ => "未能核实。登记可能已变化，或读取受限。"
         };
-        MessageBox.Show(owner, $"此电脑 · {card.Label}\n\n{message}\n\n这是 Windows 内容入口，不代表新增磁盘。核对当前用户挂载及关联的 64 位登记值，不判断实际显示、后台运行或安装状态。未打开或删除入口。",
-            "系统附加入口", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        var previous = Scope(id, state);
+        string detail = previous switch
+        {
+            MountReading.Matching => "两种注册表视图均符合单项登记特征，未见对应的机器级挂载。",
+            MountReading.Missing => "两种视图均未读到对应挂载，关联类仍匹配。",
+            _ => "登记范围未确认，可能存在额外信息、冲突或读取限制。"
+        };
+        using var dialog = new Form { Text = "系统附加入口", StartPosition = FormStartPosition.CenterParent,
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false, Padding = new Padding(16) };
+        var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
+        dialog.Controls.Add(layout);
+        layout.Controls.Add(new Label { AutoSize = true, UseMnemonic = false,
+            Text = $"此电脑 · {card.Label}（Windows 内容入口，不代表新增磁盘）\n\n打开窗口时：{message}\n{detail}\n\n仅复查登记，不打开或删除入口，命令仅核对 64 位。\n不判断实际显示、来源或恢复效果。" });
+        var update = new Label { AutoSize = true, Text = "可在本窗口对比相邻两次登记范围。" };
+        var again = new Button { AutoSize = true, Text = "复查登记变化" };
+        layout.Controls.Add(update);
+        layout.Controls.Add(again);
+        again.Click += (_, _) =>
+        {
+            var latest = Scope(id);
+            update.Text = MountReview.Compare(previous, latest) switch
+            {
+                MountChange.StillMatches => "两次均符合单项登记特征。",
+                MountChange.StillMissing => "两次均未读到对应挂载。",
+                MountChange.NowMissing => "本次未读到原挂载，不代表已永久移除。",
+                MountChange.MatchesAgain => "再次读到匹配登记，不能区分恢复还是重新创建。",
+                _ => "至少一次范围未确认，无法对比。"
+            };
+            previous = latest;
+        };
+        dialog.ShowDialog(owner);
     }
 }
