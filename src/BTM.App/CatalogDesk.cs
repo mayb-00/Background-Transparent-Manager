@@ -20,6 +20,7 @@ internal sealed class CatalogDesk : Form
     private string? lastReceipt;
     private readonly Button receiptButton = new() { Text = "上次单项回执…", AutoSize = true, Visible = false };
     private readonly Button shellEntry = new() { Text = "系统附加入口…", Visible = false, AutoSize = true };
+    private readonly Button reminder = new() { Text = "营销提醒（只读）…", Visible = false, AutoSize = true };
     private readonly Button preferences = new() { Text = "关闭按钮行为…", AutoSize = true };
     private readonly Button checklist = new() { Text = "任务清单", AutoSize = true };
     private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
@@ -88,7 +89,13 @@ internal sealed class CatalogDesk : Form
             if (!busy && Selected is { } row) ShellEntryReader.Show(this, row.Profile.Id);
         };
         NativePreference.AddTo(commands);
-        commands.Controls.AddRange([preferences, reload, check, checklist, protect, close, menu, follow, finish, launch]);
+        reminder.Click += (_, _) =>
+        {
+            if (busy || policyRunning || Selected is not { } row || !NativePreference.HasReminder(row.Profile)) return;
+            MessageBox.Show(this, NativePreference.ReminderText(row.Profile), row.Profile.Name + " · 营销提醒",
+                MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
+        commands.Controls.AddRange([preferences, reminder, reload, check, checklist, protect, close, menu, follow, finish, launch]);
         preferences.Click += (_, _) => ShowPreference();
         list.ItemActivate += (_, _) => ShowPreference();
         checklist.Click += async (_, _) =>
@@ -298,6 +305,7 @@ internal sealed class CatalogDesk : Form
                 $"浏览：{row.Profile.Name} · 仅显示档案说明，列表不是实时状态。\n{row.Profile.Guide}";
             return;
         }
+        reminder.Visible = row != null && NativePreference.HasReminder(row.Profile);
         shellEntry.Visible = row != null && ShellEntryReader.Product == row.Profile.Id;
         preferences.Enabled = checklist.Enabled = verify.Enabled = row != null;
         activity.Enabled = row?.Current == true && row.Pins.Length > 0;

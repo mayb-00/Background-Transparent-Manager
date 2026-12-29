@@ -14,7 +14,7 @@ internal static partial class NativePreference
     // Trusted build input, never a runtime path from a CLI argument or a discovered installation.
     private sealed record Card(string Name, string Scope, string Route, string Root, string Image,
         string Version, string Publisher, string Digest, string Config, string Key, int Confirm, int Direct,
-        RhythmCard? Rhythm = null, EditCard? Editor = null);
+        RhythmCard? Rhythm = null, EditCard? Editor = null, ReminderCard? Reminder = null);
     private sealed record RhythmCard(string Log, string Marker, string Image, string Digest);
 
     private static Card? Load()
@@ -48,9 +48,11 @@ internal static partial class NativePreference
     [DllImport("kernel32.dll")]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfoNative info);
 
-    private static FileStream Open(Card card, string relative, int max, bool exclusive = false)
+    private static FileStream Open(Card card, string relative, int max, bool exclusive = false) =>
+        OpenLocal(card.Root, relative, max, exclusive);
+
+    private static FileStream OpenLocal(string root, string relative, int max, bool exclusive = false)
     {
-        string root = card.Root;
         if (!Path.IsPathFullyQualified(root) || !char.IsAsciiLetter(root[0]) || root[1..3] != @":\" ||
             new DriveInfo(root[..3]).DriveType != DriveType.Fixed || Path.GetFullPath(root) != root ||
             relative.Split('\\').Any(part => part is "" or "." or ".." || part.EndsWith('.') ||
