@@ -77,6 +77,8 @@ Windows 普通用户研究命令 `python -P tools/window_appearance.py 60 < revi
 
 ## 现场退出课程与候选生产
 
+`tools/setting_trial.py` 用于一次性合成夹具，不接入已安装软件。主控独占夹具，保管精确恢复副本，调用 `SettingTrial(fixture).question()` 提供题面。每轮只接受带本轮 `challenge` 和 `pick` 的 JSON（单一未试整数编号 0～2 或 `"stop"`）。宿主采集三个二值选项与一个独立行为信号，依次核对基线、修改、重开、恢复和再次重开。只有设置单项变化、行为同向变化且完整观测回到基线才记为候选；延迟或不稳定、旁写及恢复不明都停止。`report()` 的候选仍需审核，不产生执行权。夹具实现必须自查观测外的完整状态。`finally` 不能保证进程中断后恢复。该工具不证明模型选择优于顺序枚举，也不证明真实应用适配。
+
 `tools/field_course.py` 不接触桌面，不把任何建议解释为命令。由受信主控建立 `FieldCourse(product, binding)`：`binding` 是独立核验的设备、账户、档案版本、研究宿主与任务范围的 SHA256，不是口令。`add(kind, data)` 按单调时间形成哈希链，`freeze()` 返回包和外置摘要。主控应把每次冻结摘要及绑定写入独立保管的清单，不从待审数据临时构造信任。每个课程有独立随机会话号。
 
 1. `baseline`、`running`：`id/current/count`，先空后非空，需核实签名与实例。
