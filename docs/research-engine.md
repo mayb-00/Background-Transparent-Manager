@@ -8,7 +8,7 @@
 
 1. `python -I tools/setting_batch.py JOB freeze --resources ABS_UI`。只在主控确认 `tasks.json` 无敏感内容后交给 Swarm MAX 2.0 的 prepare.py，保留全部题及顺序；工作树基线选干净项目。每题两人，text 模式不使用工具。遮盖应用名，含路径分隔符的标签隐藏并禁止入库。自动检查不等于隐私审核。
 2. 主控核对真实进程和回执，用 `power.py WAVE deliver INBOX ROLE...` 导出全部角色。`python -I tools/setting_batch.py JOB review --resources ABS_UI --inbox INBOX` 在原任务目录重算题目，按角色、进程、挑战核对完整交付，输出 `review.json` 及其摘要。不接受其他题的回执，遗漏整批拒绝，不一致或停止保留为未解决。工具不认证成员身份，不执行任何回复。
-3. 主控对照原文、版本、覆盖与真值逐条审核，全部候选可接受才执行 `python -I tools/setting_batch.py JOB export --resources ABS_UI --inbox INBOX --approved SHA256`。重算通过后只将候选事实去重输出为 `facts.json`，无合格项拒绝导出。导入已有库时还需检查跨批次重复和总容量。使用独占文件而非多文件事务；中断时保留现场，勿覆盖或重放。工具不启动应用或模型。
+3. 主控对照原文、版本、覆盖与真值逐条审核，全部候选可接受才执行 `python -I tools/setting_batch.py JOB export --resources ABS_UI --inbox INBOX --approved SHA256`。重算通过后只将候选事实去重输出为 `facts.json`，无合格项拒绝导出。导入已有库时，可运行 `python -I tools/lumen_merge.py NEW.json --input OLD.json OLD_SHA256 --input JOB/facts.json FACTS_SHA256`，仅限主控逐批审核过的静止文件。合并器校验字节摘要，按首次出现顺序去重，最多 256 条。同名同版本、主题、来源和结论下的限制或出处冲突，以及仅折叠名称后发生的同键碰撞，交回人工复核。不自动判断近义、互相矛盾或版本适用性；摘要不能代替审核。使用独占文件而非多文件事务；中断时保留现场，勿覆盖或重放。工具不启动应用或模型。
 
 ## 直接从一组界面资源定位设置
 
