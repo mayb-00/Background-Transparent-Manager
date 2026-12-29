@@ -36,7 +36,21 @@ internal static class StudyDiscovery
         return batch.Claim(hits);
     }
 
-    private static bool ScanNames(Func<string, bool> match, CancellationToken stop)
+    internal static List<(int Id, string File)> MatchingNames(HashSet<string> names, CancellationToken stop)
+    {
+        var hits = new List<(int, string)>();
+        ScanEntries((name, id) =>
+        {
+            if (names.Contains(name)) hits.Add((checked((int)id), name));
+            if (hits.Count > 512) throw new InvalidDataException();
+            return false;
+        }, stop);
+        return hits;
+    }
+
+    private static bool ScanNames(Func<string, bool> match, CancellationToken stop) => ScanEntries((name, _) => match(name), stop);
+
+    private static bool ScanEntries(Func<string, uint, bool> match, CancellationToken stop)
     {
         using var snapshot = CreateToolhelp32Snapshot(2, 0);
         var entry = new Entry { Size = (uint)Marshal.SizeOf<Entry>() };
@@ -44,7 +58,7 @@ internal static class StudyDiscovery
         do
         {
             stop.ThrowIfCancellationRequested();
-            if (match(entry.File)) return true;
+            if (match(entry.File, entry.Id)) return true;
         } while (Process32NextW(snapshot, ref entry));
         if (Marshal.GetLastPInvokeError() != 18) throw new IOException(); // ERROR_NO_MORE_FILES
         return false;

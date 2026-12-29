@@ -66,6 +66,12 @@ internal sealed class LumenDialog : Form
         Add("找设置", LumenTopic.Settings);
         Add("开机启动", LumenTopic.Startup);
         Add("退出后的后台", LumenTopic.Background);
+        if (!demo)
+        {
+            var check = new Button { AutoSize = true, Text = "核对同目录后台…" };
+            check.Click += (_, _) => { using var window = new FolderCheck(); window.ShowDialog(this); };
+            actions.Controls.Add(check);
+        }
         names.TextChanged += (_, _) => ShowAnswer(current);
         layout.Controls.Add(actions, 0, 2);
         layout.Controls.Add(result, 0, 3);
