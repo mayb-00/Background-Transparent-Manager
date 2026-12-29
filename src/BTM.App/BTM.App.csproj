@@ -13,6 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="../BTM.Core/BTM.Core.csproj" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
+    <EmbeddedResource Condition="'$(LumenFacts)' != ''" Include="$(LumenFacts)" LogicalName="BTM.Lumen.facts" />
     <EmbeddedResource Condition="'$(BehaviorNotes)' != ''" Include="$(BehaviorNotes)" LogicalName="BTM.Behavior.notes" />
     <EmbeddedResource Condition="'$(LoginRoutes)' != ''" Include="$(LoginRoutes)" LogicalName="BTM.Login.routes" />
     <EmbeddedResource Condition="'$(ShellCard)' != ''" Include="$(ShellCard)" LogicalName="BTM.Shell.card" />

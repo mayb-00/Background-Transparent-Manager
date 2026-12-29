@@ -1,0 +1,66 @@
+namespace BTM.Core;
+
+// No file names, process handles, user prompts or executable verbs cross the model boundary.
+public enum LumenTopic { Settings, Startup, Background }
+public enum LumenSource { Layout, Observation, Documentation, Dictionary }
+public sealed record LumenFact(string Name, string Version, LumenTopic Topic, LumenSource Source, string Finding, string Limit);
+public sealed record LumenQuery(string Name, string? Version, LumenTopic Topic);
+public sealed record LumenOption(int Index, LumenSource Source, string Finding);
+public sealed record LumenPrompt(Guid Request, LumenTopic Topic, IReadOnlyList<LumenOption> Options);
+public sealed record LumenSelection(Guid Request, int Index);
+public interface ILumenRanker
+{
+    Task<LumenSelection?> SelectAsync(LumenPrompt prompt, CancellationToken cancellation);
+}
+
+public sealed record LumenAnswer(IReadOnlyList<LumenFact> Evidence, string NextStep)
+{
+    public bool ActionAuthorized => false;
+}
+
+public sealed class LumenLibrary
+{
+    private readonly LumenFact[] facts;
+    private static bool Text(string? value, int size) => value != null && value.Length <= size &&
+        !string.IsNullOrWhiteSpace(value) && value == value.Trim() && !value.Any(c => char.IsControl(c) ||
+            char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format or
+            System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator);
+
+    public LumenLibrary(IEnumerable<LumenFact> items)
+    {
+        facts = items.Take(257).ToArray();
+        if (facts.Length > 256 || facts.Any(f => f == null || !Text(f.Name, 80) || !Text(f.Version, 64) ||
+            !Enum.IsDefined(f.Topic) || !Enum.IsDefined(f.Source) || !Text(f.Finding, 280) || !Text(f.Limit, 180)))
+            throw new InvalidDataException();
+    }
+
+    public string[] Names => facts.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).Order().ToArray();
+
+    public LumenAnswer Find(LumenQuery query)
+    {
+        string next = query.Topic switch
+        {
+            LumenTopic.Settings => "先看应用菜单和托盘菜单里的设置，按选项原文区分相邻开关。更改前记下原值，保存后重开设置核对。",
+            LumenTopic.Startup => "分别核对软件里的开机启动和 Windows「设置 → 应用 → 启动」。登记不等于实际启动。",
+            LumenTopic.Background => "使用应用自己的退出入口。退出后核对还在运行的组件，分清先存、共享和本次新增；无法归属的单列。",
+            _ => throw new ArgumentOutOfRangeException(nameof(query))
+        };
+        var hits = facts.Where(f => f.Name.Equals(query.Name, StringComparison.OrdinalIgnoreCase) &&
+            (query.Version == null || query.Version == f.Version) && query.Topic == f.Topic).ToArray();
+        return new(Array.AsReadOnly(hits), next);
+    }
+
+    // Opt-in integration point for a future local ranker. The shipped app never supplies one.
+    public async Task<LumenFact?> SelectAsync(LumenQuery query, ILumenRanker ranker, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var evidence = Find(query).Evidence;
+        if (evidence.Count == 0) return null;
+        var options = evidence.Select((f, i) => new LumenOption(i, f.Source, f.Finding)).ToArray();
+        var prompt = new LumenPrompt(Guid.NewGuid(), query.Topic, Array.AsReadOnly(options));
+        var answer = await ranker.SelectAsync(prompt, token).WaitAsync(token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return answer != null && answer.Request == prompt.Request && (uint)answer.Index < (uint)evidence.Count
+            ? evidence[answer.Index] : null;
+    }
+}

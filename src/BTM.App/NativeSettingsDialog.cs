@@ -84,6 +84,11 @@ internal sealed class NativeSettingsDialog : Form
                 return note.Length == 0 ? "未能核对当前安装与档案，暂不显示记录。" :
                     $"{profile.Name} · 适配版本 {profile.EvidenceVersion}" + note;
             });
+        Choice("Lumen").Click += (_, _) =>
+        {
+            using var light = new LumenDialog(profile.Name);
+            light.ShowDialog(this);
+        };
         ShowText(overview);
     }
 

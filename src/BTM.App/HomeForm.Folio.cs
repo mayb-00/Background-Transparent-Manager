@@ -76,7 +76,12 @@ internal sealed partial class HomeForm
             body.SetBounds(scroll.X + Px(side), scroll.Y, Px(width) - Px(side), Px(height));
             DrawRail(side, height);
             Caption(body, $"0{page + 1}  /", pad, 12, 62, 46, 16, Seal, false, Mono);
-            Caption(body, Sections[page], pad + 62, 12, w - 358, 46, 17, Ink, true);
+            Caption(body, Sections[page], pad + 62, 12, w - 458, 46, 17, Ink, true);
+            ActionButton(body, "◉  Lumen", pad + w - 384, 18, 100, 34, () =>
+            {
+                using var light = new LumenDialog(reading?.Name, demo);
+                light.ShowDialog(this);
+            }, flat: true);
             Caption(body, freshness, pad + w - 276, 17, 195, 36, 13, failed ? Amber : Muted);
             ActionButton(body, "刷新", pad + w - 76, 18, 76, 34, async () => await Reload()).Enabled = !loading;
             RuleLine(body, pad, 69, w, Muted);
