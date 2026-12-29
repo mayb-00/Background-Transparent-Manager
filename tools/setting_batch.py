@@ -93,8 +93,27 @@ def from_entry(root, entry, spec):
     return setting_locator.locate(entry.parent, spec['version'])
 
 
-def run(root, resources, phase, inbox=None, approved=None, *, entry=None):
+def approval(raw: bytes, selected: list[int] | None) -> str:
+    digest = c.sd.sha(raw)
+    if selected is None:
+        return digest
+    review = c.load(raw)
+    c.fields(review, 'batch tasks items')
+    items = review['items']
+    c.check(type(items) is list and 1 <= len(items) <= 8)
+    c.check(type(selected) is list and 0 < len(selected) <= len(items))
+    c.check(all(type(i) is int and 0 <= i < len(items) for i in selected))
+    c.check(selected == sorted(set(selected)))
+    c.check(all(type(items[i]) is dict and items[i].get('state') == 'candidate' and
+                type(items[i].get('fact')) is dict and items[i]['fact'] for i in selected))
+    return c.sd.sha(c.sd.encode(dict(review=digest, selected=selected)))
+
+
+def run(root, resources, phase, inbox=None, approved=None, *, entry=None, selected=None):
     c.check((resources is None) != (entry is None))
+    if selected is not None:
+        c.check(phase == 'export' and type(selected) is list)
+        selected = selected.copy()
     raw = c.read(root / 'batch.json')
     spec = c.load(raw)
     detected = {}
@@ -150,7 +169,10 @@ def run(root, resources, phase, inbox=None, approved=None, *, entry=None):
     if phase == 'review':
         return save(root / 'review.json', review)
     original = c.read(root / 'review.json', 4 << 20)
-    c.check(original == c.sd.encode(review) and approved == c.sd.sha(original))
+    c.check(original == c.sd.encode(review))
+    c.check(approved == approval(original, selected))
+    if selected is not None:
+        packets = [packets[i] for i in selected]
     facts = []
     for packet in packets:
         fact = packet['fact']
@@ -171,5 +193,8 @@ if __name__ == '__main__':
     source.add_argument('--entry', type=Path, help='Approved local program in a stationary installation')
     p.add_argument('--inbox', type=Path)
     p.add_argument('--approved')
+    p.add_argument('--select', nargs='+', type=int, help='Increasing zero-based review item indices for export')
     a = p.parse_args()
-    print(run(a.folder, a.resources, a.phase, a.inbox, a.approved, entry=a.entry))
+    if a.select is not None and a.phase != 'export':
+        p.error('--select requires export')
+    print(run(a.folder, a.resources, a.phase, a.inbox, a.approved, entry=a.entry, selected=a.select))
