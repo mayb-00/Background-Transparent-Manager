@@ -181,12 +181,14 @@ internal static partial class NativePreference
             try
             {
                 var change = CheckChange(card, null, 0);
+                var current = change.Restore ? change.Edit.Target : change.Edit.Initial;
                 var target = change.Restore ? change.Edit.Initial : change.Edit.Target;
                 long since = Environment.TickCount64;
                 if (MessageBox.Show(dialog,
-                    $"{card.Name} · {card.Scope}\n{(change.Restore ? "还原为" : "改为")}「{ModeLabel(target)}」？\n\n" +
+                    $"{card.Name} · {card.Scope}\n当前保存值：「{ModeLabel(current)}」\n{(change.Restore ? "还原为" : "改为")}「{ModeLabel(target)}」？\n\n" +
                     "请保持应用关闭。见微将修改本地关闭选项，并保留不含配置原文的恢复记录。\n" +
-                    "若配置有其他变化，将停止自动还原。可在原应用中选回「" + ModeLabel(change.Edit.Initial) + "」。",
+                    (change.Restore ? "本次还原依据首次修改前的记录，不是本窗口的初值。" :
+                        "若配置有其他变化，将停止按记录还原。可在原应用中选回「" + ModeLabel(change.Edit.Initial) + "」。"),
                     "确认关闭选项", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 confirmed = true;
                 CheckChange(card, change, since);

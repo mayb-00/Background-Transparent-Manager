@@ -158,7 +158,7 @@ internal static partial class NativePreference
                 using var dialog = new Form
                 {
                     Text = card.Name + " · 关闭设置向导", StartPosition = FormStartPosition.CenterParent,
-                    ClientSize = new Size(510, 320), MinimizeBox = false, MaximizeBox = false,
+                    ClientSize = new Size(510, card.Editor == null ? 320 : 390), MinimizeBox = false, MaximizeBox = false,
                     FormBorderStyle = FormBorderStyle.FixedDialog, AutoScaleMode = AutoScaleMode.Font,
                     AutoScaleDimensions = new SizeF(7, 15)
                 };
@@ -188,6 +188,13 @@ internal static partial class NativePreference
                 {
                     var reading = guide.Observe(value);
                     values.Text = $"本次初值：{NameOf(guide.Initial)}　最近读到：{NameOf(value)}";
+                    if (card.Editor != null)
+                    {
+                        hint.Text = value == CloseMode.Unknown
+                            ? "保存值未核实。请在原应用中核对。"
+                            : "保存值不代表实际运行效果。\n要查看原值和还原状态，请点「核对恢复记录…」。";
+                        return;
+                    }
                     hint.Text = reading switch
                     {
                         GuideReading.Initial => $"如需改变，另一选项为「{NameOf(guide.Alternative)}」。",
