@@ -27,6 +27,20 @@ def _hidden(tag, attrs):
     return tag in _SKIP
 
 
+class _Block:
+    def __init__(self):
+        self.parts = []
+        self.has_nested = False
+        self.rejected = False
+
+    def append(self, data):
+        # A trailing child leaves a contiguous prefix; later text invalidates it.
+        if not self.has_nested:
+            self.parts.append(data)
+        elif data.strip():
+            self.rejected = True
+
+
 class _Blocks(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -45,11 +59,13 @@ class _Blocks(HTMLParser):
         _, hidden, block = self.stack[-1]
         hidden = hidden or _hidden(tag, attrs)
         if not hidden:
-            if block is not None and tag in _BLOCK | {'br', 'div', 'ul', 'ol', 'table'}:
-                block.append(' ')
             if tag in _BLOCK:
-                block = []
+                if block is not None:
+                    block.has_nested = True
+                block = _Block()
                 self.blocks.append(block)
+            elif block is not None and tag in {'br', 'div', 'ul', 'ol', 'table'}:
+                block.append(' ')
         if tag not in _VOID:
             if len(self.stack) > 256:
                 raise ValueError('excessive nesting')
@@ -87,8 +103,10 @@ def excerpts(raw: bytes, terms: list[str]) -> list[str]:
         return []
     result = []
     total = 0
-    for parts in parser.blocks:
-        text = ' '.join(''.join(parts).split())
+    for block in parser.blocks:
+        if block.rejected:
+            continue
+        text = ' '.join(''.join(block.parts).split())
         if not text or len(text) > 512 or text in result or _UNSAFE.search(text):
             continue
         folded = text.casefold()

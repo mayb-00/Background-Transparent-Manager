@@ -45,6 +45,17 @@ class ExcerptsTests(unittest.TestCase):
                b'<table><tr><td>Item E<td>Item F</tr></table><p>Item G<p>Item H')
         self.assertEqual(excerpts(raw, ['item']), ['Item ' + c for c in 'ABCDEFGH'])
 
+    def test_nested_negation_rejects_entire_parent(self):
+        raw = b'<li>Do <p>not</p> enable</li>'
+        self.assertEqual(excerpts(raw, ['Do enable']), [])
+        self.assertEqual(excerpts(raw, ['Do', 'not', 'enable']), ['not'])
+
+    def test_nested_lists_preserve_prefix_only_without_suffix(self):
+        raw = (b'<ul><li>Item <b>A</b><ol><li>Item B<li>Item C</ol> \n</li>'
+               b'<li>Item D<ul><li>Item E</li></ul> <span>suffix</span></li>'
+               b'<li>Item F</li></ul>')
+        self.assertEqual(excerpts(raw, ['item', 'suffix']), ['Item ' + c for c in 'ABCEF'])
+
     def test_input_limits(self):
         raw = b'<p>match</p>'
         self.assertEqual(excerpts(raw + b'\xff', ['match']), [])
