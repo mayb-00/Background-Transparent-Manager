@@ -63,6 +63,8 @@
 !/tools/setting_course.py
 !/tests/test_setting_course.py
 !/tools/setting_sources.py
+!/tools/setting_locator.py
+!/tests/test_setting_locator.py
 !/tools/setting_batch.py
 !/tools/setting_questions.py
 !/tools/setting_inbox.py

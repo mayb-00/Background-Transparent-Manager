@@ -50,6 +50,42 @@ class BatchTests(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             self.stage('export', digest)
 
+    def test_from_image_and_location_drift(self):
+        install = self.root / 'installation'
+        ui = install / 'locales'
+        install.mkdir()
+        self.ui.rename(ui)
+        entry = install / 'demo.exe'
+        entry.write_bytes(b'fixture only')
+        stage = self.root / 'fresh'
+        stage.mkdir()
+        spec = json.loads((self.root / 'batch.json').read_bytes())
+        spec['image'] = batch.c.sd.sha(entry.read_bytes())
+        (stage / 'batch.json').write_bytes(batch.c.sd.encode(spec))
+
+        def run(phase, approval=None):
+            return batch.run(stage, None, phase, self.inbox, approval, entry=entry)
+
+        run('freeze')
+        self.jobs = json.loads((stage / 'tasks.json').read_bytes())
+        for i, job in enumerate(self.jobs):
+            q = json.loads(job['task'].splitlines()[-1])
+            pick = next(r['index'] for r in q['choices'] if r['label'].startswith('Run')) if i < 2 else 'stop'
+            self.save(i, pick)
+        approval = run('review')
+        entry.write_bytes(b'changed')
+        with self.assertRaises(ValueError):
+            run('export', approval)
+        entry.write_bytes(b'fixture only')
+        other = install / 'localization'
+        ui.rename(other)
+        with self.assertRaises(ValueError):
+            run('export', approval)
+        other.rename(ui)
+        self.assertFalse((stage / 'facts.json').exists())
+        run('export', approval)
+        self.assertEqual(len(json.loads((stage / 'facts.json').read_bytes())), 1)
+
     def test_hidden_both_agree(self):
         q = json.loads(self.jobs[0]['task'].splitlines()[-1])
         hidden = next(r['index'] for r in q['choices'] if r['label'].startswith('已隐藏'))

@@ -4,6 +4,8 @@
 
 受信主控在独占目录放置 `batch.json`。例如 `{"name":"示例应用","version":"1.0","image":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","prefix":"sample01","questions":[{"wish":"电脑开机时运行","topic":"Startup"},{"wish":"隐藏天气","topic":"Settings"}]}`。主控独立核对实际版本及主程序摘要并替换示例值。1–8 题，前缀每轮唯一。每阶段与下节共用同一 `--resources` 目录、受审格式及运行时限制。
 
+在已审核、静止、专用的本地安装树中，以下三步均可把 `--resources ABS_UI` 换成 `--entry ABS_EXE`。主控先独立核定主程序、版本、摘要和可读范围，确保候选目录只含公开静态资源，工作目录在安装树外。工具只读程序核摘要，从所在目录按版本号和静态目录名定位唯一设置布局或双语词典目录，不运行程序。各阶段绑定入口与资源位置，歧义、漂移、超过六层或 8192 个目录项时停止。目录名不能证明内容公开；不适用于混存用户资料、网络盘或可并发替换的目录。只支持已知命名结构，不是通用软件识别。
+
 1. `python -I tools/setting_batch.py JOB freeze --resources ABS_UI`。只在主控确认 `tasks.json` 无敏感内容后交给 Swarm MAX 2.0 的 prepare.py，保留全部题及顺序；工作树基线选干净项目。每题两人，text 模式不使用工具。遮盖应用名，含路径分隔符的标签隐藏并禁止入库。自动检查不等于隐私审核。
 2. 主控核对真实进程和回执，用 `power.py WAVE deliver INBOX ROLE...` 导出全部角色。`python -I tools/setting_batch.py JOB review --resources ABS_UI --inbox INBOX` 在原任务目录重算题目，按角色、进程、挑战核对完整交付，输出 `review.json` 及其摘要。不接受其他题的回执，遗漏整批拒绝，不一致或停止保留为未解决。工具不认证成员身份，不执行任何回复。
 3. 主控对照原文、版本、覆盖与真值逐条审核，全部候选可接受才执行 `python -I tools/setting_batch.py JOB export --resources ABS_UI --inbox INBOX --approved SHA256`。重算通过后只将候选事实去重输出为 `facts.json`，无合格项拒绝导出。导入已有库时还需检查跨批次重复和总容量。使用独占文件而非多文件事务；中断时保留现场，勿覆盖或重放。工具不启动应用或模型。

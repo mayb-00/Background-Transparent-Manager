@@ -1,5 +1,7 @@
 """Local multi-question settings research. Never runs models or changes application settings."""
 import argparse
+import hashlib
+import stat
 from copy import deepcopy
 from pathlib import Path
 import secrets
@@ -7,7 +9,7 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tools import setting_course as c, setting_inbox, setting_questions
+from tools import setting_course as c, setting_inbox, setting_questions, setting_locator
 
 
 def save(path, value):
@@ -34,11 +36,27 @@ def tasks(prefix, name, frozen):
     return setting_questions.jobs(prefix, name, safe), hidden
 
 
-def run(root, resources, phase, inbox=None, approved=None):
-    c.check(resources.is_absolute() and not root.resolve().is_relative_to(resources.resolve()))
+def from_entry(root, entry, spec):
+    # Controller-approved stationary local installation. Never load the executable.
+    c.check(entry.suffix.lower() == '.exe' and entry.is_absolute() and '..' not in entry.parts)
+    c.check(entry.parent != entry.parent.parent and not root.resolve().is_relative_to(entry.parent.resolve()))
+    resources = setting_locator.locate(entry.parent, spec['version'])
+    info = c.setting_sources._metadata(entry)
+    c.check(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= 512 << 20)
+    with entry.open('rb') as stream:
+        digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    c.check(digest == spec['image'])
+    return resources
+
+
+def run(root, resources, phase, inbox=None, approved=None, *, entry=None):
+    c.check((resources is None) != (entry is None))
     raw = c.read(root / 'batch.json')
     spec = c.load(raw)
     c.fields(spec, 'name version image prefix questions')
+    if entry is not None:
+        resources = from_entry(root, entry, spec)
+    c.check(resources.is_absolute() and not root.resolve().is_relative_to(resources.resolve()))
     questions = spec['questions']
     c.check(type(questions) is list and 1 <= len(questions) <= 8)
     declarations = []
@@ -48,6 +66,8 @@ def run(root, resources, phase, inbox=None, approved=None):
     c.check(len(set(declarations)) == len(declarations))
     prefix = spec['prefix']
     stamp = c.sd.sha(raw)
+    if entry is not None:
+        stamp = c.sd.sha(c.sd.encode([stamp, str(entry), str(resources)]))
     if phase == 'freeze':
         frozen = [c.prepare(root, secrets.token_hex(16), resources, declaration=d)[0] for d in declarations]
         work, hidden = tasks(prefix, spec['name'], frozen)
@@ -89,8 +109,10 @@ if __name__ == '__main__':
     p = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     p.add_argument('folder', type=Path)
     p.add_argument('phase', choices=['freeze', 'review', 'export'])
-    p.add_argument('--resources', type=Path, required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument('--resources', type=Path)
+    source.add_argument('--entry', type=Path, help='Approved local program in a stationary installation')
     p.add_argument('--inbox', type=Path)
     p.add_argument('--approved')
     a = p.parse_args()
-    print(run(a.folder, a.resources, a.phase, a.inbox, a.approved))
+    print(run(a.folder, a.resources, a.phase, a.inbox, a.approved, entry=a.entry))
