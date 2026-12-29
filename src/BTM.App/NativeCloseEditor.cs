@@ -87,7 +87,12 @@ internal static partial class NativePreference
         catch (DirectoryNotFoundException) { return null; }
     }
 
-    private static Change CheckChange(Card card, Change? approved, long since)
+    private sealed class EditAttempt
+    {
+        internal bool EnteredCommit { get; set; }
+    }
+
+    private static Change CheckChange(Card card, Change? approved, long since, EditAttempt? attempt = null)
     {
         RequireClosed(card);
         using var lease = new Mutex(false, CatalogKeep.Lease, out bool first);
@@ -116,7 +121,8 @@ internal static partial class NativePreference
             if (state == SettingReturn.Conflict) throw new ReceiptMismatch();
             var change = new Change(edit, state == SettingReturn.Changed, stored == null);
             if (approved == null) return change;
-            if (change != approved || !DeskApproval.InTime(Environment.TickCount64 - since)) throw new InvalidOperationException();
+            if (attempt == null || attempt.EnteredCommit || change != approved ||
+                !DeskApproval.InTime(Environment.TickCount64 - since)) throw new InvalidOperationException();
             if (stored == null)
             {
                 if (ReceiptPath(card, true) != path) throw new IOException();
@@ -134,7 +140,9 @@ internal static partial class NativePreference
             var durable = ReadReceipt(locked, path);
             RequireClosed(card);
             if (!DeskApproval.InTime(Environment.TickCount64 - since)) throw new InvalidOperationException();
-            new CloseEditSession(edit, card.Key, binding, change.Restore).Commit(file, durable, default);
+            var session = new CloseEditSession(edit, card.Key, binding, change.Restore);
+            attempt.EnteredCommit = true;
+            session.Commit(file, durable, default);
             return change;
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
@@ -178,6 +186,7 @@ internal static partial class NativePreference
             if (!check.Enabled || !button.Enabled) return;
             button.Enabled = check.Enabled = false;
             bool confirmed = false;
+            var attempt = new EditAttempt();
             try
             {
                 var change = CheckChange(card, null, 0);
@@ -191,7 +200,7 @@ internal static partial class NativePreference
                         "若配置有其他变化，将停止按记录还原。可在原应用中选回「" + ModeLabel(change.Edit.Initial) + "」。"),
                     "确认关闭选项", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 confirmed = true;
-                CheckChange(card, change, since);
+                CheckChange(card, change, since, attempt);
                 var after = CheckChange(card, null, 0);
                 if (after.Edit != change.Edit || after.Restore == change.Restore || after.NewReceipt || Read(card) != target)
                     throw new IOException();
@@ -199,8 +208,12 @@ internal static partial class NativePreference
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                MessageBox.Show(dialog, confirmed ? "未确认结果。请先复查，不要重复操作。若需还原，请在原应用核对。" :
-                    "未修改。请关闭应用并核对版本。若配置或恢复记录发生变化，请使用原应用设置。", "未完成");
+                string message = attempt.EnteredCommit
+                    ? "写入结果不确定。请先复查保存值和恢复记录，不要重复操作。"
+                    : confirmed
+                        ? "未写入应用设置。文件可能被占用、状态已改变或确认已超时。恢复记录可能已保存，请先核对。"
+                        : "未修改。请关闭应用并核对版本。若配置或恢复记录发生变化，请使用原应用设置。";
+                MessageBox.Show(dialog, message, "未完成");
             }
             finally
             {
