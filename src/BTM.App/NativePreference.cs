@@ -13,7 +13,9 @@ internal static class NativePreference
 {
     // Trusted build input, never a runtime path from a CLI argument or a discovered installation.
     private sealed record Card(string Name, string Scope, string Route, string Root, string Image,
-        string Version, string Publisher, string Digest, string Config, string Key, int Confirm, int Direct);
+        string Version, string Publisher, string Digest, string Config, string Key, int Confirm, int Direct,
+        RhythmCard? Rhythm = null);
+    private sealed record RhythmCard(string Log, string Marker, string Image, string Digest);
 
     private static Card? Load()
     {
@@ -89,6 +91,26 @@ internal static class NativePreference
         catch (Exception e) when (e is not OutOfMemoryException) { return CloseMode.Unknown; }
     }
 
+    private static ComponentRhythm? ReadRhythm(Card card, RhythmCard rule)
+    {
+        try
+        {
+            if (Read(card) == CloseMode.Unknown || !rule.Log.EndsWith(".log", StringComparison.Ordinal)) return null;
+            using var image = Open(card, rule.Image, 1 << 30);
+            if (Convert.ToHexString(SHA256.HashData(image)) != rule.Digest ||
+                !WindowsApi.SignedBy(image.Name, card.Publisher)) return null;
+            using var log = Open(card, rule.Log, ComponentRhythm.MaxBytes);
+            byte[] data = new byte[checked((int)log.Length)];
+            try
+            {
+                log.ReadExactly(data);
+                return ComponentRhythm.Measure(data, rule.Marker);
+            }
+            finally { CryptographicOperations.ZeroMemory(data); }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+    }
+
     internal static int Report()
     {
         var mode = Profile is { } card ? Read(card) : CloseMode.Unknown;
@@ -99,6 +121,30 @@ internal static class NativePreference
     internal static void AddTo(FlowLayoutPanel commands)
     {
         if (Profile is not { } card) return;
+        if (card.Rhythm is { } rule)
+        {
+            var rhythm = new Button { Text = card.Name + " · 查看推广组件记录…", AutoSize = true };
+            commands.Controls.Add(rhythm);
+            rhythm.Click += async (_, _) =>
+            {
+                if (rhythm.FindForm() is not { Visible: true } parent || MessageBox.Show(parent,
+                    "只在本机读取此应用的推广组件日志，统计入口记录间隔。不会保存或上传日志。继续吗？",
+                    card.Name + " · 读取范围", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                rhythm.Enabled = false;
+                try
+                {
+                    var result = await Task.Run(() => ReadRhythm(card, rule));
+                    if (rhythm.IsDisposed || !parent.Visible) return;
+                    string description = result == null ? "记录不足、版本不符或读取受限，无法判断。" :
+                        $"读到 {result.Starts} 条入口记录，{result.Intervals} 个相邻间隔中有 {result.NearHalfHour} 个接近 30 分钟（相差不超过 2 秒）。\n" +
+                        (result.Regular ? "这些间隔都符合上述范围，不区分进程实例。" : "这段日志不足以确认稳定的半小时规律。");
+                    MessageBox.Show(parent, description + "\n\n入口记录不是广告展示次数。不能据此判断弹窗、启动来源或下次出现时间。未更改任何设置。",
+                        card.Name + " · 推广组件记录", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+                finally { if (!rhythm.IsDisposed) rhythm.Enabled = true; }
+            };
+        }
         var button = new Button { Text = card.Name + " · 调整关闭设置…", AutoSize = true };
         commands.Controls.Add(button);
         button.Click += async (_, _) =>
