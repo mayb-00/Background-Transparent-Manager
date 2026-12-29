@@ -71,6 +71,8 @@
 !/tests/test_setting_inbox.py
 !/tools/setting_terms.py
 !/tools/contract_check.py
+!/tools/help_excerpt.py
+!/tests/test_help_excerpt.py
 !/tests/test_setting_sources.py
 !/tests/test_setting_terms.py
 !/tests/test_contract_check.py

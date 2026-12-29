@@ -110,7 +110,8 @@ internal sealed class LumenDialog : Form
         {
             var source = f.Source switch { LumenSource.Layout => "界面资源", LumenSource.Observation => "历史观察",
                 LumenSource.Documentation => "公开说明", _ => "语言资源" };
-            lines.Add($"{source}   /   {f.Version}\r\n{f.Finding}\r\n尚未确认：{f.Limit}");
+            var reference = f.SourceReference is null ? "" : $"\r\n资料出处：{f.SourceReference}";
+            lines.Add($"{source}   /   {f.Version}\r\n{f.Finding}\r\n尚未确认：{f.Limit}{reference}");
         }
         lines.Add("可以这样核对\r\n" + answer.NextStep);
         lines.Add("本页未启动应用、读取设置或执行清理。");

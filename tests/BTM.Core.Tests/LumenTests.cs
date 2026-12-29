@@ -30,6 +30,21 @@ public class LumenTests
     }
 
     [Fact]
+    public async Task ReferencesStayInLocalEvidenceOnly()
+    {
+        var fact = A with { Source = LumenSource.Documentation, SourceReference = "Guide · 123" };
+        var library = new LumenLibrary([fact]);
+        var result = await library.SelectAsync(Query, new Ranker((p, _) =>
+        {
+            Assert.DoesNotContain("Guide", System.Text.Json.JsonSerializer.Serialize(p));
+            return Task.FromResult<LumenSelection?>(new(p.Request, 0));
+        }), default);
+        Assert.Equal(fact.SourceReference, result!.SourceReference);
+        foreach (string invalid in new[] { "", "x\ny", "a\u202eb", new string('a', 201) })
+            Assert.Throws<InvalidDataException>(() => new LumenLibrary([A with { SourceReference = invalid }]));
+    }
+
+    [Fact]
     public void RejectInvalidData()
     {
         foreach (var bad in new[] { A with { Finding = "" }, A with { Limit = "\u202e变更" }, A with { Topic = (LumenTopic)99 } })
