@@ -11,6 +11,13 @@ internal static partial class NativePreference
     // Only a separately reviewed, local build can opt in. No CLI or model-supplied targets.
     private sealed record EditCard(string[] MustBeClosed, string Slot);
     private sealed record Change(CloseEdit Edit, bool Restore, bool NewReceipt);
+    private sealed class ReceiptMismatch : Exception { }
+    private sealed class RunningInstance : Exception { }
+
+    private static string ModeLabel(CloseMode mode) => mode switch
+    {
+        CloseMode.Confirm => "弹窗确认", CloseMode.Direct => "直接退出", _ => "未核实"
+    };
 
     private static void RequireClosed(Card card)
     {
@@ -26,7 +33,7 @@ internal static partial class NativePreference
                 throw new InvalidDataException();
             var processes = Process.GetProcessesByName(name);
             foreach (var process in processes) process.Dispose();
-            if (processes.Length != 0) throw new InvalidOperationException();
+            if (processes.Length != 0) throw new RunningInstance();
         }
     }
 
@@ -106,7 +113,7 @@ internal static partial class NativePreference
             var stored = LoadReceipt(path);
             var edit = stored ?? CloseEdit.Prepare(bytes, card.Key, binding, SavedClose.Decode(bytes, card.Key, 0, 1));
             var state = edit.Inspect(bytes, card.Key, binding);
-            if (state == SettingReturn.Conflict) throw new InvalidOperationException();
+            if (state == SettingReturn.Conflict) throw new ReceiptMismatch();
             var change = new Change(edit, state == SettingReturn.Changed, stored == null);
             if (approved == null) return change;
             if (change != approved || !DeskApproval.InTime(Environment.TickCount64 - since)) throw new InvalidOperationException();
@@ -133,8 +140,37 @@ internal static partial class NativePreference
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
+    private static string RecoveryDetails(Card card)
+    {
+        try
+        {
+            var preview = CheckChange(card, null, 0);
+            if (preview.NewReceipt)
+                return $"当前保存值：{ModeLabel(preview.Edit.Initial)}。\n未找到本项恢复记录，不能据此推断过去的设置。";
+            string previous = ModeLabel(preview.Edit.Initial);
+            return preview.Restore
+                ? $"记录中的原值：{previous}\n当前保存值：{ModeLabel(preview.Edit.Target)}\n文件与变更后记录匹配。可点「关闭应用后修改或还原…」再次核对并确认还原。"
+                : $"记录中的原值：{previous}\n当前文件与变更前记录一致，无需还原。";
+        }
+        catch (RunningInstance) { return "检测到相关程序，请先在原应用中正常退出，再核对。"; }
+        catch (ReceiptMismatch) { return "恢复记录与当前文件不一致。可能已重建文件或更改其他选项。不会按旧记录覆盖，请在原应用中核对。"; }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return "无法核实文件和恢复记录。版本、访问权限、占用或记录格式可能已变化。请勿删除记录或强行重试。";
+        }
+    }
+
     private static void AddEditor(Control layout, Form dialog, Card card, Button check)
     {
+        var review = new Button { Text = "核对恢复记录…", AutoSize = true };
+        layout.Controls.Add(review);
+        review.Click += (_, _) =>
+        {
+            if (!check.Enabled) return;
+            string summary = RecoveryDetails(card);
+            MessageBox.Show(dialog, $"{card.Name} · {card.Scope}\n\n{summary}\n\n原应用路径：{card.Route}\n本次只读，未修改设置。",
+                "关闭设置 · 恢复记录", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        };
         var button = new Button { Text = "关闭应用后修改或还原…", AutoSize = true };
         layout.Controls.Add(button);
         button.Click += (_, _) =>
@@ -146,19 +182,18 @@ internal static partial class NativePreference
             {
                 var change = CheckChange(card, null, 0);
                 var target = change.Restore ? change.Edit.Initial : change.Edit.Target;
-                string Name(CloseMode mode) => mode == CloseMode.Confirm ? "弹窗确认" : "直接退出";
                 long since = Environment.TickCount64;
                 if (MessageBox.Show(dialog,
-                    $"{card.Name} · {card.Scope}\n{(change.Restore ? "还原为" : "改为")}「{Name(target)}」？\n\n" +
+                    $"{card.Name} · {card.Scope}\n{(change.Restore ? "还原为" : "改为")}「{ModeLabel(target)}」？\n\n" +
                     "请保持应用关闭。见微将修改本地关闭选项，并保留不含配置原文的恢复记录。\n" +
-                    "若配置有其他变化，将停止自动还原。可在原应用中选回「" + Name(change.Edit.Initial) + "」。",
+                    "若配置有其他变化，将停止自动还原。可在原应用中选回「" + ModeLabel(change.Edit.Initial) + "」。",
                     "确认关闭选项", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
                 confirmed = true;
                 CheckChange(card, change, since);
                 var after = CheckChange(card, null, 0);
                 if (after.Edit != change.Edit || after.Restore == change.Restore || after.NewReceipt || Read(card) != target)
                     throw new IOException();
-                MessageBox.Show(dialog, "已重新读取保存值：「" + Name(target) + "」。运行效果需重开应用核实。", "保存值已核对");
+                MessageBox.Show(dialog, "已重新读取保存值：「" + ModeLabel(target) + "」。运行效果需重开应用核实。", "保存值已核对");
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
