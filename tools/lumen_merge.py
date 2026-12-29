@@ -57,6 +57,7 @@ def merge(inputs: list[tuple[Path, str]], output: Path) -> str:
             course.check(len(unique) <= 256)
 
     data = course.sd.encode(list(unique.values()))
+    course.check(len(data) <= 262144)  # LumenDialog's UTF-8 byte limit
     with output.open('xb') as stream:
         stream.write(data)
     course.check(course.read(output, len(data)) == data)

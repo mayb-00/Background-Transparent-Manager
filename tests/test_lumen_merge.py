@@ -86,6 +86,20 @@ class LumenMergeTests(unittest.TestCase):
                 self.reject(self.fixture([dict(FACT, **{field: value + 'x'})]))
         self.check_merge([self.fixture([boundary])], [boundary])
 
+    def test_utf8_output_byte_limit(self):
+        rows = [dict(FACT, Name=str(i), Finding='字' * 280, Limit='x') for i in range(256)]
+        base = json.dumps(rows, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        padding, extra = divmod(262144 - len(base), len(rows))
+        for i, row in enumerate(rows):
+            row['Limit'] += 'x' * (padding + (i < extra))
+
+        first = self.fixture(rows[:128])
+        rows[-1]['Limit'] += 'x'
+        self.reject(first, self.fixture(rows[128:]))
+        rows[-1]['Limit'] = rows[-1]['Limit'][:-1]
+        self.check_merge([first, self.fixture(rows[128:])], rows)
+        self.assertEqual(self.output.stat().st_size, 262144)
+
     def test_limit_applies_after_deduplication(self):
         rows = [dict(FACT, Finding=f'Item {i}') for i in range(257)]
         first = self.fixture(rows[:128])
