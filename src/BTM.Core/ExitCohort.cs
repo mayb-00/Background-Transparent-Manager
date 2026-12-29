@@ -17,17 +17,30 @@ public sealed class ExitCohort
     public ExitCohort(OfflineProfile profile, DeskPin[] baseline, DeskPin[] first, DeskPin[] second,
         int observedParent, long startedMs)
     {
-        if (startedMs < 0 || baseline.Length != 0 || first.Length != 2 || second.Length != 2 ||
-            !first.ToHashSet().SetEquals(second)) throw new InvalidDataException();
+        if (startedMs < 0 || baseline.Length != 0 || first.Length is < 2 or > 60 || second.Length != first.Length ||
+            first.DistinctBy(x => x.Id).Count() != first.Length || !first.ToHashSet().SetEquals(second) ||
+            second.Count(x => x.Window != 0) != 1 || second.Count(x => x.File == profile.Residual) != 1)
+            throw new InvalidDataException();
         witness = new DepartureWitness(profile, second, observedParent);
         main = second.Single(p => p.Window != 0);
-        child = second.Single(p => p.Window == 0);
+        child = second.Single(p => p.File == profile.Residual);
         if (child.Created <= main.Created || child.Parent != main.Id || main.Id == child.Id ||
             child.File.Equals(main.File, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
         start = last = startedMs;
     }
 
     private bool Fresh(long now) => now >= last && now - start < 90000;
+
+    // Host must signal any observed re-entry or lost coverage, even between identical snapshots.
+    public CohortState Invalidate()
+    {
+        lock (gate)
+        {
+            if (state is CohortState.Watching or CohortState.Settling or CohortState.ReviewSingle)
+                state = CohortState.Retained;
+            return state;
+        }
+    }
 
     public CohortState Revoke()
     {
@@ -53,7 +66,7 @@ public sealed class ExitCohort
             {
                 DepartureStage.Empty => CohortState.AlreadyEmpty,
                 DepartureStage.Candidate => CohortState.ReviewSingle,
-                DepartureStage.Verifying => CohortState.Settling,
+                DepartureStage.Closing or DepartureStage.Verifying => CohortState.Settling,
                 _ => CohortState.Retained
             };
         }

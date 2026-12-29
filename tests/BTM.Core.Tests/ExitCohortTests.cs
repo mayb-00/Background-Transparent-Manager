@@ -95,6 +95,43 @@ public class ExitCohortTests
         }
     }
 
+    [Fact] public void HelpersOnlyDisappearAndGraceStartsAfterLastHelper()
+    {
+        var profile = Profile with { Images = [.. Profile.Images, new("tray.exe", "publisher", "tray")] };
+        DeskPin[] group = [Root, Child, .. Enumerable.Range(3, 8).Select(id =>
+            new DeskPin(id, 21 + id, Root.File, 0)), new(11, 60, "tray.exe", 0)];
+        ExitCohort Begin() => new(profile, [], group, group.Reverse().ToArray(), 1, 0);
+        var c = Begin();
+        Assert.Equal(CohortState.Settling, c.ObserveExit(10, 5, Root, 0, group[1..], false));
+        Assert.Equal(CohortState.Settling, c.ObserveExit(5010, 5, Root, 0, [Child, group[^1]], false));
+        Assert.Equal(CohortState.Settling, c.ObserveExit(10010, 5, Root, 0, [Child], false));
+        Assert.Equal(CohortState.ReviewSingle, c.ObserveExit(15010, 5, Root, 0, [Child], false));
+        Assert.Equal(Child, c.TakeForReview(15011, [Child], false));
+        foreach (var pin in new[] { group[3], group[3] with { Created = 99 }, Root with { Id = 55 } })
+        {
+            c = Begin();
+            c.ObserveExit(10, 5, Root, 0, [Child], false);
+            Assert.Equal(CohortState.Retained, c.ObserveExit(5010, 5, Root, 0, [Child, pin], false));
+            Assert.Null(c.TakeForReview(5011, [Child], false));
+        }
+        Assert.Throws<InvalidDataException>(() => new ExitCohort(profile, [Child], group, group, 1, 0));
+    }
+
+    [Fact] public void CoverageLossAndDuplicateGuardsCannotBeRepairedByLaterSnapshots()
+    {
+        foreach (var c in new[] { Start(), Ready() })
+        {
+            Assert.Equal(CohortState.Retained, c.Invalidate());
+            Assert.Equal(CohortState.Retained, c.ObserveExit(5200, 20, Root, 0, [Child], false));
+            Assert.Null(c.TakeForReview(5201, [Child], false));
+        }
+        DeskPin[] sixty = [Root, Child, .. Enumerable.Range(3, 58).Select(id => new DeskPin(id, 30, Root.File, 0))];
+        Assert.False(new ExitCohort(Profile, [], sixty, sixty, 1, 0).ActionAuthorized);
+        foreach (DeskPin[] bad in new DeskPin[][] { [.. sixty, new(61, 31, Root.File, 0)],
+            [Root, Child, Child with { Id = 3 }], [Root, Child, Root with { Id = 4 }], [Root, Child, Child] })
+            Assert.Throws<InvalidDataException>(() => new ExitCohort(Profile, [], bad, bad, 1, 0));
+    }
+
     [Fact] public void ParallelHandoffIsSingleUse()
     {
         var c = Ready();
