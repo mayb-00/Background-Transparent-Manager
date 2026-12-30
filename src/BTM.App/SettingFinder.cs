@@ -58,7 +58,9 @@ internal sealed class SettingFinder : Form
         {
             var item = Current();
             use.Enabled = item != null;
-            preview.Text = item == null ? "" : item.Name + " · " + LumenDialog.Explain(item);
+            use.Text = item?.Pin is null ? "查看软件资料" : "查看并核对版本";
+            preview.Text = item == null ? "" : item.Name + " · " + LumenDialog.Explain(item) +
+                (item.Pin is null ? "" : "\r\n按 Enter 只读核对安装文件，不读取设置值。");
         }
         void Filter()
         {

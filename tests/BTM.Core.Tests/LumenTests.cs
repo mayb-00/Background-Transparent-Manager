@@ -9,6 +9,20 @@ public class LumenTests
     private static readonly LumenFact B = A with { Version = "2.10", Finding = "随系统启动" };
     private static readonly LumenQuery Query = new("工具", "2.1", LumenTopic.Startup);
 
+    [Fact]
+    public void VersionMatchCannotCoverDifferentOrUnpinnedSiblings()
+    {
+        var pin = new StudyPin("Tool/App.exe", new string('a', 64), null, null);
+        var f = A with { Version = "1.0.0.0", Pin = pin, Topic = LumenTopic.Settings,
+            Source = LumenSource.Layout, SourceReference = "Dialog 23" };
+        foreach (var invalid in new[] { f with { Pin = null }, f with { Pin = pin with { Image = new string('b', 64) } },
+            f with { SourceReference = null }, f with { Version = "1" }, f with { Topic = LumenTopic.Background } })
+            Assert.Throws<InvalidDataException>(() => new LumenLibrary([f, invalid]));
+        var library = new LumenLibrary([f, f with { Version = "1.1.0.0", Pin = null }]);
+        Assert.Equal(f, Assert.Single(library.FollowSetting(f).Evidence));
+        Assert.Equal(2, library.SearchSettings("工具").Length);
+    }
+
     private sealed class Ranker(Func<LumenPrompt, CancellationToken, Task<LumenSelection?>> call) : ILumenRanker
     {
         public Task<LumenSelection?> SelectAsync(LumenPrompt prompt, CancellationToken token) => call(prompt, token);

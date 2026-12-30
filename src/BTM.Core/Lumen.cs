@@ -6,6 +6,7 @@ public enum LumenSource { Layout, Observation, Documentation, Dictionary }
 public sealed record LumenFact(string Name, string Version, LumenTopic Topic, LumenSource Source, string Finding, string Limit)
 {
     public string? SourceReference { get; init; }
+    public StudyPin? Pin { get; init; }
 }
 public sealed record LumenQuery(string Name, string? Version, LumenTopic Topic);
 public sealed record LumenOption(int Index, LumenSource Source, string Finding);
@@ -34,7 +35,13 @@ public sealed class LumenLibrary
         facts = items.Take(257).ToArray();
         if (facts.Length > 256 || facts.Any(f => f == null || !Text(f.Name, 80) || !Text(f.Version, 64) ||
             !Enum.IsDefined(f.Topic) || !Enum.IsDefined(f.Source) || !Text(f.Finding, 280) || !Text(f.Limit, 180) ||
-            (f.SourceReference is not null && !Text(f.SourceReference, 200))))
+            (f.SourceReference is not null && !Text(f.SourceReference, 200)) ||
+            (f.Pin is { } pin && (f.Topic != LumenTopic.Settings || f.Source != LumenSource.Layout ||
+                f.SourceReference is null || pin.Compare(f.Version, f.Version, pin.Image, pin.ResourceHash) != StudyMatch.Same))))
+            throw new InvalidDataException();
+        // Never report a match for a version group containing unverified siblings.
+        if (facts.Any(f => f.Pin is not null && facts.Any(g => g.Topic == f.Topic && g.Version == f.Version &&
+                g.Name.Equals(f.Name, StringComparison.OrdinalIgnoreCase) && g.Pin != f.Pin)))
             throw new InvalidDataException();
     }
 

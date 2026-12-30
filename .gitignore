@@ -180,6 +180,7 @@
 !/tests/test_research.py
 !/docs/research-engine.md
 !/docs/read-only-study.md
+!/docs/study-library.md
 !/tools/catalog/Replay.cs
 !/tests/test_catalog_review.py
 !/tools/lumen.py
