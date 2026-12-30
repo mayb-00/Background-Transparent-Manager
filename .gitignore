@@ -69,6 +69,8 @@
 !/tools/setting_skin.py
 !/tools/setting_resw.py
 !/tools/setting_shards.py
+!/tools/setting_shard_course.py
+!/tests/test_setting_shard_course.py
 !/tests/test_setting_shards.py
 !/tests/test_setting_resw.py
 !/tests/test_setting_skin.py
