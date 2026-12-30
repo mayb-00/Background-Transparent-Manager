@@ -9,7 +9,7 @@ namespace BTM.App;
 
 internal static partial class CatalogRuntime
 {
-    internal static (string Binding, string Value) DouyinSetting(string? binding, string? before, string? target, CancellationToken stop)
+    internal static (string Binding, string Value) DouyinSetting(string? binding, string? before, string? target, CancellationToken stop, ref (int Id, long Time)? instance)
     {
         var profile = ExitRound.Profile();
         var row = Inspect(profile);
@@ -23,6 +23,8 @@ internal static partial class CatalogRuntime
         using var p = Process.GetProcessById(pid);
         if (!Owner(p) || p.StartTime.ToUniversalTime().Ticks != pin.Created ||
             !Path.Combine(row.Root, entry.File).Equals(p.MainModule?.FileName, Eq)) throw new InvalidDataException();
+        instance ??= (pid, pin.Created);
+        if (instance != (pid, pin.Created)) throw new InvalidDataException();
         var surface = new PreferenceSurface(p, stop);
         return (key, surface.Access(h, before, target));
     }
@@ -92,8 +94,10 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
 
     private void Navigate(nint h)
     {
-        var bounds = AutomationElement.FromHandle(h).Current.BoundingRectangle;
-        if (bounds.Width < 1300 || bounds.Height < 800) return;
+        var root = AutomationElement.FromHandle(h);
+        var bounds = root.Current.BoundingRectangle;
+        if (bounds.Width < 1300 || bounds.Height < 800 || root.FindFirst(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.NameProperty, "最小化到托盘")) != null) return;
         Point corner = new((int)bounds.Left + 18, (int)bounds.Bottom - 78);
         using var bitmap = new Bitmap(82, 63);
         using (var graphics = Graphics.FromImage(bitmap)) graphics.CopyFromScreen(corner, Point.Empty, bitmap.Size);
@@ -107,9 +111,13 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
                 .All(x => sample.GetPixel(x, y) == bitmap.GetPixel(x, y)))) { match = true; break; }
         }
         if (!match) throw new InvalidDataException("未匹配菜单图标，请先打开抖音基本设置。");
-        PointAt(h, new(corner.X + 42, corner.Y + 35), true);
+        PointAt(h, new(corner.X + 42, corner.Y + 35), true, () =>
+        {
+            if (root.Current.BoundingRectangle != bounds) throw new InvalidDataException();
+        });
         PointAt(h, Label(h, "通用设置"), false);
-        PointAt(h, Label(h, "基本设置"), true);
+        Point basic = Label(h, "基本设置");
+        PointAt(h, basic, true, () => { if (Label(h, "基本设置") != basic) throw new InvalidDataException(); });
     }
 
     internal string Access(nint h, string? before, string? target)
@@ -119,13 +127,22 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
         h = Foreground();
         Guard(h);
         var sample = CloseDots.Read(h, process.Id);
+        Thread.Sleep(200);
+        if (CloseDots.Read(h, process.Id) != sample) throw new InvalidDataException();
         Guard(h);
         if (target == null) return sample.Value;
         if (before != sample.Value || target == before || target is not ("tray" or "exit")) throw new InvalidDataException();
-        PointAt(h, target == "tray" ? sample.Tray : sample.Exit, true, () =>
+        var origin = Cursor.Position;
+        var point = target == "tray" ? sample.Tray : sample.Exit;
+        try
         {
-            if (CloseDots.Read(h, process.Id) != sample) throw new InvalidDataException();
-        });
+            PointAt(h, point, true, () => CloseDots.CheckHover(h, process.Id, sample.Tray, sample.Exit));
+        }
+        finally
+        {
+            if (Foreground() == h && Cursor.Position == point) Cursor.Position = origin;
+        }
+        Thread.Sleep(400);
         Guard(h);
         if (CloseDots.Read(h, process.Id).Value != target) throw new InvalidDataException();
         return target;

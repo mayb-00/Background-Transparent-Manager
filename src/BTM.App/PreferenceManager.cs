@@ -32,14 +32,17 @@ internal static class PreferenceManager
         private void Report(string text)
         {
             if (view.InvokeRequired) { view.Invoke(() => Report(text)); return; }
-            view.Details.AppendText(text + "\r\n");
+            if (view.Details.TextLength > 24000) view.Details.Clear();
+            view.Details.AppendText($"{DateTime.Now:HH:mm:ss}  {text}\r\n");
         }
         private void Controls()
         {
             bool idle = running == null;
             view.Apps.Enabled = view.RefreshValue.Enabled = idle;
+            view.CancelTrial.Text = "停止本次操作";
             view.CancelTrial.Enabled = !idle;
-            view.Trial.Enabled = view.SaveValue.Enabled = idle && current is { State: "none" };
+            view.SaveValue.Enabled = idle && current is { State: "none" };
+            view.Trial.Enabled = view.SaveValue.Enabled && (App == "ldplayer" ? current?.Current == "confirm" : current?.Current == "exit");
             view.RestoreValue.Enabled = idle && current is { State: "changed" or "original" };
             view.VerifyEffect.Enabled = idle && current != null && current.State != "conflict";
         }
@@ -48,7 +51,7 @@ internal static class PreferenceManager
             current = null;
             view.Details.Clear();
             Report(App == "ldplayer" ? "雷电默认实例 → 设置 → 关闭选项。关闭模拟器后读取和修改，下次启动生效。" :
-                "抖音 → 通用设置 → 基本设置 → 关闭行为。点击操作后请在 45 秒内切回抖音，保持前台并暂停鼠标操作。");
+                "抖音 → 通用设置 → 基本设置 → 关闭行为。会移动鼠标并打开设置；请在 45 秒内切回抖音，保持前台并暂停操作。");
             try
             {
                 foreach (var app in new[] { "ldplayer", "douyin" })
@@ -80,6 +83,13 @@ internal static class PreferenceManager
             };
             Summary();
         }
+        private static Mutex Exclusive(string name)
+        {
+            var lease = new Mutex(false, name, out bool first);
+            if (first) return lease;
+            lease.Dispose();
+            throw new InvalidOperationException();
+        }
         private async void Run(string operation)
         {
             if (running != null) return;
@@ -100,7 +110,8 @@ internal static class PreferenceManager
             }
             using var source = running = new CancellationTokenSource();
             Controls();
-            view.Details.Clear();
+            if (operation == "restore") view.CancelTrial.Enabled = false;
+            if (preview != null) Report("上次读取：" + Label(preview.Current));
             Report(app == "douyin" ? "请切回抖音基本设置或主窗口，核对时不要操作鼠标。" : "正在核对默认实例，请稍候。");
             var port = new PreferencePort(app, Report, source.Token);
             var session = new PreferenceSession(port);
@@ -108,14 +119,17 @@ internal static class PreferenceManager
             {
                 current = await Task.Run(() =>
                 {
-                    using var watcher = new Mutex(false, @"Global\BTM.NativeWatch", out bool alone);
-                    if (app == "douyin" && !alone) throw new InvalidOperationException("请先退出见微跟踪后台。");
+                    using var watcher = app == "douyin" ? Exclusive(@"Global\BTM.NativeWatch") : null;
+                    using var desk = app == "douyin" ? Exclusive(CatalogKeep.Lease) : null;
                     switch (operation)
                     {
                         case "read": return session.Read();
                         case "save": return session.Save(preview!, source.Token);
                         case "restore": return session.Restore(preview!);
-                        case "effect": port.Observe(preview!); return preview!;
+                        case "effect":
+                            if (app == "douyin" && session.Read() != preview) throw new InvalidOperationException();
+                            port.Observe(preview!);
+                            return preview!;
                         case "trial":
                             PreferencePreview? end = null;
                             session.Experiment(preview!, (changed, _) =>
@@ -124,8 +138,9 @@ internal static class PreferenceManager
                                 port.Observe(changed);
                             }, () =>
                             {
-                                port.Recovering = true;
-                                Report("正在恢复，若目标仍在退出请稍候。抖音请切回基本设置。");
+                                port.Recover();
+                                view.Invoke(() => view.CancelTrial.Enabled = false);
+                                Report(app == "ldplayer" ? "正在恢复，等待模拟器退出。" : "正在恢复，请保持抖音在前台。");
                                 if (app == "ldplayer")
                                     for (int i = 0; i < 30; i++)
                                     {
@@ -140,12 +155,15 @@ internal static class PreferenceManager
                 Report((operation == "effect" ? "此前读取：" : "已读当前值：") + Label(current.Current));
                 if (current.State == "conflict") Report("安装或设置与记录冲突，未写入。原值：" + Label(current.Pending!.Original));
                 else if (current.Pending != null) Report("可恢复至：" + Label(current.Pending.Original));
-                if (operation != "effect") Report("读取不代表已验证实际行为。重新打开后请再次刷新，或选择验证关闭效果。");
+                if (operation == "trial") Report("临时值已撤回。请重开核对恢复后的行为。");
+                else if (operation != "effect") Report("读取不代表已验证实际行为。重新打开后请再次刷新，或选择验证关闭效果。");
+                if (current.State == "none" && current.Current != (app == "ldplayer" ? "confirm" : "exit"))
+                    Report("此方向支持保存与手动恢复，不提供自动恢复实验。");
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 current = null;
-                Report(e is OperationCanceledException ? "操作已停止。" : "核验未完成，请检查版本、前台窗口和运行状态，退出跟踪后台后重试。");
+                Report(e is OperationCanceledException ? "操作已停止。" : "当前状态未知，未确认本次结果。请检查版本、前台窗口与运行状态，退出跟踪后台后重试。");
                 try { if (port.Pending() != null) Report("存在未结清的记录，请刷新后核对并恢复。"); }
                 catch { Report("无法确认恢复记录，请勿重复修改。"); }
             }

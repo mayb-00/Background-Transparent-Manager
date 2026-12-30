@@ -63,6 +63,16 @@ internal static class CloseDots
         return (value, dots.Tray, dots.Exit);
     }
 
+    // Hover changes the unselected ring colour. Recheck geometry and occlusion
+    // under the pointer, never interpret that hover as a new saved value.
+    internal static void CheckHover(nint hwnd, int pid, Point tray, Point exit)
+    {
+        if (GetForegroundWindow() != hwnd || GetWindowThreadProcessId(hwnd, out int current) == 0 || current != pid ||
+            Locate(AutomationElement.FromHandle(hwnd), hwnd, pid) != (tray, exit)) throw new InvalidDataException();
+        CheckOwnership(hwnd, pid, Patch(tray));
+        CheckOwnership(hwnd, pid, Patch(exit));
+    }
+
     private static Rectangle Patch(Point p) => new(checked(p.X - Side / 2), checked(p.Y - Side / 2), Side, Side);
 
     private static (Point Tray, Point Exit) Locate(AutomationElement root, nint hwnd, int pid)

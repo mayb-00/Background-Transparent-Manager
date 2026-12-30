@@ -61,7 +61,7 @@ if ($PublicZip -or $PublicTree) {
     }
     # Known manifest resource names appear in UTF-8 metadata, unlike UTF-16 program literals.
     $metadata = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes((Join-Path $dir 'BTM.dll')))
-    foreach ($marker in 'BTM.LabProfile.json','BTM.HostDemoProfile.json','BTM.Edition.pin','BTM.Close.card','BTM.Shell.card','BTM.Login.routes','BTM.Behavior.notes','BTM.Lumen.facts') {
+    foreach ($marker in 'BTM.LabProfile.json','BTM.HostDemoProfile.json','BTM.Edition.pin','BTM.Close.card','BTM.Gear.normal','BTM.Gear.alternate','BTM.Shell.card','BTM.Login.routes','BTM.Behavior.notes','BTM.Lumen.facts') {
         if ($metadata.Contains($marker)) { throw 'Private input detected in public package.' }
     }
 }

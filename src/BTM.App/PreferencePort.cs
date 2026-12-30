@@ -7,8 +7,15 @@ namespace BTM.App;
 internal sealed class PreferencePort(string app, Action<string> report, CancellationToken token) : IPreferencePort
 {
     public string App { get; } = app is "ldplayer" or "douyin" ? app : throw new ArgumentException(nameof(app));
-    internal bool Recovering { get; set; }
+    private (int Id, long Time)? instance;
+    internal bool Recovering { get; private set; }
+    internal void Recover()
+    {
+        Recovering = true;
+        // Do not migrate a running experiment to a replacement instance.
+    }
     private CancellationToken Stop => Recovering ? CancellationToken.None : token;
+    private readonly long opened = Environment.TickCount64;
     public byte[]? Pending() => PreferenceStore.Load(App);
     public void Stage(byte[] receipt) => PreferenceStore.Create(App, receipt);
     public void Complete(byte[] exact) => PreferenceStore.Remove(App, exact);
@@ -16,13 +23,14 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
     {
         if (App == "ldplayer") return NativePreference.ReadLd();
         WaitForWindow();
-        return CatalogRuntime.DouyinSetting(null, null, null, Stop);
+        return CatalogRuntime.DouyinSetting(null, null, null, Stop, ref instance);
     }
     public void Set(string binding, string expected, string target)
     {
         Stop.ThrowIfCancellationRequested();
+        if (!Recovering && Environment.TickCount64 - opened >= 60000) throw new TimeoutException();
         if (App == "ldplayer") NativePreference.SetLd(binding, expected, target);
-        else CatalogRuntime.DouyinSetting(binding, expected, target, Stop);
+        else CatalogRuntime.DouyinSetting(binding, expected, target, Stop, ref instance);
     }
 
     private nint WaitForWindow()
@@ -43,11 +51,21 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
         throw new TimeoutException();
     }
 
+    private static bool AutomationMain(nint h) => System.Windows.Automation.AutomationElement.FromHandle(h).Current.BoundingRectangle.Width >= 1300;
+
     internal void Observe(PreferencePreview expected)
     {
         bool ld = App == "ldplayer";
         report(ld ? "请打开雷电默认实例，等提示后再点 ×。" : "请关闭设置页并切回抖音主窗口，等提示后再点 ×。");
-        var h = WaitForWindow();
+        nint h;
+        long until = Environment.TickCount64 + 45000;
+        do
+        {
+            h = WaitForWindow();
+            if (ld || AutomationMain(h)) break;
+            Thread.Sleep(250);
+        } while (Environment.TickCount64 < until);
+        if (!ld && !AutomationMain(h)) throw new InvalidDataException();
         if (GetWindowThreadProcessId(h, out int id) == 0) throw new InvalidDataException();
         using var p = Process.GetProcessById(id);
         _ = p.SafeHandle;
@@ -57,7 +75,7 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
         {
             var profile = CatalogRuntime.ExitRound.Profile();
             var row = CatalogRuntime.Inspect(profile);
-            if (!row.Current || row.ExternalNames != 0 || row.Root == null || row.Pins.Count(x => x.Id == id &&
+            if (instance != (id, p.StartTime.ToUniversalTime().Ticks) || !row.Current || row.ExternalNames != 0 || row.Root == null || row.Pins.Count(x => x.Id == id &&
                 x.Created == p.StartTime.ToUniversalTime().Ticks && x.File == profile.Images[0].File && x.Window == h) != 1)
                 throw new InvalidDataException();
         }
@@ -87,9 +105,19 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
             }
             if (!ld && expected.Current == "tray" && IsIconic(h) && GetWindowThreadProcessId(h, out int again) != 0 && again == id)
             {
-                if (p.WaitForExit(3000) || !IsIconic(h)) throw new InvalidDataException();
-                report("观察结果：原主程序仍在，窗口已最小化。请唤回同一实例并打开基本设置。");
-                return;
+                if (p.WaitForExit(3000) || !IsIconic(h) || GetWindowThreadProcessId(h, out int same) == 0 || same != id) throw new InvalidDataException();
+                report("原主程序仍在，窗口已最小化。请唤回同一实例，保持前台两秒。");
+                while (Environment.TickCount64 - start < 60000)
+                {
+                    Stop.ThrowIfCancellationRequested();
+                    if (p.WaitForExit(150)) throw new InvalidDataException();
+                    if (Foreground() == h && !IsIconic(h) && IsWindowVisible(h))
+                    {
+                        report("观察结果：已唤回原主窗口；仅凭现象不能区分最小化按钮与 ×。");
+                        return;
+                    }
+                }
+                throw new TimeoutException();
             }
         }
         throw new TimeoutException();
