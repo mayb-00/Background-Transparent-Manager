@@ -17,6 +17,8 @@
     <EmbeddedResource Condition="'$(BehaviorNotes)' != ''" Include="$(BehaviorNotes)" LogicalName="BTM.Behavior.notes" />
     <EmbeddedResource Condition="'$(LoginRoutes)' != ''" Include="$(LoginRoutes)" LogicalName="BTM.Login.routes" />
     <EmbeddedResource Condition="'$(ShellCard)' != ''" Include="$(ShellCard)" LogicalName="BTM.Shell.card" />
+    <EmbeddedResource Condition="'$(CloseGear)' != ''" Include="$(CloseGear)/gear.png" LogicalName="BTM.Gear.normal" />
+    <EmbeddedResource Condition="'$(CloseGear)' != ''" Include="$(CloseGear)/checkgear.png" LogicalName="BTM.Gear.alternate" />
     <EmbeddedResource Condition="'$(CloseCard)' != ''" Include="$(CloseCard)" LogicalName="BTM.Close.card" />
     <EmbeddedResource Condition="'$(EditionPin)' != ''" Include="$(EditionPin)" LogicalName="BTM.Edition.pin" />
     <EmbeddedResource Include="../../docs/background-library.md" LogicalName="BTM.BackgroundLibrary.md" />

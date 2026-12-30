@@ -120,6 +120,9 @@ internal sealed class CatalogDesk : Form
                 status.Text = "预演已关闭。列表是此前快照，请重新核验。";
             }
         };
+        var preferences = new Button { AutoSize = true, Text = "关闭行为管理…" };
+        preferences.Click += (_, _) => { if (!busy && !policyRunning) PreferenceManager.Open(this); };
+        commands.Controls.Add(preferences);
         NativePreference.AddTo(commands);
         reminder.Click += (_, _) =>
         {

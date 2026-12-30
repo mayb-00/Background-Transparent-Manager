@@ -10,6 +10,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--close-preferences"])
+        {
+            ApplicationConfiguration.Initialize();
+            PreferenceManager.Open();
+            return 0;
+        }
         if (args is ["--native-watch"])
         {
             ApplicationConfiguration.Initialize();
