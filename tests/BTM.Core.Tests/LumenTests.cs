@@ -71,6 +71,44 @@ public class LumenTests
             Assert.Empty(library.SearchSettings(invalid));
     }
 
+    [Theory]
+    [InlineData(LumenTopic.Settings, LumenTopic.Startup)]
+    [InlineData(LumenTopic.Startup, LumenTopic.Settings)]
+    public void FollowSettingPromotesOnlySelectedFactWithinExactScopeAndLeavesFindUnchanged(
+        LumenTopic topic, LumenTopic otherTopic)
+    {
+        var selected = A with { Topic = topic, Source = LumenSource.Documentation, SourceReference = "Guide B" };
+        var first = selected with { SourceReference = "Guide A" };
+        var second = selected with { Finding = "选项位置" };
+        var last = selected with { Source = LumenSource.Observation };
+        var library = new LumenLibrary([
+            first, selected with { Version = B.Version }, second, selected,
+            selected with { Name = "工具 Pro" }, selected with { Topic = otherTopic },
+            last, selected with { }, first with { }
+        ]);
+        var query = Query with { Topic = topic };
+        var original = new[] { first, second, selected, last, selected, first };
+        Assert.Equal(original, library.Find(query).Evidence);
+
+        LumenAnswer answer = library.FollowSetting(selected);
+
+        Assert.Equal(new[] { selected, first, second, last, first }, answer.Evidence);
+        Assert.False(answer.ActionAuthorized);
+        Assert.Equal(original, library.Find(query).Evidence);
+    }
+
+    [Fact]
+    public void FollowSettingRejectsUnknownFactBackgroundAndNull()
+    {
+        var background = A with { Topic = LumenTopic.Background };
+        var library = new LumenLibrary([A, background]);
+        var outside = A with { SourceReference = "Unlisted guide" };
+
+        Assert.ThrowsAny<ArgumentException>(() => library.FollowSetting(outside));
+        Assert.ThrowsAny<ArgumentException>(() => library.FollowSetting(background));
+        Assert.ThrowsAny<ArgumentException>(() => library.FollowSetting(null!));
+    }
+
     [Fact]
     public async Task ReferencesStayInLocalEvidenceOnly()
     {

@@ -14,6 +14,7 @@ internal sealed class LumenDialog : Form
     private readonly bool demo;
     private readonly bool failed;
     private LumenTopic current;
+    private bool selectingResult;
 
     internal LumenDialog(string? initial = null, bool example = false)
     {
@@ -72,7 +73,7 @@ internal sealed class LumenDialog : Form
             check.Click += (_, _) => { using var window = new FolderCheck(); window.ShowDialog(this); };
             actions.Controls.Add(check);
         }
-        names.TextChanged += (_, _) => ShowAnswer(current);
+        names.TextChanged += (_, _) => { if (!selectingResult) ShowAnswer(current); };
         layout.Controls.Add(actions, 0, 2);
         layout.Controls.Add(result, 0, 3);
         var back = new Button { Text = "返回", DialogResult = DialogResult.Cancel, Anchor = AnchorStyles.Right, AutoSize = true };
@@ -101,8 +102,10 @@ internal sealed class LumenDialog : Form
     {
         using var finder = new SettingFinder(library);
         if (finder.ShowDialog(this) != DialogResult.OK || finder.Selected is not { } fact) return;
-        names.Text = fact.Name;
-        ShowAnswer(fact.Topic);
+        selectingResult = true;
+        try { names.Text = fact.Name; }
+        finally { selectingResult = false; }
+        ShowAnswer(fact.Topic, fact);
         result.Focus();
     }
 
@@ -127,15 +130,16 @@ internal sealed class LumenDialog : Form
         }) ?? throw new InvalidDataException();
     }
 
-    private void ShowAnswer(LumenTopic topic)
+    private void ShowAnswer(LumenTopic topic, LumenFact? selected = null)
     {
         current = topic;
         var value = names.Text.Trim();
-        var answer = library.Find(new(value, null, topic));
+        var answer = selected is null ? library.Find(new(value, null, topic)) : library.FollowSetting(selected);
         var heading = topic switch { LumenTopic.Settings => "找设置", LumenTopic.Startup => "开机启动", _ => "退出后的后台" };
         var note = failed ? "知识包不可用。" : demo ? "演示模式，不加载真实知识。" :
             value.Length == 0 ? "选择或输入软件全名。陌生软件也可以先选一个问题。" :
             answer.Evidence.Count == 0 ? "此名称与问题没有匹配的本地记录。" :
+            selected is not null ? $"仅显示所选资料版本 {selected.Version}，未核对本机版本。" :
             "按名称查到历史资料，未核对本机版本。";
         var lines = new List<string> { heading + "  ·  " + note };
         lines.AddRange(answer.Evidence.Select(Explain));

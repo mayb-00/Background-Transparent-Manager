@@ -58,6 +58,17 @@ public sealed class LumenLibrary
             .ToArray();
     }
 
+    public LumenAnswer FollowSetting(LumenFact selected)
+    {
+        if (selected is null || selected.Topic is not (LumenTopic.Settings or LumenTopic.Startup) ||
+            !facts.Contains(selected))
+            throw new ArgumentException("请选择库内的设置或启动条目。", nameof(selected));
+
+        var answer = Find(new(selected.Name, selected.Version, selected.Topic));
+        var evidence = answer.Evidence.Where(f => f != selected).Prepend(selected).ToArray();
+        return new(Array.AsReadOnly(evidence), answer.NextStep);
+    }
+
     public LumenAnswer Find(LumenQuery query)
     {
         string next = query.Topic switch
