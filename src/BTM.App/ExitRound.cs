@@ -1,0 +1,254 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using BTM.Core;
+
+namespace BTM.App;
+
+internal static partial class CatalogRuntime
+{
+    // A private, verified catalog and one new launch. No incoming PID, path, raw command or CLI grant.
+    internal sealed class ExitRound
+    {
+        private readonly OfflineProfile profile;
+        private readonly ExitChoice choice;
+        private readonly Func<ExitChoice> read;
+        private readonly Action<string> report;
+        private readonly KeepMark keep;
+        private readonly CancellationToken stop;
+        private readonly Dictionary<int, Process> held = [];
+        private readonly Lock gate = new();
+        private bool ended, ready, requested;
+        private long requestedAt;
+        private int started;
+        private string root = "";
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int GetClassNameW(nint window, StringBuilder name, int size);
+
+        internal static OfflineProfile Profile()
+        {
+            using var user = WindowsIdentity.GetCurrent();
+            if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) throw new InvalidOperationException();
+            var p = Load().Profiles.Single(p => p.Id == "douyin");
+            if (!RehearsalProfile(p) || !p.Current || p.Version != "8.8.1" || p.ManualClose || p.TrackLauncher ||
+                p.Tree != null || p.Pair != null || p.Service != null || p.Images.Any(i => i.Signer != p.Images[0].Signer))
+                throw new InvalidDataException();
+            return p;
+        }
+
+        internal ExitRound(ExitChoice choice, Func<ExitChoice> read, Action<string> report, CancellationToken stop)
+        {
+            profile = Profile();
+            if (choice.Binding != CatalogKeep.Binding(profile) || !choice.Continues(read())) throw new InvalidOperationException();
+            this.choice = choice; this.read = read; this.report = report; this.stop = stop;
+            keep = CatalogKeep.Read(profile);
+        }
+
+        internal bool RequestExit()
+        {
+            lock (gate)
+            {
+                if (ended || requested || !ready) return false;
+                requestedAt = Environment.TickCount64;
+                return requested = true;
+            }
+        }
+
+        internal void Cancel() { lock (gate) ended = true; }
+
+        private void Check()
+        {
+            stop.ThrowIfCancellationRequested();
+            lock (gate) if (ended) throw new OperationCanceledException();
+            if (!choice.Continues(read()) || !CatalogKeep.Read(profile).StillUnblocked(keep))
+                throw new InvalidOperationException("策略或保护已变化");
+        }
+
+        private DeskRow Scan()
+        {
+            Check();
+            var row = Inspect(profile);
+            Check();
+            if (!row.Current || row.Root == null || row.ExternalNames != 0 || root != "" && row.Root != root)
+                throw new InvalidDataException("实例或安装身份不明");
+            root = row.Root;
+            return row with { Protection = keep };
+        }
+
+        private void Hold(DeskPin pin)
+        {
+            if (held.ContainsKey(pin.Id)) return;
+            var process = Process.GetProcessById(pin.Id);
+            held.Add(pin.Id, process);
+            _ = process.SafeHandle;
+            if (process.HasExited || process.StartTime.ToUniversalTime().Ticks != pin.Created) throw new InvalidDataException();
+        }
+
+        private bool MainWindow(Process main, DeskPin pin)
+        {
+            var window = (nint)pin.Window;
+            var name = new StringBuilder(256);
+            return pin.Id == main.Id && pin.Window != 0 && Pin(main, Path.Combine(root, pin.File), profile.Images[0]) == pin &&
+                GetClassNameW(window, name, name.Capacity) > 0 && name.ToString() == "Chrome_WidgetWin_1" &&
+                IsWindowEnabled(window) && HasOnlyExpectedWindows(pin.Id, window) &&
+                DeskApproval.SameWindowOwner(pin, WindowOwner(window, out uint thread), thread);
+        }
+
+        private static int WindowOwner(nint window, out uint thread)
+        {
+            thread = GetWindowThreadProcessId(window, out int owner);
+            return owner;
+        }
+
+        internal async Task<string> Run()
+        {
+            if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException();
+            using var lease = new Mutex(false, CatalogKeep.Lease, out bool exclusive);
+            if (!exclusive) return "已有其他适配操作，本轮不启动。";
+            try
+            {
+                var images = profile.Images;
+                if (Scan().Pins.Length != 0) return "已有先存组件，未启动、不接管。";
+                foreach (var image in images) Verify(root, image);
+                var path = Path.Combine(root, images[0].File);
+                Process main;
+                long boundary;
+                using (var file = File.OpenRead(path))
+                {
+                    if (Scan().Pins.Length != 0) return "启动前出现新组件，已取消。";
+                    lock (gate)
+                    {
+                        Check();
+                        boundary = DateTime.UtcNow.Ticks;
+                        main = Process.Start(new ProcessStartInfo(path) { WorkingDirectory = root, UseShellExecute = false })
+                            ?? throw new InvalidOperationException();
+                        held.Add(main.Id, main);
+                    }
+                }
+                _ = main.SafeHandle;
+                report("已启动，正在核验新实例。");
+                await Task.Delay(8000, stop);
+                var first = Scan();
+                foreach (var pin in first.Pins) Hold(pin);
+                await Task.Delay(1000, stop);
+                var second = Scan();
+                var group = new ExitGroup([], first.Pins, second.Pins, images[0].File, images[1].File,
+                    images[2].File, images[3].File, boundary);
+                if (!MainWindow(main, group.Main) || held.Values.Any(p => p.HasExited)) return "启动窗口或实例变化，已保留。";
+                lock (gate) ready = true;
+                report($"已核验 {first.Pins.Length} 个实例。请在见微选择退出抖音。");
+                var wait = Stopwatch.StartNew();
+                while (true)
+                {
+                    Check();
+                    if (main.HasExited) return "未收到本轮退出请求，不接管自行消失的实例。";
+                    if (wait.Elapsed >= TimeSpan.FromHours(2)) return "本轮已到期。";
+                    lock (gate) if (requested) break;
+                    await Task.Delay(500, stop);
+                }
+                var current = Scan();
+                if (!first.Pins.ToHashSet().SetEquals(current.Pins) || held.Values.Any(p => p.HasExited))
+                    return "使用期间实例变化，不发送关窗请求。";
+                lock (gate)
+                {
+                    Check();
+                    if (Environment.TickCount64 - requestedAt >= 5000 || !MainWindow(main, group.Main))
+                        return "原窗口或请求时限不符，未发送。";
+                    if (!PostMessage((nint)group.Main.Window, 0x0010, 0, 0)) return "关窗请求未入队。";
+                }
+                report("关窗请求已入队，等待原应用处理。");
+                var clock = Stopwatch.StartNew();
+                var prior = first.Pins;
+                long last = 0;
+                while (!main.HasExited)
+                {
+                    await Task.Delay(350, stop);
+                    Check();
+                    if (clock.ElapsedMilliseconds >= 15000) return "原主进程仍在，可能已取消或转入托盘。未处理残留。";
+                    if (main.HasExited) break;
+                    long before = clock.ElapsedMilliseconds;
+                    var pins = Scan().Pins;
+                    if (clock.ElapsedMilliseconds - last > 3000 || pins.Any(p => !prior.Any(old => old.Id == p.Id && old.Created == p.Created)))
+                        return "等候期间成员变化或观察中断，已停止。";
+                    last = before; prior = pins;
+                }
+                if (main.ExitCode != 0) return "原进程异常返回，未处理。";
+                report("原主进程已退出，退出码 0。正在复查残留。");
+                DeskPin[]? stable = null;
+                long since = 0;
+                while (clock.ElapsedMilliseconds < 29000)
+                {
+                    long before = clock.ElapsedMilliseconds;
+                    var pins = Scan().Pins;
+                    long after = clock.ElapsedMilliseconds;
+                    if (after - last > 3000 || pins.Any(p => !prior.Contains(p))) return "出现新成员、重开或采样缺口，已停止。";
+                    last = before; prior = pins;
+                    if (stable == null || !stable.ToHashSet().SetEquals(pins)) { stable = pins; since = after; }
+                    else if (before - since >= 5000)
+                    {
+                        var targets = group.Review(group.Main, main.ExitCode, after, stable, pins, before - since, false);
+                        if (held.Values.Any(p => !targets.Any(t => t.Id == p.Id) && !p.HasExited)) throw new InvalidDataException();
+                        return await Settle(targets.OrderBy(p => p.File == profile.Residual).ToArray());
+                    }
+                    await Task.Delay(600, stop);
+                }
+                return "未能确认稳定残留。";
+            }
+            finally { Cancel(); foreach (var p in held.Values) p.Dispose(); }
+        }
+
+        private async Task<string> Settle(DeskPin[] reviewed)
+        {
+            report($"稳定残留 {reviewed.Length} 项，正在逐项核实。");
+            long start = Environment.TickCount64;
+            var review = new ExitSettlement(choice, reviewed, start);
+            foreach (var pin in reviewed)
+            {
+                var target = held[pin.Id];
+                var image = profile.Images.Single(i => i.File == pin.File);
+                var path = Path.Combine(root, pin.File);
+                using var file = File.OpenRead(path);
+                Verify(root, image);
+                if (StudyLibrary.Load(true).Any(pair => pair.Rule.Components.Any(c =>
+                    Path.GetFileName(c.File).Equals(Path.GetFileName(path), Eq)))) return "可能与其他规则共享，已保留。";
+                CheckIndependent(target);
+                AudioActivity.RequireNoActiveAudio(Scan());
+                CheckIndependent(target);
+                long before = Environment.TickCount64;
+                var now = Scan();
+                if (review.Next(read(), now.Pins, Environment.TickCount64) != pin) throw new InvalidDataException();
+                lock (gate)
+                {
+                    Check();
+                    if (Pin(target, path, image, true) != pin || !HasOnlyExpectedWindows(pin.Id, (nint)pin.Window) ||
+                        Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000)
+                        return "最终身份、窗口或时限不符，已停止。";
+                    target.Kill(false);
+                }
+                report("系统已接受单项请求，正在等待原实例退出。");
+                await target.WaitForExitAsync(stop).WaitAsync(TimeSpan.FromSeconds(4), stop);
+                review.Confirm(pin, target.HasExited);
+                report("已核实原组件退出。");
+            }
+            var watch = Stopwatch.StartNew();
+            var follow = new ExitReadback(reviewed);
+            while (true)
+            {
+                long before = watch.ElapsedMilliseconds;
+                var sample = Scan().Pins;
+                var result = follow.Observe(before, watch.ElapsedMilliseconds, sample);
+                if (result != ExitResult.Waiting)
+                    return result switch
+                    {
+                        ExitResult.Empty when reviewed.Length == 0 => "自然退出，复查为空。未执行清理。",
+                        ExitResult.Empty => $"已处理 {reviewed.Length} 项，十秒复查为空。",
+                        ExitResult.Reappeared => "同类组件再次出现，未追杀新实例。",
+                        _ => "复查未通过或已重开，未处理新实例。"
+                    };
+                await Task.Delay(650, stop);
+            }
+        }
+    }
+}

@@ -25,6 +25,7 @@ internal sealed class CatalogDesk : Form
     private readonly Button reminder = new() { Text = "营销提醒（只读）…", Visible = false, AutoSize = true };
     private readonly Button preferences = new() { Text = "原生设置…", AutoSize = true };
     private readonly Button checklist = new() { Text = "任务清单", AutoSize = true };
+    private readonly Button settlement = new() { Text = "退出策略（实验）…", AutoSize = true, Visible = false };
     private readonly Button rehearsal = new() { Text = "退出预演…", AutoSize = true, Visible = false };
     private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
     private readonly Button activity = new() { Text = "核对先存任务", AutoSize = true };
@@ -96,7 +97,21 @@ internal sealed class CatalogDesk : Form
         {
             if (!busy && Selected is { } row) ShellEntryReader.Show(this, row.Profile.Id);
         };
-        commands.Controls.Add(rehearsal);
+        commands.Controls.AddRange([rehearsal, settlement]);
+        settlement.Click += (_, _) =>
+        {
+            if (busy || policyRunning || Selected is not { Profile.Id: "douyin" }) return;
+            using var panelLease = new Mutex(false, @"Local\BTM.ExitPolicyPanel", out bool first);
+            if (!first) { status.Text = "已有退出策略面板。"; return; }
+            try
+            {
+                using var panel = new ExitPolicyDialog();
+                panel.ShowDialog(this);
+                status.Text = "策略面板已关闭，请刷新实例。";
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            { status.Text = "需普通权限、受审档案和可读取的策略。"; }
+        };
         rehearsal.Click += (_, _) =>
         {
             if (!busy && !policyRunning && Selected is { Profile.Id: "douyin" } row)
@@ -366,7 +381,7 @@ internal sealed class CatalogDesk : Form
                 $"浏览：{row.Profile.Name} · 仅显示档案说明，列表不是实时状态。\n{row.Profile.Guide}";
             return;
         }
-        rehearsal.Visible = row is { Profile.Id: "douyin" };
+        settlement.Visible = rehearsal.Visible = row is { Profile.Id: "douyin" };
         reminder.Visible = row != null && NativePreference.HasReminder(row.Profile);
         shellEntry.Visible = row != null && ShellEntryReader.Product == row.Profile.Id;
         preferences.Enabled = checklist.Enabled = verify.Enabled = row != null;
