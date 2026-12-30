@@ -69,7 +69,7 @@ internal sealed class NativeWatchForm : Form
             finally { RefreshLogin(); }
         };
         body.Controls.AddRange([state, Paragraph(Scope), actions, status, login,
-            Paragraph("最小化或关闭窗口收至托盘。双击托盘图标或再次打开入口显示面板。退出后台保留设置，不退出抖音。登录启动单独选择。")]);
+            Paragraph("最小化后可从任务栏还原。点 × 收至托盘，双击托盘图标或再次打开入口显示面板。退出后台保留设置，不退出抖音。登录启动单独选择。")]);
         Controls.Add(body);
 
         menu.Items.Add("显示面板", null, (_, _) => RestorePanel());
@@ -104,10 +104,6 @@ internal sealed class NativeWatchForm : Form
             tray.Visible = true;
             refresh.Start();
         };
-        Resize += (_, _) =>
-        {
-            if (!quitting && tray.Visible && WindowState == FormWindowState.Minimized) Hide();
-        };
         FormClosing += (_, e) =>
         {
             if (!quitting && tray.Visible && e.CloseReason == CloseReason.UserClosing)
@@ -124,8 +120,9 @@ internal sealed class NativeWatchForm : Form
     private void RestorePanel()
     {
         if (quitting) return;
-        WindowState = FormWindowState.Normal;
+        // A hidden iconic window must be shown before restoring its native state.
         Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Activate();
     }
 
