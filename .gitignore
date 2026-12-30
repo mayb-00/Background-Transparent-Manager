@@ -65,6 +65,8 @@
 !/tools/setting_sources.py
 !/tools/setting_locator.py
 !/tools/setting_pool.py
+!/tools/setting_history.py
+!/tests/test_setting_history.py
 !/tools/setting_proposals.py
 !/tools/setting_agenda.py
 !/tests/test_setting_pool.py
