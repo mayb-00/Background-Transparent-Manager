@@ -11,11 +11,11 @@ internal static class StudyProbe
 {
     private const int MiB = 1024 * 1024;
 
-    internal static StudyMatch Check(StudyPin pin, string version)
+    internal static StudyMatch Check(StudyPin pin, string version, CancellationToken cancellation)
     {
         try
         {
-            if (pin is null || !pin.Valid()) return StudyMatch.Unknown;
+            if (cancellation.IsCancellationRequested || pin is null || !pin.Valid()) return StudyMatch.Unknown;
             var root = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles,
                 Environment.SpecialFolderOption.DoNotVerify);
             if (!Path.IsPathFullyQualified(root) || !char.IsAsciiLetter(root[0]) || root[1..3] != @":\" ||
@@ -30,14 +30,15 @@ internal static class StudyProbe
                 return StudyMatch.Unknown;
             var actual = FormattableString.Invariant(
                 $"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}.{info.FilePrivatePart}");
-            var image = Digest(exe, before.Length);
+            var image = Digest(exe, before.Length, cancellation);
+            cancellation.ThrowIfCancellationRequested();
             string? resourceHash = null;
             if (pin.Resource is { } relative)
             {
                 var path = Resolve(relative);
                 using var resource = Open(path);
                 var stamp = Snapshot(resource, 96 * MiB);
-                resourceHash = Digest(resource, stamp.Length);
+                resourceHash = Digest(resource, stamp.Length, cancellation);
                 Verify(path, resource, stamp);
             }
             Verify(entry, exe, before);
@@ -71,12 +72,13 @@ internal static class StudyProbe
     }
 
     // Bound the work even if an updater keeps appending to the file.
-    private static string Digest(SafeFileHandle file, long length)
+    private static string Digest(SafeFileHandle file, long length, CancellationToken cancellation)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[64 * 1024];
         for (long offset = 0; offset < length;)
         {
+            cancellation.ThrowIfCancellationRequested();
             int count = RandomAccess.Read(file, buffer.AsSpan(0, (int)Math.Min(buffer.Length, length - offset)), offset);
             if (count == 0) throw new EndOfStreamException();
             hash.AppendData(buffer, 0, count);

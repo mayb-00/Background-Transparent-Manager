@@ -27,7 +27,9 @@ def fact_key(fact):
     if 'Pin' in fact:
         require(type(pin) is dict and set(pin) == {'Entry', 'Image', 'Resource', 'ResourceHash'})
         require(plain.get('Topic') == 'Settings' and plain.get('Source') == 'Layout' and plain.get('SourceReference'))
-        require(re.fullmatch(r'[0-9]+(?:\.[0-9]+){3}', plain.get('Version', '')))
+        version = plain.get('Version')
+        require(type(version) is str and re.fullmatch(r'[0-9]{1,5}(?:\.[0-9]{1,5}){3}', version))
+        require(0 < max(map(int, version.split('.'))) <= 65535)
         relative(pin['Entry'], '.exe')
         stamp(pin['Image'])
         if pin['Resource'] is None:
@@ -77,24 +79,38 @@ def prepare(data, raw, anchor, name, entry, receipts, titles):
                 action_authorized=False, records=records)
 
 
+def approval_digest(prepared, base_sha):
+    stamp(base_sha)
+    return sha(encode(dict(prepared=prepared, base=base_sha)))
+
+
 def publish(prepared, approval, base: bytes, base_sha: str, out: Path):
     """Controller re-prepares from the original inputs before comparing approval."""
-    require(sha(encode(prepared)) == approval and sha(base) == base_sha)
+    require(approval_digest(prepared, base_sha) == approval and sha(base) == base_sha)
     require(type(prepared) is list and prepared)
     facts = load(base)
     require(type(facts) is list)
     for pack in prepared:
-        require(pack['action_authorized'] is False and pack['records'])
+        require(set(pack) == {'schema', 'action_authorized', 'records', 'bundle', 'reviews'} and
+                type(pack['schema']) is int and pack['schema'] == 1 and pack['action_authorized'] is False and pack['records'])
+        stamp(pack['bundle'])
+        require(type(pack['reviews']) is list and len(pack['reviews']) == 2 and pack['reviews'][0] != pack['reviews'][1])
+        for digest in pack['reviews']:
+            stamp(digest)
         for record in pack['records']:
-            require('Pin' in record['fact'])
+            require(set(record) == {'index', 'evidence', 'fact'} and type(record['index']) is int and
+                    record['index'] >= 0 and record['evidence'] and 'Pin' in record['fact'])
             facts.append(record['fact'])
-    unique, groups = {}, {}
+    unique, groups, references = {}, {}, {}
     for fact in facts:
         key = fact_key(fact)
         require(unique.setdefault(key, fact) == fact)
         name, version, topic, *_ = key
         pin = fact.get('Pin')
         require(groups.setdefault((name, version, topic), pin) == pin)
+        if pin:
+            ref = (pin['Image'], version, fact['SourceReference'])
+            require(references.setdefault(ref, fact) == fact)
     raw = encode(list(unique.values()))
     require(len(unique) <= 256 and len(raw) <= 262144)
     with out.open('xb') as f:

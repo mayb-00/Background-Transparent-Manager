@@ -70,7 +70,11 @@ internal sealed class SettingFinder : Form
             {
                 list.Items.Clear();
                 rows = library.SearchSettings(query.Text.Trim(), topic);
-                foreach (var item in rows) list.Items.Add($"{item.Name}    {item.Finding}");
+                foreach (var item in rows)
+                {
+                    var group = item.Topic == LumenTopic.Startup ? "开机启动" : "设置";
+                    list.Items.Add($"{item.Name} · {item.Version} · {group}    {item.Finding}");
+                }
                 if (rows.Length > 0) list.SelectedIndex = 0;
                 count.Text = rows.Length == 0 ? "没有匹配资料，不能据此判断没有此设置。" : $"找到 {rows.Length} 条资料";
                 ShowSelection();

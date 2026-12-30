@@ -28,7 +28,8 @@ public sealed record StudyPin(string Entry, string Image, string? Resource, stri
     private static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigitLower);
 
     private static bool FourParts(string? version) => version?.Split('.') is { Length: 4 } parts &&
-        parts.All(part => part.Length > 0 && part.All(char.IsAsciiDigit));
+        parts.All(part => part.Length is > 0 and <= 5 && part.All(char.IsAsciiDigit) && ushort.TryParse(part, out _)) &&
+        parts.Any(part => part.Any(c => c != '0'));
 
     private static bool Relative(string? path) => path?.Split('/') is { Length: >= 2 } parts && parts.All(Segment);
 

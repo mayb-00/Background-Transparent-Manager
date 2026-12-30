@@ -86,6 +86,8 @@ public sealed class StudyPinTests
     [InlineData(" 1.2.3.4")]
     [InlineData("1.2.3.4\n")]
     [InlineData("1.2.3.４")]
+    [InlineData("0.0.0.0")]
+    [InlineData("1.65536.3.4")]
     public void InvalidVersionsOverrideOtherDifferences(string? bad)
     {
         Assert.Equal(StudyMatch.Unknown, App.Compare(bad!, Version, Hash, null));

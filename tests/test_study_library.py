@@ -50,14 +50,20 @@ class StudyLibrary(unittest.TestCase):
 
     def test_bound_publish(self):
         packs = [lib.prepare(*sample())]
-        approval = lib.sha(lib.encode(packs))
         base = b'[]'
+        approval = lib.approval_digest(packs, lib.sha(base))
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)/'compiled.json'
             changed = deepcopy(packs)
             changed[0]['records'][0]['fact']['Finding'] = 'changed'
             self.assertRaises(ValueError, lib.publish, changed, approval, base, lib.sha(base), out)
             self.assertRaises(ValueError, lib.publish, packs, approval, base, '0'*64, out)
+            self.assertRaises(ValueError, lib.publish, packs, approval, b'[ ]', lib.sha(b'[ ]'), out)
+            both = packs + changed
+            self.assertRaises(ValueError, lib.publish, both, lib.approval_digest(both, lib.sha(base)), base, lib.sha(base), out)
+            different = lib.encode([changed[0]['records'][0]['fact']])
+            self.assertRaises(ValueError, lib.publish, packs, lib.approval_digest(packs, lib.sha(different)),
+                              different, lib.sha(different), out)
             self.assertFalse(out.exists())
             self.assertEqual(lib.publish(packs, approval, base, lib.sha(base), out), lib.sha(out.read_bytes()))
             self.assertRaises(FileExistsError, lib.publish, packs, approval, base, lib.sha(base), out)
@@ -65,7 +71,7 @@ class StudyLibrary(unittest.TestCase):
             first['Pin']['Image'] = '1'*64
             first['Finding'] = 'other'
             base = lib.encode([first])
-            self.assertRaises(ValueError, lib.publish, packs, approval, base, lib.sha(base), out)
+            self.assertRaises(ValueError, lib.publish, packs, lib.approval_digest(packs, lib.sha(base)), base, lib.sha(base), out)
 
     def test_path_and_kind(self):
         for entry in ('../Tool/App.exe', 'X:/Tool/App.exe', 'tool/COM1.exe', 'app.exe', 'Tool/Bad.exe:ads'):

@@ -28,7 +28,7 @@ def _object(text):
 
 
 def _line(value):
-    return type(value) is str and value.strip() and value.splitlines() == [value]
+    return type(value) is str and value.strip() and value.isprintable()
 
 
 def _ballot(text, challenge, bundle, indices):
@@ -61,11 +61,11 @@ def votes(bundle: str, indices: list[int], receipts: list[tuple[str, str, bytes]
     for receipt in receipts:
         _require(type(receipt) is tuple and len(receipt) == 3)
         role, challenge, raw = receipt
-        _require(_line(role) and role not in roles and type(raw) is bytes)
+        _require(_line(role) and re.fullmatch('[a-z][a-z0-9-]{0,39}', role) and role not in roles and type(raw) is bytes)
         _require(type(challenge) is str and re.fullmatch('[0-9a-f]{32}', challenge)
                  and challenge not in challenges)
         r = _object(raw.decode('utf-8'))
-        _require(r.get('role') == role and r.get('profile') == 'test' and
+        _require('action_authorized' not in r and r.get('role') == role and r.get('profile') == 'test' and
                  r.get('thinking') == 'medium' and r.get('provider') == 'openai' and
                  r.get('model') == 'gpt-6.3-astra' and r.get('ok') is True and 'failure' not in r and
                  type(r.get('rc')) is int and r['rc'] == 0 and r.get('stop') == 'stop' and

@@ -15,11 +15,12 @@ internal sealed class LumenDialog : Form
     private readonly bool failed;
     private LumenTopic current;
     private bool selectingResult;
-    private int displayId;
+    private CancellationTokenSource? pending;
 
     internal LumenDialog(string? initial = null, bool example = false)
     {
         demo = example;
+        Disposed += (_, _) => pending?.Cancel();
         Text = "Lumen · 本地知识";
         StartPosition = FormStartPosition.CenterParent;
         AutoScaleMode = AutoScaleMode.Font;
@@ -114,10 +115,16 @@ internal sealed class LumenDialog : Form
         ShowAnswer(fact.Topic, fact);
         result.Focus();
         if (fact.Pin is not { } pin) return;
-        var id = displayId;
-        var match = await Task.Run(() => StudyProbe.Check(pin, fact.Version));
-        if (IsDisposed || Disposing || !IsHandleCreated || displayId != id) return;
-        ShowAnswer(fact.Topic, fact, match);
+        using var check = new CancellationTokenSource();
+        pending = check;
+        try
+        {
+            var match = await Task.Run(() => StudyProbe.Check(pin, fact.Version, check.Token));
+            if (IsDisposed || Disposing || !IsHandleCreated || check.IsCancellationRequested || pending != check) return;
+            pending = null;
+            ShowAnswer(fact.Topic, fact, match);
+        }
+        finally { if (pending == check) pending = null; }
     }
 
     internal static string Explain(LumenFact f)
@@ -144,7 +151,8 @@ internal sealed class LumenDialog : Form
 
     private void ShowAnswer(LumenTopic topic, LumenFact? selected = null, StudyMatch? match = null)
     {
-        displayId++;
+        pending?.Cancel();
+        pending = null;
         current = topic;
         var value = names.Text.Trim();
         var answer = selected is null ? library.Find(new(value, null, topic)) : library.FollowSetting(selected);
