@@ -192,21 +192,22 @@ internal static partial class CatalogRuntime
                 report("关窗请求已入队，等待原应用处理。");
                 var clock = Stopwatch.StartNew();
                 var prior = first.Pins;
-                long last = 0;
+                // During teardown a subordinate can exit while its module is queried. Keep
+                // the held handles and sticky arrival watch; do not reopen dying processes.
                 while (!main.HasExited)
                 {
-                    await Task.Delay(350, stop);
+                    await Task.Delay(300, stop);
                     Check();
-                    if (clock.ElapsedMilliseconds >= 15000) return "原主进程仍在，可能已取消或转入托盘。未处理残留。";
-                    if (main.HasExited) break;
-                    long before = clock.ElapsedMilliseconds;
-                    var pins = Scan().Pins;
-                    if (clock.ElapsedMilliseconds - last > 3000 || pins.Any(p => !prior.Any(old => old.Id == p.Id && old.Created == p.Created)))
-                        return "等候期间成员变化或观察中断，已停止。";
-                    last = before; prior = pins;
+                    if (clock.ElapsedMilliseconds >= 18000) return "原主进程未在时限内退出，可能已取消或转入托盘。未处理残留。";
                 }
+                long last = clock.ElapsedMilliseconds;
                 if (main.ExitCode != 0) return "原进程异常返回，未处理。";
                 report("原主进程已退出，退出码 0。正在复查残留。");
+                // Native teardown can still be closing subordinate processes when the
+                // primary handle signals. Keep the arrival veto active while they drain;
+                // a failed full scan remains terminal, never retry an unknown identity.
+                await Task.Delay(850, stop);
+                Check();
                 DeskPin[]? stable = null;
                 long since = 0;
                 while (clock.ElapsedMilliseconds < 29000)

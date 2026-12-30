@@ -37,13 +37,13 @@ internal sealed class ExitSentinel : IDisposable
                         Poll();
                     }
                 }
-                catch (Exception e) when (e is not OutOfMemoryException) { Interlocked.Exchange(ref changed, 1); }
+                catch (Exception e) when (e is not OutOfMemoryException) { Interlocked.CompareExchange(ref changed, 2, 0); }
             });
         }
         catch { files.Dispose(); cancel.Dispose(); throw; }
     }
 
-    private void Reject(object sender, FileSystemEventArgs args) => Interlocked.Exchange(ref changed, 1);
+    private void Reject(object sender, FileSystemEventArgs args) => Interlocked.CompareExchange(ref changed, 3, 0);
 
     private void Poll()
     {
@@ -54,7 +54,10 @@ internal sealed class ExitSentinel : IDisposable
             foreach (var p in all)
                 if (members.TryGetValue(p.ProcessName, out var set) &&
                     (!set.TryGetValue(p.Id, out long created) || p.StartTime.ToUniversalTime().Ticks != created))
-                    throw new InvalidOperationException();
+                {
+                    Interlocked.CompareExchange(ref changed, 4, 0);
+                    throw new InvalidOperationException("出现同名新实例或更新进程。");
+                }
         }
         finally { foreach (var p in all) p.Dispose(); }
         if (last != 0 && Environment.TickCount64 - last > 1500) throw new TimeoutException();
@@ -63,8 +66,13 @@ internal sealed class ExitSentinel : IDisposable
 
     internal void Check()
     {
-        if (Volatile.Read(ref changed) != 0 || Environment.TickCount64 - Interlocked.Read(ref last) > 1500)
-            throw new InvalidOperationException("新实例、更新或采样缺口");
+        int reason = Volatile.Read(ref changed);
+        if (reason != 0 || Environment.TickCount64 - Interlocked.Read(ref last) > 1500)
+            throw new InvalidOperationException(reason switch
+            {
+                1 => "目录监测失败。", 2 => "进程采样异常。", 3 => "程序文件发生变化。",
+                4 => "出现同名新实例或更新进程。", _ => "采样间隔过长。"
+            });
     }
 
     public void Dispose()
