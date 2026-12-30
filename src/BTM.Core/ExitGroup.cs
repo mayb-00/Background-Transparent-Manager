@@ -47,7 +47,7 @@ public sealed class ExitGroup
         {
             if (child.Parent == Main.Id) continue;
             if (!allowTrayWidget || child.File != widget ||
-                first.Where(p => p.File == tray && p.Parent == Main.Id).ToArray() is not [var bridge] ||
+                first.Where(p => p.File == tray).ToArray() is not [var bridge] || bridge.Parent != Main.Id ||
                 child.Parent != bridge.Id || bridge.Created <= Main.Created || child.Created <= bridge.Created)
                 throw new InvalidDataException();
         }
@@ -84,5 +84,9 @@ public sealed class ExitGroup
         return [.. snapshot];
     }
 
-    internal bool MatchesDeparture(DeskPin[] reviewed) => departure != null && SameGroup(departure, reviewed);
+    internal bool TakeDeparture(DeskPin[] reviewed)
+    {
+        var snapshot = Interlocked.Exchange(ref departure, null);
+        return snapshot != null && SameGroup(snapshot, reviewed);
+    }
 }

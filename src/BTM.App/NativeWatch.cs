@@ -78,7 +78,7 @@ internal static partial class CatalogRuntime
                 updating |= Running("app_shell_updater");
                 // If a widget is enabled while using the app, establish a new two-sample
                 // cohort while the primary is still alive. Never add it during drain.
-                if (!updating && (widget == null ? Running("douyin_widget") : held[widget.Id].HasExited))
+                if (!updating && (widget == null ? Running("douyin_widget") : held[widget.Id].HasExited || !SameWindows(widget)))
                     return "挂件成员变化，正在重新核对主窗口。";
                 last = Environment.TickCount64;
                 await Task.Delay(750, stop);

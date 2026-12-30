@@ -32,7 +32,7 @@ public sealed class ExitSettlement
             if (pin is not { Id: > 0, Created: > 0, Parent: > 0, Window: >= 0 } || pin.Id == pin.Parent ||
                 string.IsNullOrWhiteSpace(pin.File) || (pin.Window == 0) != (pin.WindowThread == 0))
                 throw new InvalidDataException();
-        if (group != null && !group.MatchesDeparture(this.reviewed))
+        if (group != null && !group.TakeDeparture(this.reviewed))
             throw new InvalidDataException();
         if (this.reviewed is [var a, var b] && ((group == null && a.Parent != b.Parent) || a.Id == b.Id ||
             string.Equals(a.File, b.File, StringComparison.OrdinalIgnoreCase)))

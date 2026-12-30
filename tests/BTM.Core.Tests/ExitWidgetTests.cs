@@ -39,6 +39,7 @@ public class ExitWidgetTests
         static void Reject(params DeskPin[] pins) => Assert.Throws<InvalidDataException>(() => Attach(pins));
         Reject(Main, Widget);
         Reject(Main, Tray, Tray with { Id = 5 }, Widget);
+        Reject(Main, Tray, Tray with { Id = 5, Parent = 6 }, Widget);
         Reject(Main, Tray with { Parent = 5 }, Widget);
         Reject(Main, Tray, Widget with { Parent = 5 });
         Reject(Main, Tray with { Created = Main.Created }, Widget);
@@ -67,7 +68,12 @@ public class ExitWidgetTests
         Assert.Throws<InvalidDataException>(() => new ExitSettlement(On, remaining, 0, group));
         Assert.Throws<InvalidDataException>(() => new ExitSettlement(On, [Guard, direct], 0, group));
         Assert.Throws<InvalidDataException>(() => new ExitSettlement(On, [], 0, group));
-        Assert.Equal(Guard, new ExitSettlement(On, [Guard], 0, group).Next(On, [Guard], 0));
+        Assert.Throws<InvalidDataException>(() => new ExitSettlement(On, [Guard], 0, group));
+        var once = Attach(Main, Guard);
+        once.ObserveDeparture(0, 5000, [Guard], [Guard], 5000);
+        var single = new ExitSettlement(On, [Guard], 0, once);
+        Assert.Throws<InvalidDataException>(() => single.Next(On, [Guard], 15000));
+        Assert.Throws<InvalidDataException>(() => new ExitSettlement(On, [Guard], 15001, once));
         var empty = Attach(Main, Guard);
         empty.ObserveDeparture(0, 5000, [], [], 5000);
         Assert.Null(new ExitSettlement(On, [], 0, empty).Next(On, [], 0));
@@ -76,9 +82,12 @@ public class ExitWidgetTests
     [Fact]
     public void RejectsForgedMixedParentReviews()
     {
-        var group = Attach(Main, Tray, Guard, Widget);
-        group.ObserveDeparture(0, 5000, [Guard, Widget], [Widget, Guard], 5000);
-        void Reject(params DeskPin[] pins) => Assert.Throws<InvalidDataException>(() => new ExitSettlement(On, pins, 0, group));
+        void Reject(params DeskPin[] pins)
+        {
+            var group = Attach(Main, Tray, Guard, Widget);
+            group.ObserveDeparture(0, 5000, [Guard, Widget], [Widget, Guard], 5000);
+            Assert.Throws<InvalidDataException>(() => new ExitSettlement(On, pins, 0, group));
+        }
         Reject(Guard);
         Reject(Guard, Guard);
         Reject(Guard, Widget with { Parent = Main.Id });
