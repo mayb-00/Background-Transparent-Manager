@@ -99,8 +99,11 @@ internal sealed class CatalogDesk : Form
         commands.Controls.Add(rehearsal);
         rehearsal.Click += (_, _) =>
         {
-            if (!busy && !policyRunning && Selected is { Current: true, Profile.Id: "douyin" } row)
+            if (!busy && !policyRunning && Selected is { Profile.Id: "douyin" } row)
+            {
                 CatalogRuntime.Rehearse(this, row.Profile);
+                status.Text = "预演已关闭。列表是此前快照，请重新核验。";
+            }
         };
         NativePreference.AddTo(commands);
         reminder.Click += (_, _) =>
@@ -363,7 +366,7 @@ internal sealed class CatalogDesk : Form
                 $"浏览：{row.Profile.Name} · 仅显示档案说明，列表不是实时状态。\n{row.Profile.Guide}";
             return;
         }
-        rehearsal.Visible = row is { Current: true, Profile.Id: "douyin" };
+        rehearsal.Visible = row is { Profile.Id: "douyin" };
         reminder.Visible = row != null && NativePreference.HasReminder(row.Profile);
         shellEntry.Visible = row != null && ShellEntryReader.Product == row.Profile.Id;
         preferences.Enabled = checklist.Enabled = verify.Enabled = row != null;

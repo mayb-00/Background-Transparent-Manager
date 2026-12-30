@@ -35,9 +35,21 @@ public sealed class ExitGroup
     public DeskPin[] Review(DeskPin postedMain, int heldExitCode, long elapsedMs, DeskPin[] firstRemaining,
         DeskPin[] secondRemaining, long stableMs, bool revoked)
     {
+        if (revoked || postedMain != Main)
+        {
+            spent = true;
+            throw new InvalidDataException();
+        }
+        return ObserveDeparture(heldExitCode, elapsedMs, firstRemaining, secondRemaining, stableMs);
+    }
+
+    // Passive observation: no claim that a close message was sent or the user chose exit.
+    public DeskPin[] ObserveDeparture(int heldExitCode, long elapsedMs, DeskPin[] firstRemaining,
+        DeskPin[] secondRemaining, long stableMs)
+    {
         if (spent) throw new InvalidDataException();
         spent = true;
-        if (revoked || postedMain != Main || heldExitCode != 0 || elapsedMs is < 0 or >= 30000 ||
+        if (heldExitCode != 0 || elapsedMs is < 0 or >= 30000 ||
             stableMs < 5000 || stableMs > elapsedMs || firstRemaining == null || firstRemaining.Length > children.Length ||
             !SameGroup(firstRemaining, secondRemaining) || firstRemaining.Any(p => !children.Contains(p)))
             throw new InvalidDataException();

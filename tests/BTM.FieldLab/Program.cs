@@ -1,6 +1,9 @@
 using System.Diagnostics;
 using BTM.Core;
 
+if (args is ["--exit-rehearsal"]) return ExitRehearsalTrial.Run();
+if (args is ["--exit-rehearsal-worker"]) return ExitRehearsalTrial.Worker();
+
 // Live, self-owned child processes; role, visibility and sampling time are synthetic.
 // No desktop interaction, process enumeration, system settings or forced shutdown.
 if (args is ["--login-trial"]) { await LoginTrial.Run(); return 0; }

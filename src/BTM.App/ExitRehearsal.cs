@@ -10,13 +10,18 @@ internal static partial class CatalogRuntime
     // A separate namespace: no future executor may consume a rehearsal preference.
     private const string Rehearsals = @"Software\BTM\ExitRehearsals";
 
+    internal static bool RehearsalProfile(OfflineProfile profile) => profile.Id == "douyin" &&
+        profile.Images.Select(i => Path.GetFileName(i.File)).SequenceEqual(
+            ["douyin.exe", "douyin_tray.exe", "douyin_guard.exe", "douyin_widget.exe"]) &&
+        profile.Residual == profile.Images[2].File;
+
     internal static void Rehearse(Form owner, OfflineProfile profile)
     {
         try
         {
             using var user = WindowsIdentity.GetCurrent();
             if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator) ||
-                profile.Id != "douyin" || !profile.Current || profile.ManualClose || profile.TrackLauncher ||
+                !RehearsalProfile(profile) || !profile.Current || profile.ManualClose || profile.TrackLauncher ||
                 profile.Service != null || profile.Pair != null || profile.Tree != null || profile.Images.Length != 4 ||
                 profile.Images[2].File != profile.Residual || profile.Images.Any(i => i.Signer != profile.Images[0].Signer))
                 throw new InvalidDataException();
@@ -44,7 +49,7 @@ internal static partial class CatalogRuntime
                 shown = next;
             }
             using var panel = new ExitPanel(() => Read() == shown ? shown.Mode.ToString() : "Unknown", Change,
-                (token, progress) => PreviewExit(Form.ActiveForm ?? owner, profile, shown, Read, token, progress));
+                (token, progress) => PreviewExit(profile, shown, Read, token, progress));
             panel.ShowDialog(owner);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -53,9 +58,11 @@ internal static partial class CatalogRuntime
         }
     }
 
-    private static async Task<string> PreviewExit(Form owner, OfflineProfile profile, ExitChoice choice,
+    private static async Task<string> PreviewExit(OfflineProfile profile, ExitChoice choice,
         Func<ExitChoice> read, CancellationToken token, IProgress<string> progress)
     {
+        if (!RehearsalProfile(profile) || choice.Binding != CatalogKeep.Binding(profile))
+            return "预演选择与档案不符，未开始观察。";
         var protection = CatalogKeep.Read(profile);
         void Check()
         {
@@ -74,13 +81,13 @@ internal static partial class CatalogRuntime
             return row.Pins;
         }
         var held = new Dictionary<int, Process>();
-        bool posted = false;
         try
         {
+            if (!protection.Readable || protection.Blocked) return "已设置始终保留或保护状态不明，未开始观察。";
             var baseline = await Scan();
             if (baseline.Length != 0) return "启动前已有抖音组件。本轮不接管，不发关窗请求。";
             long boundary = DateTime.UtcNow.Ticks;
-            progress.Report("已确认空基线。请在两分钟内自行打开抖音。不会自动关窗。 ");
+            progress.Report("已确认空基线。请在两分钟内自行打开抖音。不会自动关窗。");
             var clock = Stopwatch.StartNew();
             var images = profile.Images;
             DeskPin[] original;
@@ -114,44 +121,55 @@ internal static partial class CatalogRuntime
                 if (original.Any(p => p.File == images[0].File && p.Window != 0) && original.ToHashSet().SetEquals(second)) break;
                 original = second;
             }
+            if (clock.ElapsedMilliseconds - startSeen >= 20000) return "启动核验超时。";
             var group = new ExitGroup(baseline, original, second, images[0].File, images[1].File,
                 images[2].File, images[3].File, boundary);
             var main = group.Main;
-            if (original.Count(p => p.Window != 0) != 1) return "存在其他窗口，当前关窗入口不适用。";
-            var approval = new DeskApproval(profile, root!, DeskAction.CloseWindow, original);
-            if (MessageBox.Show(owner, "现在请求抖音原生关闭？可能实际退出。\n请先处理未完成的任务。预演不会结束后台组件。",
-                "仅本次请求关窗", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
-                return "已取消，没有请求关窗。";
-            approval.Claim(profile, root, DeskAction.CloseWindow);
-            var live = await Scan();
-            approval.Consume(live);
             var primary = held[main.Id];
-            var window = (nint)main.Window;
-            Check();
-            if (held.Values.Any(p => p.HasExited) || Pin(primary, Path.Combine(root!, main.File), images[0]) != main ||
-                !HasOnlyExpectedWindows(main.Id, window) || !IsWindowEnabled(window)) throw new InvalidDataException();
-            var thread = GetWindowThreadProcessId(window, out int pid);
-            if (!DeskApproval.SameWindowOwner(main, pid, thread)) throw new InvalidDataException();
+            progress.Report("已记录窗口。请自行从抖音退出；最多等两分钟。隐藏到托盘不算退出。");
+            var prior = original.ToDictionary(p => p.Id);
             clock.Restart();
-            posted = PostMessage(window, 0x0010, 0, 0);
-            if (!posted) return "Windows 未接受关窗请求。";
-            progress.Report("关窗请求已入队，等待原实例退出。不会操作应用提示。 ");
-            await primary.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(15), token);
+            long previousPoll = 0;
+            while (!primary.HasExited)
+            {
+                await Task.Delay(650, token);
+                if (clock.ElapsedMilliseconds >= 120000) return "等候原进程退出超时。";
+                if (primary.HasExited) break;
+                long poll = clock.ElapsedMilliseconds;
+                var current = await Scan();
+                if (clock.ElapsedMilliseconds - previousPoll > 3000) return "等候期间采样有缺口，已停止。";
+                previousPoll = poll;
+                if (current.Any(p => !prior.TryGetValue(p.Id, out var old) || old.Created != p.Created || old.File != p.File))
+                    return "等待中出现新成员或重开，已停止。";
+                prior = current.ToDictionary(p => p.Id);
+            }
+            Check();
+            long lastPollAge = clock.ElapsedMilliseconds - previousPoll;
+            clock.Restart();
             if (primary.ExitCode != 0) return "主进程非正常返回。不推定退出成功。";
-            await Task.Delay(1200, token);
             var first = await Scan();
-            long start = clock.ElapsedMilliseconds;
-            await Task.Delay(5100, token);
-            var last = await Scan();
-            long elapsed = clock.ElapsedMilliseconds;
-            var remaining = group.Review(main, primary.ExitCode, elapsed, first, last, elapsed - start, false);
+            if (lastPollAge + clock.ElapsedMilliseconds > 3000) return "退出前后采样有缺口，已停止。";
+            if (first.Any(p => !prior.TryGetValue(p.Id, out var old) || old != p)) return "退场时出现新成员或身份变化。";
+            long start = clock.ElapsedMilliseconds, previousStart = 0, sampleStart;
+            DeskPin[] last;
+            do
+            {
+                await Task.Delay(650, token);
+                sampleStart = clock.ElapsedMilliseconds;
+                last = await Scan();
+                if (clock.ElapsedMilliseconds - previousStart > 3000) return "退场采样有缺口，未确认稳定。";
+                previousStart = sampleStart;
+                if (!first.ToHashSet().SetEquals(last)) return "观察期成员变化，可能重开或自然退场。";
+            } while (sampleStart - start < 5000);
+            var remaining = group.ObserveDeparture(primary.ExitCode, clock.ElapsedMilliseconds, first, last, sampleStart - start);
             var readback = new ExitReadback(remaining);
             ExitResult result;
             clock.Restart();
             do
             {
+                long before = clock.ElapsedMilliseconds;
                 var current = await Scan();
-                result = readback.Observe(clock.ElapsedMilliseconds, current);
+                result = readback.Observe(before, clock.ElapsedMilliseconds, current);
                 if (result == ExitResult.Waiting) await Task.Delay(800, token);
             } while (result == ExitResult.Waiting);
             return $"原主进程退出码 0，稳定候选 {remaining.Length} 项。" + (result switch
@@ -165,8 +183,7 @@ internal static partial class CatalogRuntime
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            return (posted ? "关窗请求已入队，无法撤回。" : "未发送关窗请求。") +
-                (token.IsCancellationRequested ? "已停止预演。" : "实例、时间或退出证据不完整，已停止。") + "未处理残留。";
+            return token.IsCancellationRequested ? "已停止预演。" : "实例、时间或退出证据不完整，已停止。未处理残留。";
         }
         finally { foreach (var p in held.Values) p.Dispose(); }
     }

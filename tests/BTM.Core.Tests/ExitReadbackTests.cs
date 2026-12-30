@@ -7,6 +7,21 @@ public class ExitReadbackTests
     private static readonly DeskPin Worker = new(2, 20, "worker.exe", 0, Parent: 1);
 
     [Fact]
+    public void CompletionTimesCannotMaskBlindIntervalsOrEarlyLastSamples()
+    {
+        var gap = new ExitReadback([]);
+        Assert.Equal(ExitResult.Waiting, gap.Observe(50, 1500, []));
+        Assert.Equal(ExitResult.Unknown, gap.Observe(3550, 3600, []));
+        var clock = new ExitReadback([]);
+        foreach (int ms in new[] { 50, 2050, 4050, 6050, 8050 })
+            Assert.Equal(ExitResult.Waiting, clock.Observe(ms, ms + 50, []));
+        Assert.Equal(ExitResult.Waiting, clock.Observe(8950, 10100, []));
+        Assert.Equal(ExitResult.Empty, clock.Observe(10200, 10300, []));
+        Assert.Equal(ExitResult.Unknown, new ExitReadback([]).Observe(20, 10, []));
+        Assert.Equal(ExitResult.Unknown, new ExitReadback([]).Observe(0, [Main with { WindowThread = 0 }]));
+    }
+
+    [Fact]
     public void EmptyBaselineStillNeedsObservedCoverageAndCannotBeReplayed()
     {
         var review = new ExitReadback([]);

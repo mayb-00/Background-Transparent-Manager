@@ -10,12 +10,12 @@ internal sealed class ExitPanel : Form
     private readonly Button pause = new() { AutoSize = true, Text = "暂停" };
     private readonly Button resume = new() { AutoSize = true, Text = "恢复" };
     private readonly Button revoke = new() { AutoSize = true, Text = "撤销选择" };
-    private readonly Button start = new() { AutoSize = true, Text = "请求一次原生关窗…" };
-    private readonly Button cancel = new() { AutoSize = true, Text = "取消本次请求" };
+    private readonly Button start = new() { AutoSize = true, Text = "开始观察新一轮" };
+    private readonly Button cancel = new() { AutoSize = true, Text = "停止观察" };
     private readonly TextBox report = new()
     {
         Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical,
-        AccessibleName = "本次请求进度与回执"
+        AccessibleName = "本次观察进度与回执"
     };
     private CancellationTokenSource? pending;
     private bool closed;
@@ -26,7 +26,7 @@ internal sealed class ExitPanel : Form
         this.readMode = readMode;
         this.change = change;
         this.request = request;
-        Text = "抖音·退出后彻底清理（预演）";
+        Text = "抖音 · 退出后核对（只读预演）";
         StartPosition = FormStartPosition.CenterParent;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
@@ -46,10 +46,10 @@ internal sealed class ExitPanel : Form
             body.Controls.Add(row);
         }
 
-        Explain("抖音可能真的退出，请先保存工作。本构建仅在你单击请求并最终确认后发送一次原生关窗请求，不结束残留进程。\r\n保存的选择只适用于预演，不授权今后实际清理。");
+        Explain("请在抖音内自行退出。见微只观察新一轮进程，不关窗、不结束残留。\r\n选择仅保存到见微的预演设置，不授权今后实际清理。");
         body.Controls.Add(state);
         Row(enable, pause, resume, revoke);
-        Explain("1. 请先完全退出抖音，再单击下方请求。系统会先检查是否为空基线，不接受旧实例。\r\n2. 等提示检查通过后，再自行启动抖音。等待期间可取消。\r\n3. 准备好退出时，再在关窗确认框中确认。已发出的关窗请求无法撤回。");
+        Explain("1. 开始观察时，若已有抖音组件，本轮直接停止。\r\n2. 等见微提示后再自行打开抖音。\r\n3. 等提示已记录窗口后，再从抖音退出。仅观察进程变化，不能推定是谁请求退出。");
         Row(start, cancel);
         report.Size = new Size(width, LogicalToDeviceUnits(86));
         body.Controls.Add(report);
@@ -57,7 +57,7 @@ internal sealed class ExitPanel : Form
 
         enable.Click += (_, _) =>
         {
-            if (MessageBox.Show(this, "是否保存选择并启用抖音退出预演？\r\n启用不会直接关窗。另行请求并确认后，抖音可能实际退出。此选择不授权今后实际清理。",
+            if (MessageBox.Show(this, "是否保存选择并启用抖音退出预演？\r\n不向抖音发送任何指令。此选择不授权今后实际清理。",
                 "确认启用预演", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
                 MessageBoxDefaultButton.Button2) == DialogResult.Yes && !closed)
                 SetMode("Enabled");
@@ -105,7 +105,7 @@ internal sealed class ExitPanel : Form
         if (!closed)
         {
             cancel.Enabled = false;
-            report.Text = "已请求取消。已发出的关窗请求无法撤回。";
+            report.Text = "已停止等待。未向抖音发送任何指令。";
         }
         source.Cancel();
     }
@@ -130,11 +130,11 @@ internal sealed class ExitPanel : Form
         }
         catch (OperationCanceledException)
         {
-            if (Current()) report.Text = "本次请求已取消。";
+            if (Current()) report.Text = "本次观察已取消。";
         }
         catch (Exception)
         {
-            if (Current()) report.Text = "本次请求失败，请自行核实抖音是否已退出。";
+            if (Current()) report.Text = "本次观察失败，未确认退出。";
         }
         finally
         {
