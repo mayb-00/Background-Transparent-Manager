@@ -47,7 +47,7 @@ def labels(raw: bytes) -> list[str]:
 def _literal(text):
     folded = unicodedata.normalize('NFKC', text)
     return not (_NON_LABEL.search(text) or _NON_LABEL.search(folded) or
-                any(token in folded for token in ('■', '◆', '已隐藏', ' · ')))
+                any(token in folded for token in ('٪', '■', '◆', '已隐藏', ' · ')))
 
 
 def contextual(raw: bytes) -> list[str]:

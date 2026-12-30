@@ -61,7 +61,7 @@ class ModuleTests(unittest.TestCase):
 
     def test_unsafe_fields(self):
         for text in ('', ' padded', 'a\nb', 'x\u202e', '50%', '%1!s!', 'x(%)', 'x (%) more',
-                     'x (%) (%)', '%s (%)', 'x ％', '{0}', '$1', '<tag>', 'ms-resource:Key',
+                     'x (%) (%)', '%s (%)', 'x ％', 'Size (٪)', 'Size ٪ (%)', '{0}', '$1', '<tag>', 'ms-resource:Key',
                      'a.example', 'file: path', 'a＠b', 'x／y'):
             with self.subTest(text=text):
                 self.assertEqual(contextual(resource(item('A.ModuleTitle', text), item('A_X.Header', 'OK'),
