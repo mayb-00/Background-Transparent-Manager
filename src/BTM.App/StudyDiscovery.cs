@@ -50,7 +50,23 @@ internal static class StudyDiscovery
 
     private static bool ScanNames(Func<string, bool> match, CancellationToken stop) => ScanEntries((name, _) => match(name), stop);
 
-    private static bool ScanEntries(Func<string, uint, bool> match, CancellationToken stop)
+    private static bool ScanEntries(Func<string, uint, bool> match, CancellationToken stop) =>
+        ScanEntries((name, id, _) => match(name, id), stop);
+
+    // Veto only. Include direct children of exited but still pinned parents even when
+    // the child image path could not be read. No descendant is ever added as a target.
+    internal static bool ExitConflict(IEnumerable<int> held, DeskPin[] remaining, OfflineProfile profile, CancellationToken stop)
+    {
+        var parents = held.Select(i => checked((uint)i)).ToHashSet();
+        var expected = remaining.ToDictionary(p => checked((uint)p.Id));
+        var names = profile.Images.Select(i => Path.GetFileName(i.File)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        names.Add("app_shell_updater.exe");
+        return ScanEntries((name, id, parent) => expected.Remove(id, out var pin)
+            ? parent != pin.Parent || !Path.GetFileName(pin.File).Equals(name, StringComparison.OrdinalIgnoreCase)
+            : parents.Contains(parent) || names.Contains(name), stop) || expected.Count != 0;
+    }
+
+    private static bool ScanEntries(Func<string, uint, uint, bool> match, CancellationToken stop)
     {
         using var snapshot = CreateToolhelp32Snapshot(2, 0);
         var entry = new Entry { Size = (uint)Marshal.SizeOf<Entry>() };
@@ -58,7 +74,7 @@ internal static class StudyDiscovery
         do
         {
             stop.ThrowIfCancellationRequested();
-            if (match(entry.File, entry.Id)) return true;
+            if (match(entry.File, entry.Id, entry.Parent)) return true;
         } while (Process32NextW(snapshot, ref entry));
         if (Marshal.GetLastPInvokeError() != 18) throw new IOException(); // ERROR_NO_MORE_FILES
         return false;

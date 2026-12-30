@@ -294,6 +294,10 @@ internal static partial class CatalogRuntime
                     lock (NativeDispatch)
                     {
                         Check();
+                        if (native && (StudyDiscovery.ExitConflict(held.Keys, now.Pins, profile, stop) ||
+                            Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000))
+                            throw new InvalidOperationException("检测到组件变化或核验超时。");
+                        stop.ThrowIfCancellationRequested();
                         dispatched++;
                         target.Kill(false);
                     }
