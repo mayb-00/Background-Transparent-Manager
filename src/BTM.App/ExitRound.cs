@@ -202,13 +202,20 @@ internal static partial class CatalogRuntime
                     Check();
                     if (clock.ElapsedMilliseconds >= 18000) return "原主进程未在时限内退出，可能已取消或转入托盘。未处理残留。";
                 }
-                long last = clock.ElapsedMilliseconds;
                 if (main.ExitCode != 0) return "原进程异常返回，未处理。";
                 report("原主进程已退出，退出码 0。正在复查残留。");
-                // Native teardown can still be closing subordinate processes when the
-                // primary handle signals. Keep the arrival veto active while they drain;
-                // a failed full scan remains terminal, never retry an unknown identity.
-                await Task.Delay(850, stop);
+                // Wait on the actual subordinate handles instead of reopening their
+                // modules mid-teardown. A failed identity scan still ends this round.
+                var auxiliaries = prior.Where(p => p.File != images[2].File && p.File != images[3].File)
+                    .Select(p => held[p.Id]).ToArray();
+                while (auxiliaries.Any(p => !p.HasExited))
+                {
+                    Check();
+                    if (clock.ElapsedMilliseconds >= 21000) return "仍有主程序或托盘组件，已保留。";
+                    await Task.Delay(200, stop);
+                }
+                long last = clock.ElapsedMilliseconds;
+                await Task.Delay(1200, stop);
                 Check();
                 DeskPin[]? stable = null;
                 long since = 0;
