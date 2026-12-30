@@ -8,6 +8,8 @@
 
 Windows `--entry` 也可在 `batch.json` 中同时省略 `version` 与 `image`，只给 `name`、`prefix` 和 `questions`。此时从已审入口文件读取固定四段 FileVersion 和 SHA-256（不代表签名或产品展示版本）。若安装根下四段数字目录里另有唯一同名程序，要求它的固定版本与目录相符、资源位于该目录内；保留入口及同名程序各自的版本与摘要，多个同名候选不自动择新。每阶段重新核对 `frozen.json` 中的 `identity`。仅说明静态材料对应的目录，不能证明哪个版本实际运行。仍需主控独立核对发行者、版本与用途，不以自动提取作为授权。
 
+公开 Windows 字符串材料可用 `tools.setting_resw.labels(raw)`，仅从预先审核的 `.resw` 中提取解析后的短文本，忽略类型引用。格式过滤不证明资源公开、可用或已脱敏。主控须复核来源、版本和内容。`tools.setting_shards.split(labels)` 将 1～2048 条唯一标签保序分为每片最多 256 条；调用者负责匿名化、洗牌、核对独立回执并还原片内索引。`resolve(labels, replies)` 接受每片一对零基整数或 `None`；全停、冲突与唯一一致候选分开，缺片或越界拒绝。只汇总选择，不核身份、不授权入库。
+
 独立皮肤包研究：`tools.setting_skin.layouts(raw)` 只接受主控预审的静止 ZIP 材料，在内存选取文件名含 setting 或 preference 的 XML；不落盘，不解释可执行内容。仅支持存储和 Deflate。64 MiB 包、8192 项、最多 32 个候选，每项解压声明不超过 2 MiB，合计 8 MiB。标准库先解析中央目录，这些限制不是不可信输入的内存沙箱。`control_ids(data)` 使用更小的布局解析预算，仅报告唯一的复选控件标识，不能用作显示标签、配置键、状态、授权或用户知识。没有可见文案时继续寻找独立依据。
 
 静态目录未命中时保留原始失败。若已有受审观察地图，可独立调用 `tools.setting_history.matched(raw, profile, entry_sha, file_version)`，用已核主映像小写摘要和客户端显示的 FileVersion 字符串核对已有档案。它按 `Review.cs` 的换行约定检查地图摘要，分开核对地图版本和受审映像版本，仅返回从入口沿 `open` 且 `observed` 到 `settings` 的最短页面 ID 路径。无路径或超过预算返回空；不推断悬停、其他页面名或历史以外的路线。主控另审路径、控件和适用性，按历史观察标注，不自动操作或当成本轮新发现。
