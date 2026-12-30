@@ -84,7 +84,8 @@ internal static partial class CatalogRuntime
     // Keep collection and final validation identical. Even a plain single-residual
     // profile needs its original parent evidence for a future generation-bound handoff.
     private static bool NeedsParent(OfflineProfile profile, ImageStamp image) =>
-        profile.Tree != null || profile.Pair != null || image.File == profile.Residual;
+        profile.Tree != null || profile.Pair != null || image.File == profile.Residual ||
+        profile.Id == "douyin" && profile.Images.Length == 4 && image == profile.Images[3];
 
     internal static DeskRow Inspect(OfflineProfile profile)
     {

@@ -25,6 +25,7 @@ internal sealed class CatalogDesk : Form
     private readonly Button reminder = new() { Text = "营销提醒（只读）…", Visible = false, AutoSize = true };
     private readonly Button preferences = new() { Text = "原生设置…", AutoSize = true };
     private readonly Button checklist = new() { Text = "任务清单", AutoSize = true };
+    private readonly Button rehearsal = new() { Text = "退出预演…", AutoSize = true, Visible = false };
     private readonly Button protect = new() { Text = "始终保留…", AutoSize = true };
     private readonly Button activity = new() { Text = "核对先存任务", AutoSize = true };
     private readonly Button continuous = new() { Text = "连续复查", AutoSize = true };
@@ -94,6 +95,12 @@ internal sealed class CatalogDesk : Form
         shellEntry.Click += (_, _) =>
         {
             if (!busy && Selected is { } row) ShellEntryReader.Show(this, row.Profile.Id);
+        };
+        commands.Controls.Add(rehearsal);
+        rehearsal.Click += (_, _) =>
+        {
+            if (!busy && !policyRunning && Selected is { Current: true, Profile.Id: "douyin" } row)
+                CatalogRuntime.Rehearse(this, row.Profile);
         };
         NativePreference.AddTo(commands);
         reminder.Click += (_, _) =>
@@ -356,6 +363,7 @@ internal sealed class CatalogDesk : Form
                 $"浏览：{row.Profile.Name} · 仅显示档案说明，列表不是实时状态。\n{row.Profile.Guide}";
             return;
         }
+        rehearsal.Visible = row is { Current: true, Profile.Id: "douyin" };
         reminder.Visible = row != null && NativePreference.HasReminder(row.Profile);
         shellEntry.Visible = row != null && ShellEntryReader.Product == row.Profile.Id;
         preferences.Enabled = checklist.Enabled = verify.Enabled = row != null;

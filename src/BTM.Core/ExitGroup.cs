@@ -1,0 +1,46 @@
+namespace BTM.Core;
+
+// Single observer, one review. Returned pins describe observations, not authority to act.
+public sealed class ExitGroup
+{
+    private readonly DeskPin[] children;
+    private bool spent;
+    public DeskPin Main { get; }
+
+    public ExitGroup(DeskPin[] baseline, DeskPin[] first, DeskPin[] second, string entry, string tray,
+        string guard, string widget, long boundaryUtcTicks)
+    {
+        string[] images = [entry, tray, guard, widget];
+        if (baseline is not { Length: 0 } || boundaryUtcTicks < 0 || images.Any(string.IsNullOrWhiteSpace) ||
+            images.Distinct(StringComparer.OrdinalIgnoreCase).Count() != images.Length ||
+            first is not { Length: >= 2 and <= 60 } || !SameGroup(first, second) ||
+            first.Any(p => p.Id <= 0 || p.Created <= boundaryUtcTicks || !images.Contains(p.File) ||
+                p.Window < 0 || (p.Window == 0) != (p.WindowThread == 0) ||
+                p.Window != 0 && p.File != entry && p.File != widget))
+            throw new InvalidDataException();
+
+        var visible = first.Where(p => p.File == entry && p.Window != 0).ToArray();
+        if (visible.Length != 1) throw new InvalidDataException();
+        Main = visible[0];
+        children = first.Where(p => p.File == guard || p.File == widget).ToArray();
+        if (children.DistinctBy(p => p.File).Count() != children.Length ||
+            children.Any(p => p.Parent != Main.Id || p.Created <= Main.Created || p.Window == Main.Window))
+            throw new InvalidDataException();
+    }
+
+    private static bool SameGroup(DeskPin[] first, DeskPin[] second) =>
+        second != null && second.Length == first.Length && first.All(p => p != null) &&
+        first.DistinctBy(p => p.Id).Count() == first.Length && first.ToHashSet().SetEquals(second);
+
+    public DeskPin[] Review(DeskPin postedMain, int heldExitCode, long elapsedMs, DeskPin[] firstRemaining,
+        DeskPin[] secondRemaining, long stableMs, bool revoked)
+    {
+        if (spent) throw new InvalidDataException();
+        spent = true;
+        if (revoked || postedMain != Main || heldExitCode != 0 || elapsedMs is < 0 or >= 30000 ||
+            stableMs < 5000 || stableMs > elapsedMs || firstRemaining == null || firstRemaining.Length > children.Length ||
+            !SameGroup(firstRemaining, secondRemaining) || firstRemaining.Any(p => !children.Contains(p)))
+            throw new InvalidDataException();
+        return [.. firstRemaining];
+    }
+}
