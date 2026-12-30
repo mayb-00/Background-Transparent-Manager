@@ -6,14 +6,17 @@ from . import setting_course as course, setting_inbox, setting_questions, settin
 from .setting_discovery import encode, label, sha
 
 
-def _prepare(raw, name, version, wish, prefix, nonce):
+def _prepare(raw, name, version, wish, prefix, nonce, mode=None):
+    course.check(mode is None or mode == 'module-v1')
     course.check(type(nonce) is str and re.fullmatch('[0-9a-f]{32}', nonce))
     course.check(len(label(name)) <= 80 and len(label(version)) <= 64)
     label(wish)
     label(prefix)
-    labels = setting_resw.labels(raw)
+    labels = setting_resw.labels(raw) if mode is None else setting_resw.contextual(raw)
     shards = setting_shards.split(labels)
     metadata = dict(name=name, version=version, wish=wish, prefix=prefix, nonce=nonce, digest=sha(raw))
+    if mode is not None:
+        metadata['mode'] = mode
     stamp = sha(encode([metadata, shards]))
     snapshots = []
     orders = []
@@ -49,10 +52,16 @@ def freeze(raw: bytes, name: str, version: str, wish: str, prefix: str, nonce: s
     return _prepare(raw, name, version, wish, prefix, nonce)[0]
 
 
+def freeze_modules(raw: bytes, name: str, version: str, wish: str, prefix: str, nonce: str) -> dict:
+    return _prepare(raw, name, version, wish, prefix, nonce, 'module-v1')[0]
+
+
 def review(raw: bytes, frozen: dict, receipts: Path) -> dict:
-    course.fields(frozen, 'name version wish prefix nonce digest jobs orders hidden')
+    course.check(type(frozen) is dict)
+    extra = ' mode' if 'mode' in frozen else ''
+    course.fields(frozen, 'name version wish prefix nonce digest jobs orders hidden' + extra)
     expected, labels, snapshots = _prepare(raw, frozen['name'], frozen['version'], frozen['wish'],
-                                           frozen['prefix'], frozen['nonce'])
+                                           frozen['prefix'], frozen['nonce'], frozen.get('mode'))
     # Equality rejects tuples; canonical bytes also distinguish bool/int/float.
     course.check(expected == frozen and encode(expected) == encode(frozen))
     pairs = setting_inbox.collect(receipts, expected['prefix'], snapshots)

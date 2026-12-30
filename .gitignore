@@ -73,6 +73,7 @@
 !/tests/test_setting_shard_course.py
 !/tests/test_setting_shards.py
 !/tests/test_setting_resw.py
+!/tests/test_setting_modules.py
 !/tests/test_setting_skin.py
 !/tests/test_setting_history.py
 !/tools/setting_proposals.py

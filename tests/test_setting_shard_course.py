@@ -166,6 +166,22 @@ class ShardCourseTests(unittest.TestCase):
         deliver(self.folder, frozen['jobs'], {4: pick, 5: pick})
         self.reject(raw, frozen)
 
+    def test_module_identity_is_bound_even_with_same_input(self):
+        raw = ('<root><data name="A.ModuleTitle"><value>View</value></data>'
+               '<data name="A_X.Header"><value>Opacity (%)</value></data>'
+               '<data name="B.Title"><value>View · Opacity</value></data>'
+               '<data name="A_Y.Header"><value>Opacity</value></data></root>').encode()
+        frozen = course.freeze_modules(raw, **PARAMS)
+        self.assertEqual(frozen['mode'], 'module-v1')
+        rows = question(frozen['jobs'][0])['choices']
+        pick, = [row['index'] for row in rows if row['label'] == 'View · Opacity (%)']
+        deliver(self.folder, frozen['jobs'], {0: pick, 1: pick})
+        self.assertEqual(course.review(raw, frozen, self.folder)['label'], 'View · Opacity (%)')
+        self.reject(raw, course.freeze(raw, **PARAMS))
+        self.reject(raw, dict(frozen, mode='other'))
+        del frozen['mode']
+        self.reject(raw, frozen)
+
     def test_hidden_pick(self):
         raw = RAW.replace(LABELS[0].encode(), '已隐藏，不可选择'.encode())
         try:
