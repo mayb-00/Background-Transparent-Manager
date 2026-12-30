@@ -22,7 +22,7 @@ internal sealed class ExitPolicyDialog : Form
         var profile = CatalogRuntime.ExitRound.Profile();
         store = new(CatalogKeep.Binding(profile));
         shown = store.Read();
-        Text = "抖音 · 退出后彻底清理（实验）";
+        Text = "抖音 · 从本面板退出后核对无窗残留（实验）";
         StartPosition = FormStartPosition.CenterParent;
         AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false;
@@ -76,13 +76,13 @@ internal sealed class ExitPolicyDialog : Form
             enable.Enabled = pause.Enabled = revoke.Enabled = launch.Enabled = exit.Enabled = false;
             return;
         }
-        state.Text = shown.Mode switch { ExitMode.Enabled => "策略已启用", ExitMode.Paused => "已暂停", _ => "未启用" };
+        state.Text = shown.Mode switch { ExitMode.Enabled => "仅从本面板启动和退出时自动收尾", ExitMode.Paused => "已暂停", _ => "未启用" };
         enable.Enabled = !closing && active == null && shown.Mode == ExitMode.Off;
         pause.Text = shown.Mode == ExitMode.Paused ? "恢复" : "暂停";
         pause.Enabled = !closing && (shown.Mode == ExitMode.Enabled || shown.Mode == ExitMode.Paused && active == null);
         revoke.Enabled = !closing && shown.Mode != ExitMode.Off;
         launch.Enabled = !closing && active == null && shown.Mode == ExitMode.Enabled;
-        exit.Enabled = !closing && active != null && shown.Mode == ExitMode.Enabled;
+        exit.Enabled = !closing && active?.CanRequest == true && shown.Mode == ExitMode.Enabled;
     }
 
     private void Change(ExitMode mode, bool confirm = false)
@@ -106,15 +106,25 @@ internal sealed class ExitPolicyDialog : Form
         history.Clear();
         try
         {
-            var progress = new Progress<string>(text => { if (!IsDisposed) Note(text); });
-            var round = new CatalogRuntime.ExitRound(shown, store.Read, ((IProgress<string>)progress).Report, cts.Token);
+            CatalogRuntime.ExitRound? current = null;
+            var progress = new Progress<string>(text =>
+            {
+                if (IsDisposed || active != current || text == current?.Receipt) return;
+                Note(text);
+                UpdateMode();
+            });
+            var round = current = new CatalogRuntime.ExitRound(shown, store.Read, ((IProgress<string>)progress).Report, cts.Token);
             active = round; UpdateMode();
             string result = await Task.Run(round.Run);
             if (!IsDisposed) Note(result);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
-            if (!IsDisposed) Note(e is OperationCanceledException ? "本轮已停止。" : "本轮未完成，未确认最终状态。不会重试。 ");
+            if (!IsDisposed)
+            {
+                if (active != null) Note(active.Receipt);
+                Note(e is OperationCanceledException ? "本轮已停止。" : "本轮未完成，未确认最终状态。不会重试。");
+            }
         }
         finally
         {

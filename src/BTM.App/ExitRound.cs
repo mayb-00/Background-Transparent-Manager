@@ -59,6 +59,8 @@ internal static partial class CatalogRuntime
             keep = CatalogKeep.Read(profile);
         }
 
+        internal bool CanRequest { get { lock (gate) return ready && !requested && !ended; } }
+        internal string Receipt => $"中断时：关窗入队 {(posted ? "是" : "否")}，收尾调用 {dispatched} 项，确认退出 {confirmed} 项，最终状态未核实。";
         internal bool RequestExit() => RequestFrom(0);
 
         internal bool RequestFrom(nint panel)
@@ -230,7 +232,10 @@ internal static partial class CatalogRuntime
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
-                report($"中断时：关窗入队 {(posted ? "是" : "否")}，收尾调用 {dispatched} 项，确认退出 {confirmed} 项，最终状态未核实。");
+                if (e is InvalidOperationException && e.Message is "出现同名新实例或更新进程。" or "采样间隔过长。" or
+                    "程序文件发生变化。" or "保护状态发生变化。" or "策略或保护已变化" or "进程采样异常。" or "目录监测失败。")
+                    report(e.Message);
+                report(Receipt);
                 throw;
             }
             finally { Cancel(); sentinel?.Dispose(); foreach (var p in held.Values) p.Dispose(); }
