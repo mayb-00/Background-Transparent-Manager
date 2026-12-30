@@ -48,7 +48,7 @@ internal sealed class ExitPolicyDialog : Form
         launch.Click += async (_, _) => await StartRound();
         exit.Click += (_, _) =>
         {
-            if (active?.RequestExit() == true) { exit.Enabled = false; Note("已选择退出，正在核验原窗口。"); }
+            if (active?.RequestFrom(Handle) == true) { exit.Enabled = false; Note("已选择退出，正在核验原窗口。"); }
             else Note("尚未准备好，未发送退出请求。");
         };
         FormClosing += (_, e) =>

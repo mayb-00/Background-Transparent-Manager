@@ -21,6 +21,10 @@ internal static partial class CatalogRuntime
         private readonly Lock gate = new();
         private bool ended, ready, requested;
         private long requestedAt;
+        private nint requestingPanel;
+        private int dispatched, confirmed;
+        private bool posted;
+        [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
         private int started;
         private string root = "";
         private ExitSentinel? sentinel;
@@ -55,11 +59,15 @@ internal static partial class CatalogRuntime
             keep = CatalogKeep.Read(profile);
         }
 
-        internal bool RequestExit()
+        internal bool RequestExit() => RequestFrom(0);
+
+        internal bool RequestFrom(nint panel)
         {
             lock (gate)
             {
                 if (ended || requested || !ready) return false;
+                if (panel != 0 && (panel != GetForegroundWindow() || WindowOwner(panel, out _) != Environment.ProcessId)) return false;
+                requestingPanel = panel;
                 requestedAt = Environment.TickCount64;
                 return requested = true;
             }
@@ -174,7 +182,12 @@ internal static partial class CatalogRuntime
                     Check();
                     if (Environment.TickCount64 - requestedAt >= 5000 || !MainWindow(main, group.Main))
                         return "原窗口或请求时限不符，未发送。";
-                    if (!PostMessage((nint)group.Main.Window, 0x0010, 0, 0)) return "关窗请求未入队。";
+                    Check();
+                    var expected = requestingPanel == 0 ? (nint)group.Main.Window : requestingPanel;
+                    if (GetForegroundWindow() != expected || Environment.TickCount64 - requestedAt >= 5000)
+                        return "前台或请求有效期已变化，未发送。";
+                    posted = PostMessage((nint)group.Main.Window, 0x0010, 0, 0);
+                    if (!posted) return "关窗请求未入队。";
                 }
                 report("关窗请求已入队，等待原应用处理。");
                 var clock = Stopwatch.StartNew();
@@ -213,6 +226,11 @@ internal static partial class CatalogRuntime
                     await Task.Delay(600, stop);
                 }
                 return "未能确认稳定残留。";
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                report($"中断时：关窗入队 {(posted ? "是" : "否")}，收尾调用 {dispatched} 项，确认退出 {confirmed} 项，最终状态未核实。");
+                throw;
             }
             finally { Cancel(); sentinel?.Dispose(); foreach (var p in held.Values) p.Dispose(); }
         }
@@ -254,11 +272,13 @@ internal static partial class CatalogRuntime
                     if (Pin(target, path, image, true) != pin || !HasOnlyExpectedWindows(pin.Id, (nint)pin.Window) ||
                         Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000)
                         return "最终身份、窗口或时限不符，已停止。";
+                    dispatched++;
                     target.Kill(false);
                 }
                 report("系统已接受单项请求，正在等待原实例退出。");
                 await target.WaitForExitAsync(stop).WaitAsync(TimeSpan.FromSeconds(4), stop);
                 review.Confirm(pin, target.HasExited);
+                confirmed++;
                 report("已核实原组件退出。");
             }
             var final = Scan();
