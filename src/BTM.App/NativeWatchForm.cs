@@ -183,7 +183,7 @@ internal sealed class NativeWatchForm : Form
     {
         var previous = active;
         active = null;
-        previous?.Cancel();
+        lock (CatalogRuntime.ExitRound.NativeDispatch) previous?.Cancel();
     }
 
     protected override void Dispose(bool disposing)

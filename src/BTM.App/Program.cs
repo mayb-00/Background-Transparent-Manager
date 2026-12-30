@@ -13,7 +13,7 @@ internal static class Program
         if (args is ["--native-watch"])
         {
             ApplicationConfiguration.Initialize();
-            using var panel = new Mutex(false, @"Local\BTM.NativeWatch", out bool first);
+            using var panel = new Mutex(false, @"Global\BTM.NativeWatch", out bool first);
             if (!first) { MessageBox.Show("后台核对已打开，请查看托盘。", "见微"); return 2; }
             try
             {

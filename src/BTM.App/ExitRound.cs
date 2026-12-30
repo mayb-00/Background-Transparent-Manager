@@ -18,6 +18,7 @@ internal static partial class CatalogRuntime
         private readonly KeepMark keep;
         private readonly CancellationToken stop;
         private readonly Dictionary<int, Process> held = [];
+        internal static readonly Lock NativeDispatch = new();
         private readonly Lock gate = new();
         private bool ended, ready, requested;
         private long requestedAt;
@@ -290,9 +291,12 @@ internal static partial class CatalogRuntime
                         Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000)
                         return "最终身份、窗口或时限不符，已停止。";
                     if (native) sentinel!.CheckNow();
-                    Check();
-                    dispatched++;
-                    target.Kill(false);
+                    lock (NativeDispatch)
+                    {
+                        Check();
+                        dispatched++;
+                        target.Kill(false);
+                    }
                 }
                 report("系统已接受单项请求，正在等待原实例退出。");
                 await target.WaitForExitAsync(stop).WaitAsync(TimeSpan.FromSeconds(4), stop);
