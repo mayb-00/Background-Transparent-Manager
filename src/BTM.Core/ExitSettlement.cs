@@ -15,6 +15,12 @@ public sealed class ExitSettlement
     public bool ActionAuthorized => false;
 
     public ExitSettlement(ExitChoice enabled, DeskPin[] reviewed, long startedMs)
+        : this(null, enabled, reviewed, startedMs) { }
+
+    public ExitSettlement(ExitChoice enabled, DeskPin[] reviewed, long startedMs, ExitGroup group)
+        : this(group ?? throw new InvalidDataException(), enabled, reviewed, startedMs) { }
+
+    private ExitSettlement(ExitGroup? group, ExitChoice enabled, DeskPin[] reviewed, long startedMs)
     {
         if (enabled is not { Mode: ExitMode.Enabled } || startedMs < 0 || reviewed is not { Length: <= 2 })
             throw new InvalidDataException();
@@ -26,7 +32,9 @@ public sealed class ExitSettlement
             if (pin is not { Id: > 0, Created: > 0, Parent: > 0, Window: >= 0 } || pin.Id == pin.Parent ||
                 string.IsNullOrWhiteSpace(pin.File) || (pin.Window == 0) != (pin.WindowThread == 0))
                 throw new InvalidDataException();
-        if (this.reviewed is [var a, var b] && (a.Parent != b.Parent || a.Id == b.Id ||
+        if (group != null && !group.MatchesDeparture(this.reviewed))
+            throw new InvalidDataException();
+        if (this.reviewed is [var a, var b] && ((group == null && a.Parent != b.Parent) || a.Id == b.Id ||
             string.Equals(a.File, b.File, StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException();
     }

@@ -5,12 +5,16 @@ public sealed class ExitGroup
 {
     private readonly DeskPin[] children;
     private bool spent;
+    private DeskPin[]? departure;
     public DeskPin Main { get; }
 
     // No assertion about launch time. Both observations must contain a live visible primary
     // and any cleanup candidates must still be newer, direct children of that primary.
     public static ExitGroup Attach(DeskPin[] first, DeskPin[] second, string entry, string tray, string guard, string widget) =>
         new(first, second, entry, tray, guard, widget, 0);
+
+    public static ExitGroup AttachWidget(DeskPin[] first, DeskPin[] second, string entry, string tray, string guard, string widget) =>
+        new(first, second, entry, tray, guard, widget, 0, allowTrayWidget: true);
 
     public ExitGroup(DeskPin[] baseline, DeskPin[] first, DeskPin[] second, string entry, string tray,
         string guard, string widget, long boundaryUtcTicks)
@@ -20,7 +24,7 @@ public sealed class ExitGroup
     }
 
     private ExitGroup(DeskPin[] first, DeskPin[] second, string entry, string tray,
-        string guard, string widget, long boundaryUtcTicks)
+        string guard, string widget, long boundaryUtcTicks, bool allowTrayWidget = false)
     {
         string[] images = [entry, tray, guard, widget];
         if (boundaryUtcTicks < 0 || images.Any(string.IsNullOrWhiteSpace) ||
@@ -36,8 +40,17 @@ public sealed class ExitGroup
         Main = visible[0];
         children = first.Where(p => p.File == guard || p.File == widget).ToArray();
         if (children.DistinctBy(p => p.File).Count() != children.Length ||
-            children.Any(p => p.Parent != Main.Id || p.Created <= Main.Created || p.Window == Main.Window || p.WindowThread == Main.WindowThread))
+            children.Any(p => p.Created <= Main.Created || p.Window == Main.Window || p.WindowThread == Main.WindowThread))
             throw new InvalidDataException();
+
+        foreach (var child in children)
+        {
+            if (child.Parent == Main.Id) continue;
+            if (!allowTrayWidget || child.File != widget ||
+                first.Where(p => p.File == tray && p.Parent == Main.Id).ToArray() is not [var bridge] ||
+                child.Parent != bridge.Id || bridge.Created <= Main.Created || child.Created <= bridge.Created)
+                throw new InvalidDataException();
+        }
     }
 
     private static bool SameGroup(DeskPin[] first, DeskPin[] second) =>
@@ -62,9 +75,14 @@ public sealed class ExitGroup
         if (spent) throw new InvalidDataException();
         spent = true;
         if (heldExitCode != 0 || elapsedMs is < 0 or >= 30000 ||
-            stableMs < 5000 || stableMs > elapsedMs || firstRemaining == null || firstRemaining.Length > children.Length ||
-            !SameGroup(firstRemaining, secondRemaining) || firstRemaining.Any(p => !children.Contains(p)))
+            stableMs < 5000 || stableMs > elapsedMs || firstRemaining == null || firstRemaining.Length > children.Length)
             throw new InvalidDataException();
-        return [.. firstRemaining];
+        DeskPin[] snapshot = [.. firstRemaining];
+        if (!SameGroup(snapshot, secondRemaining) || snapshot.Any(p => !children.Contains(p)))
+            throw new InvalidDataException();
+        departure = snapshot;
+        return [.. snapshot];
     }
+
+    internal bool MatchesDeparture(DeskPin[] reviewed) => departure != null && SameGroup(departure, reviewed);
 }
