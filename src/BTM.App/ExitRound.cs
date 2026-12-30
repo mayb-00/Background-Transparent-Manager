@@ -23,6 +23,15 @@ internal static partial class CatalogRuntime
         private long requestedAt;
         private int started;
         private string root = "";
+        private ExitSentinel? sentinel;
+
+        private static Mutex ActionLease()
+        {
+            var lease = new Mutex(false, CatalogKeep.Lease, out bool first);
+            if (first) return lease;
+            lease.Dispose();
+            throw new InvalidOperationException("其他适配操作正在进行");
+        }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
         private static extern int GetClassNameW(nint window, StringBuilder name, int size);
@@ -62,6 +71,7 @@ internal static partial class CatalogRuntime
         {
             stop.ThrowIfCancellationRequested();
             lock (gate) if (ended) throw new OperationCanceledException();
+            sentinel?.Check();
             if (!choice.Continues(read()) || !CatalogKeep.Read(profile).StillUnblocked(keep))
                 throw new InvalidOperationException("策略或保护已变化");
         }
@@ -79,7 +89,11 @@ internal static partial class CatalogRuntime
 
         private void Hold(DeskPin pin)
         {
-            if (held.ContainsKey(pin.Id)) return;
+            if (held.TryGetValue(pin.Id, out var prior))
+            {
+                if (prior.HasExited || prior.StartTime.ToUniversalTime().Ticks != pin.Created) throw new InvalidDataException();
+                return;
+            }
             var process = Process.GetProcessById(pin.Id);
             held.Add(pin.Id, process);
             _ = process.SafeHandle;
@@ -105,7 +119,7 @@ internal static partial class CatalogRuntime
         internal async Task<string> Run()
         {
             if (Interlocked.Exchange(ref started, 1) != 0) throw new InvalidOperationException();
-            using var lease = new Mutex(false, CatalogKeep.Lease, out bool exclusive);
+            using var lease = new Mutex(false, @"Global\BTM.ExitRound", out bool exclusive);
             if (!exclusive) return "已有其他适配操作，本轮不启动。";
             try
             {
@@ -115,6 +129,7 @@ internal static partial class CatalogRuntime
                 var path = Path.Combine(root, images[0].File);
                 Process main;
                 long boundary;
+                using (var action = ActionLease())
                 using (var file = File.OpenRead(path))
                 {
                     if (Scan().Pins.Length != 0) return "启动前出现新组件，已取消。";
@@ -131,6 +146,7 @@ internal static partial class CatalogRuntime
                 report("已启动，正在核验新实例。");
                 await Task.Delay(8000, stop);
                 var first = Scan();
+                sentinel = new ExitSentinel(root, profile, first.Pins);
                 foreach (var pin in first.Pins) Hold(pin);
                 await Task.Delay(1000, stop);
                 var second = Scan();
@@ -148,9 +164,11 @@ internal static partial class CatalogRuntime
                     lock (gate) if (requested) break;
                     await Task.Delay(500, stop);
                 }
+                foreach (var image in images) Verify(root, image);
                 var current = Scan();
                 if (!first.Pins.ToHashSet().SetEquals(current.Pins) || held.Values.Any(p => p.HasExited))
                     return "使用期间实例变化，不发送关窗请求。";
+                using (var action = ActionLease())
                 lock (gate)
                 {
                     Check();
@@ -196,7 +214,7 @@ internal static partial class CatalogRuntime
                 }
                 return "未能确认稳定残留。";
             }
-            finally { Cancel(); foreach (var p in held.Values) p.Dispose(); }
+            finally { Cancel(); sentinel?.Dispose(); foreach (var p in held.Values) p.Dispose(); }
         }
 
         private async Task<string> Settle(DeskPin[] reviewed)
@@ -206,22 +224,33 @@ internal static partial class CatalogRuntime
             var review = new ExitSettlement(choice, reviewed, start);
             foreach (var pin in reviewed)
             {
+                if (pin.Window != 0) return "挂件窗口角色尚未核实，未结束。";
                 var target = held[pin.Id];
+                var io = ProcessIo.Read(target.SafeHandle) ?? throw new InvalidDataException();
+                foreach (var stamp in profile.Images) Verify(root, stamp);
                 var image = profile.Images.Single(i => i.File == pin.File);
                 var path = Path.Combine(root, pin.File);
                 using var file = File.OpenRead(path);
                 Verify(root, image);
                 if (StudyLibrary.Load(true).Any(pair => pair.Rule.Components.Any(c =>
                     Path.GetFileName(c.File).Equals(Path.GetFileName(path), Eq)))) return "可能与其他规则共享，已保留。";
-                CheckIndependent(target);
+                async Task Independent()
+                {
+                    using var snapshot = Process.GetProcessById(pin.Id);
+                    await Task.Run(() => CheckIndependent(snapshot), stop).WaitAsync(TimeSpan.FromSeconds(3), stop);
+                }
+                await Independent();
                 AudioActivity.RequireNoActiveAudio(Scan());
-                CheckIndependent(target);
+                await Task.Delay(1100, stop);
+                await Independent();
                 long before = Environment.TickCount64;
                 var now = Scan();
                 if (review.Next(read(), now.Pins, Environment.TickCount64) != pin) throw new InvalidDataException();
+                using (var action = ActionLease())
                 lock (gate)
                 {
                     Check();
+                    if (ProcessIo.Read(target.SafeHandle) != io) return "组件仍有读写，保留。";
                     if (Pin(target, path, image, true) != pin || !HasOnlyExpectedWindows(pin.Id, (nint)pin.Window) ||
                         Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000)
                         return "最终身份、窗口或时限不符，已停止。";
@@ -232,6 +261,9 @@ internal static partial class CatalogRuntime
                 review.Confirm(pin, target.HasExited);
                 report("已核实原组件退出。");
             }
+            var final = Scan();
+            if (review.Next(read(), final.Pins, Environment.TickCount64) != null) throw new InvalidDataException();
+            sentinel?.Dispose(); sentinel = null;
             var watch = Stopwatch.StartNew();
             var follow = new ExitReadback(reviewed);
             while (true)

@@ -24,7 +24,7 @@ public sealed class ExitGroup
         Main = visible[0];
         children = first.Where(p => p.File == guard || p.File == widget).ToArray();
         if (children.DistinctBy(p => p.File).Count() != children.Length ||
-            children.Any(p => p.Parent != Main.Id || p.Created <= Main.Created || p.Window == Main.Window))
+            children.Any(p => p.Parent != Main.Id || p.Created <= Main.Created || p.Window == Main.Window || p.WindowThread == Main.WindowThread))
             throw new InvalidDataException();
     }
 

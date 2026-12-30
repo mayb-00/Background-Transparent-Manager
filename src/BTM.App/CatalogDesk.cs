@@ -101,7 +101,7 @@ internal sealed class CatalogDesk : Form
         settlement.Click += (_, _) =>
         {
             if (busy || policyRunning || Selected is not { Profile.Id: "douyin" }) return;
-            using var panelLease = new Mutex(false, @"Local\BTM.ExitPolicyPanel", out bool first);
+            using var panelLease = new Mutex(false, @"Global\BTM.ExitPolicyPanel", out bool first);
             if (!first) { status.Text = "已有退出策略面板。"; return; }
             try
             {

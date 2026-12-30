@@ -14,7 +14,8 @@ internal sealed class ExitPolicyDialog : Form
     private readonly Button revoke = new() { Text = "撤销", AutoSize = true };
     private readonly Button launch = new() { Text = "启动抖音", AutoSize = true };
     private readonly Button exit = new() { Text = "退出抖音", AutoSize = true };
-    private bool closing;
+    private bool closing, unknown;
+    private CancellationTokenSource? cancellation;
 
     internal ExitPolicyDialog()
     {
@@ -38,7 +39,7 @@ internal sealed class ExitPolicyDialog : Form
         Controls.Add(body);
         enable.Click += (_, _) =>
         {
-            if (MessageBox.Show(this, "仅限抖音 " + profile.Version + "。保存后，每次从此处启动并选择退出，若主程序正常退出，见微会自动核对并结束本轮专属守护和挂件，包括可见挂件。强制结束可能中断后台工作。此操作不会更改抖音设置。是否启用？",
+            if (MessageBox.Show(this, "仅限抖音 " + profile.Version + "。保存后，每次从此处启动并选择退出，若主程序正常退出，见微会自动核对并结束本轮已核验的无窗专属守护和挂件。可见挂件尚未支持。强制结束可能中断后台工作。此操作不会更改抖音设置。是否启用？",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                 Change(ExitMode.Enabled, true);
         };
@@ -52,16 +53,29 @@ internal sealed class ExitPolicyDialog : Form
         };
         FormClosing += (_, e) =>
         {
-            active?.Cancel();
+            StopRound();
             if (active != null && e.CloseReason == CloseReason.UserClosing) { closing = true; e.Cancel = true; UpdateMode(); }
         };
         UpdateMode();
+    }
+
+    private void StopRound()
+    {
+        active?.Cancel();
+        cancellation?.Cancel();
+        if (active != null) Note("正在停止本轮，已发出的请求无法撤回。");
     }
 
     private void Note(string message) => history.AppendText(message + Environment.NewLine);
 
     private void UpdateMode()
     {
+        if (unknown)
+        {
+            state.Text = "策略状态未确认";
+            enable.Enabled = pause.Enabled = revoke.Enabled = launch.Enabled = exit.Enabled = false;
+            return;
+        }
         state.Text = shown.Mode switch { ExitMode.Enabled => "策略已启用", ExitMode.Paused => "已暂停", _ => "未启用" };
         enable.Enabled = !closing && active == null && shown.Mode == ExitMode.Off;
         pause.Text = shown.Mode == ExitMode.Paused ? "恢复" : "暂停";
@@ -73,10 +87,11 @@ internal sealed class ExitPolicyDialog : Form
 
     private void Change(ExitMode mode, bool confirm = false)
     {
-        active?.Cancel();
+        StopRound();
         try { shown = store.Change(shown, mode, confirm); UpdateMode(); }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
+            unknown = true;
             Note("策略写入或回读失败，状态未确认。请重新打开面板核对。");
             state.Text = "策略状态未确认";
             enable.Enabled = pause.Enabled = revoke.Enabled = launch.Enabled = exit.Enabled = false;
@@ -85,12 +100,14 @@ internal sealed class ExitPolicyDialog : Form
 
     private async Task StartRound()
     {
-        if (active != null || closing || shown.Mode != ExitMode.Enabled) return;
+        if (active != null || closing || unknown || shown.Mode != ExitMode.Enabled) return;
+        using var cts = new CancellationTokenSource();
+        cancellation = cts;
         history.Clear();
         try
         {
             var progress = new Progress<string>(text => { if (!IsDisposed) Note(text); });
-            var round = new CatalogRuntime.ExitRound(shown, store.Read, ((IProgress<string>)progress).Report, CancellationToken.None);
+            var round = new CatalogRuntime.ExitRound(shown, store.Read, ((IProgress<string>)progress).Report, cts.Token);
             active = round; UpdateMode();
             string result = await Task.Run(round.Run);
             if (!IsDisposed) Note(result);
@@ -101,7 +118,7 @@ internal sealed class ExitPolicyDialog : Form
         }
         finally
         {
-            active = null;
+            active = null; cancellation = null;
             if (!IsDisposed) { UpdateMode(); if (closing) Close(); }
         }
     }
