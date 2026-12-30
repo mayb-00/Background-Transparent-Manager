@@ -1,5 +1,7 @@
 import io
 import stat
+import struct
+import zlib
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -10,12 +12,21 @@ from tools.setting_skin import layouts, control_ids, setting_discovery
 MIB = 1024 * 1024
 
 
-def package(entries):
+def package(entries, compression=zipfile.ZIP_DEFLATED):
     stream = io.BytesIO()
-    with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as archive:
+    with zipfile.ZipFile(stream, 'w', compression) as archive:
         for name, data in entries:
             archive.writestr(name, data)
     return stream.getvalue()
+
+
+def rewrite_metadata(raw, *, crc=None, packed=None, size=None):
+    raw = bytearray(raw)
+    for offset in (14, raw.index(b'PK\x01\x02') + 16):
+        for index, value in enumerate((crc, packed, size)):
+            if value is not None:
+                struct.pack_into('<I', raw, offset + 4 * index, value)
+    return bytes(raw)
 
 
 class SkinTests(unittest.TestCase):
@@ -81,6 +92,74 @@ class SkinTests(unittest.TestCase):
                 layouts(bytes(flagged))
         with self.assertRaises(ValueError):
             layouts(b'not a zip')
+
+    def test_all_local_flags_checked_before_open(self):
+        raw = package([('setting.xml', b'ok'), ('preferences.xml', b'bad')])
+        second = raw.index(b'PK\x03\x04', 4)
+        for flag in (1, 0x40, 0x2000):
+            flagged = bytearray(raw)
+            struct.pack_into('<H', flagged, second + 6, flag)
+            with self.subTest(flag=flag), patch.object(zipfile.ZipFile, 'open',
+                                                       side_effect=AssertionError):
+                with self.assertRaises(ValueError):
+                    layouts(bytes(flagged))
+
+    def test_zip64_local_sizes_and_streaming_placeholders(self):
+        class StreamingBuffer(io.BytesIO):
+            def seek(self, *args):
+                raise io.UnsupportedOperation
+
+        for stream in (io.BytesIO(), StreamingBuffer()):
+            with zipfile.ZipFile(stream, 'w', zipfile.ZIP_DEFLATED) as archive:
+                with archive.open('setting.xml', 'w', force_zip64=True) as member:
+                    member.write(b'ok')
+            raw = stream.getvalue()
+            self.assertEqual([('setting.xml', b'ok')], layouts(raw))
+            changed = bytearray(raw)
+            struct.pack_into('<Q', changed, 30 + len('setting.xml') + 4, 3)
+            with self.assertRaises(ValueError):
+                layouts(bytes(changed))
+
+    def test_clipped_output_with_matching_prefix_crc(self):
+        entries = [('setting.xml', b'ok' + b'x' * (2 * MIB - 2))]
+        for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raw = package(entries, method)
+            self.assertEqual(entries, layouts(raw))
+            for prefix in (b'', b'ok'):
+                forged = rewrite_metadata(raw, size=len(prefix), crc=zlib.crc32(prefix))
+                with self.subTest(method=method, prefix=prefix), self.assertRaises(ValueError):
+                    layouts(forged)
+
+    def test_deflate_requires_exact_stream(self):
+        raw = package([('setting.xml', b'ok')])
+        central = raw.index(b'PK\x01\x02')
+        packed, = struct.unpack_from('<I', raw, 18)
+        # Drop the final stream byte without losing any plaintext.
+        stream = zlib.decompressobj(-zlib.MAX_WBITS)
+        self.assertEqual(stream.decompress(raw[central - packed:central - 1]), b'ok')
+        self.assertFalse(stream.eof)
+        for length in (0, packed - 1):
+            with self.subTest(length=length), self.assertRaises(ValueError):
+                layouts(rewrite_metadata(raw, packed=length))
+        with self.assertRaises(ValueError):
+            layouts(rewrite_metadata(raw, size=3))
+        # A valid stream followed by junk inside the declared compressed span.
+        padded = bytearray(raw[:central] + b'!' + raw[central:])
+        struct.pack_into('<I', padded, len(padded) - 6, central + 1)
+        with self.assertRaises(ValueError):
+            layouts(rewrite_metadata(padded, packed=packed + 1))
+
+    def test_header_method_and_standard_zip_checks(self):
+        raw = package([('setting.xml', b'ok')])
+        for method in (zipfile.ZIP_STORED, 99):
+            changed = bytearray(raw)
+            struct.pack_into('<H', changed, 8, method)
+            with self.subTest(method=method), self.assertRaises(ValueError):
+                layouts(bytes(changed))
+        with self.assertRaises(ValueError):
+            layouts(rewrite_metadata(raw, crc=0))
+        with self.assertRaises(ValueError):
+            layouts(raw.replace(b'setting.xml', b'setting.bad', 1))
 
     def test_counts(self):
         entries = [(str(i), b'') for i in range(8192)]

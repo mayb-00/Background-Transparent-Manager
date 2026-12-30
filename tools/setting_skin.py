@@ -3,6 +3,7 @@ from collections import Counter
 import io
 import re
 import stat
+import struct
 import zipfile
 import zlib
 
@@ -50,6 +51,63 @@ def _candidates(archive):
     return selected
 
 
+_LOCAL_HEADER = struct.Struct('<4s2xHH4xIIIHH')
+
+
+def _zip64_sizes(extra):
+    # The local ZIP64 extra field must contain both sizes, in this order.
+    while len(extra) >= 4:
+        tag, length = struct.unpack_from('<HH', extra)
+        if length + 4 > len(extra):
+            break
+        if tag == 1 and length >= 16:
+            return struct.unpack_from('<QQ', extra, 4)
+        extra = extra[4 + length:]
+    raise ValueError('missing ZIP64 layout sizes')
+
+
+def _payload(raw, entry):
+    offset = entry.header_offset
+    if offset < 0 or offset + _LOCAL_HEADER.size > len(raw):
+        raise ValueError('missing layout header')
+    signature, flags, method, crc, packed, size, name_len, extra_len = (
+        _LOCAL_HEADER.unpack_from(raw, offset))
+    if flags & _ENCRYPTED:
+        raise ValueError('encrypted layout')
+    if (signature != b'PK\x03\x04' or method != entry.compress_type or
+            flags != entry.flag_bits):
+        raise ValueError('inconsistent layout header')
+    extra = offset + _LOCAL_HEADER.size + name_len
+    start = extra + extra_len
+    end = start + entry.compress_size
+    if end > len(raw):
+        raise ValueError('truncated layout')
+    if size == packed == 0xffffffff:
+        size, packed = _zip64_sizes(memoryview(raw)[extra:start])
+    # Streaming writers may leave zeroes for fields deferred to a descriptor.
+    for local, central in ((crc, entry.CRC), (size, entry.file_size),
+                           (packed, entry.compress_size)):
+        if local != central and not (flags & 0x08 and local == 0):
+            raise ValueError('inconsistent layout metadata')
+    if method == zipfile.ZIP_STORED and entry.compress_size != entry.file_size:
+        raise ValueError('invalid stored layout size')
+    return memoryview(raw)[start:end]
+
+
+def _check_deflate(payload, size):
+    # ZipExtFile clips output to file_size. Independently require exactly one
+    # complete raw stream, with at most one extra byte of output for detection.
+    stream = zlib.decompressobj(-zlib.MAX_WBITS)
+    remaining = size
+    for start in range(0, len(payload), 65536):
+        chunk = payload[start:start + 65536]
+        remaining -= len(stream.decompress(chunk, remaining + 1))
+        if remaining < 0 or stream.unconsumed_tail or stream.unused_data:
+            raise ValueError('invalid deflate layout length')
+    if not stream.eof or remaining:
+        raise ValueError('incomplete deflate layout')
+
+
 def layouts(raw: bytes) -> list[tuple[str, bytes]]:
     """Return original member names and opaque bytes in ZIP order, or raise ValueError."""
     if len(raw) > 64 * _MIB:
@@ -57,13 +115,12 @@ def layouts(raw: bytes) -> list[tuple[str, bytes]]:
     result = []
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
-            for entry in _candidates(archive):
-                # ZipFile.open checks encryption using the central directory.
-                # Also reject inconsistent encryption flags in the local header.
-                start = entry.header_offset + 6
-                if int.from_bytes(raw[start:start + 2], 'little') & _ENCRYPTED:
-                    raise ValueError('encrypted layout')
+            # Preflight every selected local header before opening any member.
+            selected = [(entry, _payload(raw, entry)) for entry in _candidates(archive)]
+            for entry, payload in selected:
                 with archive.open(entry) as member:
+                    if entry.compress_type == zipfile.ZIP_DEFLATED:
+                        _check_deflate(payload, entry.file_size)
                     data = member.read(entry.file_size + 1)
                 if len(data) != entry.file_size:
                     raise ValueError('invalid layout size')
