@@ -66,6 +66,8 @@
 !/tools/setting_locator.py
 !/tools/setting_pool.py
 !/tools/setting_history.py
+!/tools/setting_skin.py
+!/tests/test_setting_skin.py
 !/tests/test_setting_history.py
 !/tools/setting_proposals.py
 !/tools/setting_agenda.py

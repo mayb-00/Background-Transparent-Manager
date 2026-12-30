@@ -32,21 +32,29 @@ def stamp(value):
     return value
 
 
-def resource(raw):
-    """Parse only bounded UTF-8 layout bytes; ignore paths, names, actions and declared defaults."""
+def layout_nodes(raw):
+    """Parse one bounded UTF-8 resource. Only reviewed callers select fields."""
     require(type(raw) is bytes and 0 < len(raw) <= 262144 and pyexpat.version_info >= (2, 7, 2))
     text = raw.decode('utf-8-sig')
     require('\0' not in text and '<!DOCTYPE' not in text and '<!ENTITY' not in text)
     if text.startswith('<?xml'):
         declaration, end, text = text.partition('?>')
         require(end and ('encoding' not in declaration or re.search(r'''encoding\s*=\s*["']utf-8["']''', declaration, re.I)))
-    rows = []
     try:
         root = ET.fromstring(text)
     except ET.ParseError as error:
         raise ValueError('invalid layout') from error
-    for index, node in enumerate(root.iter()):
-        require(index < 4096)
+    nodes = []
+    for node in root.iter():
+        require(len(nodes) < 4096)
+        nodes.append(node)
+    return nodes
+
+
+def resource(raw):
+    """Parse only bounded UTF-8 layout bytes; ignore paths, names, actions and declared defaults."""
+    rows = []
+    for node in layout_nodes(raw):
         kind = node.tag.rsplit('}', 1)[-1].casefold()
         if kind not in ('checkbox', 'radiobutton', 'togglebutton', 'toggleswitch'):
             continue
