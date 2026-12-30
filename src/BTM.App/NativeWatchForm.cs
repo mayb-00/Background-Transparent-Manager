@@ -21,6 +21,8 @@ internal sealed class NativeWatchForm : Form
     private ExitChoice? choice;
     private Session? active;
     private bool quitting;
+    private Task worker = Task.CompletedTask;
+    private readonly Queue<string> events = new();
 
     internal NativeWatchForm(string binding, Func<ExitChoice, Func<ExitChoice>, Action<string>, CancellationToken, Task> watch)
     {
@@ -60,7 +62,14 @@ internal sealed class NativeWatchForm : Form
         revoke.Click += (_, _) => Apply(ExitMode.Off);
         refresh.Tick += (_, _) =>
         {
-            if (active?.TakeStatus() is string message) status.Text = message;
+            if (active?.TakeStatus() is string message)
+            {
+                events.Enqueue(message);
+                while (events.Count > 8) events.Dequeue();
+                status.Lines = events.ToArray();
+                status.SelectionStart = status.TextLength;
+                status.ScrollToCaret();
+            }
         };
         Shown += (_, _) =>
         {
@@ -114,6 +123,7 @@ internal sealed class NativeWatchForm : Form
             UpdateState();
             return;
         }
+        events.Clear();
         status.Text = choice.Mode == ExitMode.Enabled ? "正在查找符合条件的主窗口…" : "当前不跟踪抖音。";
         if (choice.Mode == ExitMode.Enabled) StartWatching(choice);
         UpdateState();
@@ -149,7 +159,14 @@ internal sealed class NativeWatchForm : Form
         string result = "跟踪已结束。";
         try
         {
-            await Task.Run(() => watch(initial, ReadCurrent, session.Report, token), token);
+            var prior = worker;
+            worker = Task.Run(async () =>
+            {
+                await prior.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                token.ThrowIfCancellationRequested();
+                await watch(initial, ReadCurrent, session.Report, token);
+            });
+            await worker;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

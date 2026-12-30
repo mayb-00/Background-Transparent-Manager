@@ -7,11 +7,23 @@ public sealed class ExitGroup
     private bool spent;
     public DeskPin Main { get; }
 
+    // No assertion about launch time. Both observations must contain a live visible primary
+    // and any cleanup candidates must still be newer, direct children of that primary.
+    public static ExitGroup Attach(DeskPin[] first, DeskPin[] second, string entry, string tray, string guard, string widget) =>
+        new(first, second, entry, tray, guard, widget, 0);
+
     public ExitGroup(DeskPin[] baseline, DeskPin[] first, DeskPin[] second, string entry, string tray,
+        string guard, string widget, long boundaryUtcTicks)
+        : this(first, second, entry, tray, guard, widget, boundaryUtcTicks)
+    {
+        if (baseline is not { Length: 0 }) throw new InvalidDataException();
+    }
+
+    private ExitGroup(DeskPin[] first, DeskPin[] second, string entry, string tray,
         string guard, string widget, long boundaryUtcTicks)
     {
         string[] images = [entry, tray, guard, widget];
-        if (baseline is not { Length: 0 } || boundaryUtcTicks < 0 || images.Any(string.IsNullOrWhiteSpace) ||
+        if (boundaryUtcTicks < 0 || images.Any(string.IsNullOrWhiteSpace) ||
             images.Distinct(StringComparer.OrdinalIgnoreCase).Count() != images.Length ||
             first is not { Length: >= 2 and <= 60 } || !SameGroup(first, second) ||
             first.Any(p => p.Id <= 0 || p.Created <= boundaryUtcTicks || !images.Contains(p.File) ||

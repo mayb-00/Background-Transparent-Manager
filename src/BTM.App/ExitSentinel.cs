@@ -45,7 +45,9 @@ internal sealed class ExitSentinel : IDisposable
 
     private void Reject(object sender, FileSystemEventArgs args) => Interlocked.CompareExchange(ref changed, 3, 0);
 
-    private void Poll()
+    private void Poll() { lock (members) PollCore(); }
+
+    private void PollCore()
     {
         long start = Environment.TickCount64;
         var all = Process.GetProcesses();
@@ -62,6 +64,13 @@ internal sealed class ExitSentinel : IDisposable
         finally { foreach (var p in all) p.Dispose(); }
         if (last != 0 && Environment.TickCount64 - last > 1500) throw new TimeoutException();
         Interlocked.Exchange(ref last, start);
+    }
+
+    internal void CheckNow()
+    {
+        Check();
+        lock (members) PollCore();
+        Check();
     }
 
     internal void Check()

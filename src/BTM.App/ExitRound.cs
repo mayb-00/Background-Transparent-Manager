@@ -9,7 +9,7 @@ namespace BTM.App;
 internal static partial class CatalogRuntime
 {
     // A private, verified catalog and one new launch. No incoming PID, path, raw command or CLI grant.
-    internal sealed class ExitRound
+    internal sealed partial class ExitRound
     {
         private readonly OfflineProfile profile;
         private readonly ExitChoice choice;
@@ -52,9 +52,13 @@ internal static partial class CatalogRuntime
         }
 
         internal ExitRound(ExitChoice choice, Func<ExitChoice> read, Action<string> report, CancellationToken stop)
+            : this(choice, read, report, stop, false) { }
+
+        private ExitRound(ExitChoice choice, Func<ExitChoice> read, Action<string> report, CancellationToken stop, bool native)
         {
             profile = Profile();
-            if (choice.Binding != CatalogKeep.Binding(profile) || !choice.Continues(read())) throw new InvalidOperationException();
+            this.native = native;
+            if (choice.Binding != (native ? NativeBinding(profile) : CatalogKeep.Binding(profile)) || !choice.Continues(read())) throw new InvalidOperationException();
             this.choice = choice; this.read = read; this.report = report; this.stop = stop;
             keep = CatalogKeep.Read(profile);
         }
@@ -285,6 +289,8 @@ internal static partial class CatalogRuntime
                     if (Pin(target, path, image, true) != pin || !HasOnlyExpectedWindows(pin.Id, (nint)pin.Window) ||
                         Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000)
                         return "最终身份、窗口或时限不符，已停止。";
+                    if (native) sentinel!.CheckNow();
+                    Check();
                     dispatched++;
                     target.Kill(false);
                 }
