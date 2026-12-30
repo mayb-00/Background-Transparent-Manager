@@ -63,7 +63,11 @@ internal static class ExitRehearsalTrial
                 // Keep a non-visible observer handle so an empty desktop is enumerable.
                 using var sentinel = new Form { ShowInTaskbar = false };
                 Check(sentinel.Handle != 0 && !sentinel.Visible, "observer handle");
-                foreach (var scene in Enum.GetValues<Scene>()) Trial(scene, name, desktop);
+                foreach (var scene in Enum.GetValues<Scene>())
+                {
+                    Trial(scene, name, desktop);
+                    Console.WriteLine($"verified={scene}");
+                }
                 return 0;
             }, 180);
         }
@@ -263,29 +267,33 @@ internal static class ExitRehearsalTrial
             int code = End(main, scene == Scene.Abnormal ? Abnormal : 0);
             if (scene == Scene.Natural) End(guard, 0);
             if (scene == Scene.Reopen) Open("again");
+            long lastStart = elapsed.ElapsedMilliseconds;
             var before = Scan(true);
             long start = elapsed.ElapsedMilliseconds;
             if (scene is Scene.Pause or Scene.Revoke)
                 stored = choice.Change(scene == Scene.Pause ? ExitMode.Paused : ExitMode.Off, false).Encode();
             if (scene == Scene.PauseResume)
                 stored = choice.Change(ExitMode.Paused, false).Change(ExitMode.Enabled, false).Encode();
-            long last = start;
-            while (elapsed.ElapsedMilliseconds - start < 5100)
+            DeskPin[] after;
+            long ms;
+            do
             {
                 Thread.Sleep(400);
-                Check(Scan().SequenceEqual(before) && elapsed.ElapsedMilliseconds - last <= 3000, "lost coverage");
-                last = elapsed.ElapsedMilliseconds;
-            }
-            var after = Scan();
-            long ms = elapsed.ElapsedMilliseconds;
+                long scanStart = elapsed.ElapsedMilliseconds;
+                after = Scan();
+                ms = elapsed.ElapsedMilliseconds;
+                Check(ms - lastStart <= 3000 && after.SequenceEqual(before), "lost coverage");
+                lastStart = scanStart;
+            } while (lastStart - start < 5100);
+            long stable = lastStart - start;
             bool blocked = scene is Scene.Pause or Scene.Revoke or Scene.PauseResume or Scene.Abnormal or Scene.Reopen;
             int expectedLive = scene switch { Scene.Reopen => 3, Scene.Widget => 2, Scene.Natural => 0, _ => 1 };
             Check(Active() == (scene is not (Scene.Pause or Scene.Revoke or Scene.PauseResume)) && before.Length == expectedLive &&
                 before.SequenceEqual(after), "review inputs");
-            Console.WriteLine($"reviewMs={ms} stableMs={ms - start} active={Active()} live={after.Length}");
+            Console.WriteLine($"reviewMs={ms} stableMs={stable} active={Active()} live={after.Length}");
             DeskPin[] reviewed;
-            try { reviewed = group.Review(group.Main, code, ms, before, after, ms - start, !Active()); }
-            catch (InvalidDataException) when (blocked && ms < 30000 && ms - start >= 5000)
+            try { reviewed = group.Review(group.Main, code, ms, before, after, stable, !Active()); }
+            catch (InvalidDataException) when (blocked && ms < 30000 && stable >= 5000)
             {
                 Check(!signals["guard"].WaitOne(0) && !guard.Held.HasExited, "blocked guard");
                 Console.WriteLine("review=rejected guardRequests=0");
