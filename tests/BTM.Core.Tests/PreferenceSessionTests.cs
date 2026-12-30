@@ -9,27 +9,31 @@ public class PreferenceSessionTests
     {
         public string App => app;
         public string Binding = new('A', 64);
-        public string Current = "exit";
+        public string Current = app == "ldplayer" ? "confirm" : "exit";
+        public Action? AfterStage;
+        public Action? BeforeDispatch;
         public int Writes;
         public bool FailAfterWrite;
         public byte[]? Raw;
         public (string Binding, string Value) Read() => (Binding, Current);
-        public void Set(string binding, string expected, string target)
+        public void Set(string binding, string expected, string target, Action enteringWrite)
         {
             Assert.NotNull(Raw);
             Assert.Equal(Binding, binding);
             Assert.Equal(Current, expected);
+            BeforeDispatch?.Invoke();
+            enteringWrite();
             Current = target;
             Writes++;
             if (FailAfterWrite) { FailAfterWrite = false; throw new IOException(); }
         }
         public byte[]? Pending() => Raw;
-        public void Stage(byte[] receipt) { Assert.Null(Raw); Raw = receipt; }
+        public void Stage(byte[] receipt) { Assert.Null(Raw); Raw = receipt; AfterStage?.Invoke(); }
         public void Complete(byte[] exact) { Assert.Equal(exact, Raw); Raw = null; }
     }
 
     [Theory]
-    [InlineData("ldplayer", "confirm")]
+    [InlineData("ldplayer", "exit")]
     [InlineData("douyin", "tray")]
     public void TrialRestoresDespiteObservationCancellation(string app, string next)
     {
@@ -43,7 +47,7 @@ public class PreferenceSessionTests
             Assert.True(changed.Pending!.Trial);
             stop.Cancel();
             token.ThrowIfCancellationRequested();
-        }, () => restoring = true, result => done = restoring && result.Current == "exit", stop.Token));
+        }, () => restoring = true, result => done = restoring && result.Current == (app == "ldplayer" ? "confirm" : "exit"), stop.Token));
         Assert.True(done);
         Assert.Null(port.Raw);
         Assert.Equal(2, port.Writes);
@@ -56,8 +60,9 @@ public class PreferenceSessionTests
         var session = new PreferenceSession(port);
         var view = session.Read();
         Assert.Throws<OperationCanceledException>(() => session.Save(view, new(true)));
-        port.Current = "confirm";
+        port.Current = "exit";
         Assert.Throws<InvalidOperationException>(() => session.Save(view, default));
+        Assert.Throws<InvalidOperationException>(() => session.Save(session.Read(), default));
         Assert.Null(port.Raw);
         Assert.Equal(0, port.Writes);
     }
@@ -85,8 +90,43 @@ public class PreferenceSessionTests
         var port = new Port { FailAfterWrite = true };
         var session = new PreferenceSession(port);
         Assert.Throws<IOException>(() => session.Experiment(session.Read(), (_, _) => Assert.Fail(), () => { }, _ => { }, default));
+        Assert.Equal("confirm", port.Current);
+        Assert.Null(port.Raw);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UserChangeBeforeDispatchIsNeverReverted(bool beforeRead)
+    {
+        var port = new Port();
+        if (beforeRead) port.AfterStage = () => port.Current = "exit";
+        else port.BeforeDispatch = () => { port.Current = "exit"; throw new InvalidDataException(); };
+        var s = new PreferenceSession(port);
+        Assert.Throws<InvalidDataException>(() => s.Experiment(s.Read(), (_, _) => Assert.Fail(), AssertNever, _ => Assert.Fail(), default));
+        static void AssertNever() => Assert.Fail();
+        Assert.Equal(0, port.Writes);
         Assert.Equal("exit", port.Current);
         Assert.Null(port.Raw);
+    }
+
+    [Theory]
+    [InlineData("ldplayer", "normal-exit")]
+    [InlineData("douyin", "minimized-returned")]
+    public void SameResearchRouteKeepsReopeningSeparate(string app, string observed)
+    {
+        var port = new Port(app);
+        var s = new PreferenceSession(port);
+        var before = s.Read();
+        PreferencePreview? temp = null;
+        s.Experiment(before, (sample, _) => temp = sample, () => { }, _ => { }, default);
+        var result = PreferenceCourse.ReviewClose(before, temp!, s.Read(), observed);
+        Assert.Equal("research.verify-reopen", result.Next);
+        Assert.False(result.Candidate || result.ActionAuthorized);
+        Assert.Equal("retain", PreferenceCourse.ReviewClose(before, temp!, s.Read(), "unknown").State);
+        Assert.Equal("retain", PreferenceCourse.ReviewClose(before, temp!, temp!, observed).State);
+        port.Current = before.Next;
+        Assert.Throws<InvalidOperationException>(() => s.Experiment(s.Read(), (_, _) => Assert.Fail(), () => { }, _ => { }, default));
     }
 
     [Fact]
@@ -99,7 +139,7 @@ public class PreferenceSessionTests
         Assert.Equal("conflict", session.Read().State);
         Assert.Throws<InvalidOperationException>(() => session.Restore(session.Read()));
         port.Binding = changed.Binding;
-        port.Current = "exit";
+        port.Current = "confirm";
         Assert.Throws<InvalidOperationException>(() => session.Restore(changed));
         Assert.NotNull(port.Raw);
         Assert.Equal(1, port.Writes);

@@ -9,7 +9,7 @@ namespace BTM.App;
 
 internal static partial class CatalogRuntime
 {
-    internal static (string Binding, string Value) DouyinSetting(string? binding, string? before, string? target, CancellationToken stop, ref (int Id, long Time)? instance)
+    internal static (string Binding, string Value) DouyinSetting(string? binding, string? before, string? target, CancellationToken stop, ref (int Id, long Time)? instance, Action? enteringWrite = null)
     {
         var profile = ExitRound.Profile();
         var row = Inspect(profile);
@@ -26,7 +26,7 @@ internal static partial class CatalogRuntime
         instance ??= (pid, pin.Created);
         if (instance != (pid, pin.Created)) throw new InvalidDataException();
         var surface = new PreferenceSurface(p, stop);
-        return (key, surface.Access(h, before, target));
+        return (key, surface.Access(h, before, target, enteringWrite));
     }
 
     internal static bool SameOwner(Process p) => Owner(p);
@@ -60,7 +60,7 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
             !IsWindowEnabled(h) || Class(h) != "Chrome_WidgetWin_1" || GetDpiForWindow(h) != 144) throw new InvalidDataException();
     }
 
-    private void PointAt(nint h, Point pt, bool click, Action? verify = null)
+    private void PointAt(nint h, Point pt, bool click, Action? verify = null, Action? enteringWrite = null)
     {
         void Check()
         {
@@ -76,6 +76,9 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
         if (Cursor.Position != pt) throw new InvalidDataException();
         if (click)
         {
+            enteringWrite?.Invoke();
+            Check();
+            if (Cursor.Position != pt) throw new InvalidDataException();
             mouse_event(2, 0, 0, 0, 0);
             mouse_event(4, 0, 0, 0, 0);
         }
@@ -120,7 +123,7 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
         PointAt(h, basic, true, () => { if (Label(h, "基本设置") != basic) throw new InvalidDataException(); });
     }
 
-    internal string Access(nint h, string? before, string? target)
+    internal string Access(nint h, string? before, string? target, Action? enteringWrite)
     {
         Guard(h);
         Navigate(h);
@@ -136,7 +139,8 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
         var point = target == "tray" ? sample.Tray : sample.Exit;
         try
         {
-            PointAt(h, point, true, () => CloseDots.CheckHover(h, process.Id, sample.Tray, sample.Exit));
+            PointAt(h, point, true, () => CloseDots.CheckHover(h, process.Id, sample.Tray, sample.Exit),
+                enteringWrite ?? throw new InvalidOperationException());
         }
         finally
         {

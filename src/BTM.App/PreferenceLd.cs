@@ -25,7 +25,7 @@ internal static partial class NativePreference
     }
 
     // Caller must obtain explicit approval for this binding and transition before calling.
-    internal static void SetLd(string binding, string expected, string target)
+    internal static void SetLd(string binding, string expected, string target, Action enteringWrite)
     {
         long since = Environment.TickCount64;
         var card = LdCard;
@@ -34,7 +34,7 @@ internal static partial class NativePreference
         if (binding != change.Edit.Binding || expected != LdValue(LdCurrent(change)) || target != LdValue(next))
             throw new InvalidOperationException();
 
-        CheckChange(card, change, since, new EditAttempt());
+        CheckChange(card, change, since, new EditAttempt { EnteringWrite = enteringWrite });
         var after = CheckChange(card, null, 0);
         if (after.Edit != change.Edit || after.NewReceipt || after.Restore == change.Restore || Read(card) != next)
             throw new IOException();

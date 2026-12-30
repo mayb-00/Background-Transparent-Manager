@@ -9,6 +9,19 @@ public sealed record CourseVerdict(string State, string Next, bool Candidate = f
 
 public static class PreferenceCourse
 {
+    // Native close choices have no login registration or OS overlay. Do not
+    // synthesize the three launches required by the separate startup course.
+    public static CourseVerdict ReviewClose(PreferencePreview before, PreferencePreview changed,
+        PreferencePreview restored, string observed)
+    {
+        if (before.CanApply && restored == before && changed.Pending is { Trial: true } receipt &&
+            changed.App == before.App && changed.Binding == before.Binding && changed.State == "changed" &&
+            receipt.Original == before.Current && receipt.Target == before.Next &&
+            (changed.App, observed) is ("ldplayer", "normal-exit") or ("douyin", "minimized-returned"))
+            return new("restored-after-observation", "research.verify-reopen");
+        return new("retain", "research.stop");
+    }
+
     // The two manual changes bracket independent rereads and fresh application launches.
     private static readonly int[] Generations = [1, 1, 1, 2, 2, 2, 3];
     private static readonly string[] Requests = ["baseline", "restricted", "confirm-restricted", "reopen-restricted",

@@ -41,8 +41,7 @@ internal static class PreferenceManager
             view.Apps.Enabled = view.RefreshValue.Enabled = idle;
             view.CancelTrial.Text = "停止本次操作";
             view.CancelTrial.Enabled = !idle;
-            view.SaveValue.Enabled = idle && current is { State: "none" };
-            view.Trial.Enabled = view.SaveValue.Enabled && (App == "ldplayer" ? current?.Current == "confirm" : current?.Current == "exit");
+            view.SaveValue.Enabled = view.Trial.Enabled = idle && current is { CanApply: true };
             view.RestoreValue.Enabled = idle && current is { State: "changed" or "original" };
             view.VerifyEffect.Enabled = idle && current != null && current.State != "conflict";
         }
@@ -131,11 +130,13 @@ internal static class PreferenceManager
                             port.Observe(preview!);
                             return preview!;
                         case "trial":
-                            PreferencePreview? end = null;
+                            PreferencePreview? temporary = null, end = null;
+                            string observation = "";
                             session.Experiment(preview!, (changed, _) =>
                             {
                                 Report("临时值已回读：" + Label(changed.Current));
-                                port.Observe(changed);
+                                temporary = changed;
+                                observation = port.Observe(changed);
                             }, () =>
                             {
                                 port.Recover();
@@ -148,6 +149,9 @@ internal static class PreferenceManager
                                         catch { Thread.Sleep(500); }
                                     }
                             }, result => { end = result; Report("原值已恢复并回读。"); }, source.Token);
+                            if (PreferenceCourse.ReviewClose(preview!, temporary!, end!, observation).State != "restored-after-observation")
+                                throw new InvalidDataException();
+                            Report($"实验记录：{Label(preview!.Current)} → {Label(temporary!.Current)} → {Label(end!.Current)}；已核对观察与恢复，待重开验证。");
                             return end!;
                         default: throw new InvalidOperationException();
                     }
@@ -158,7 +162,7 @@ internal static class PreferenceManager
                 if (operation == "trial") Report("临时值已撤回。请重开核对恢复后的行为。");
                 else if (operation != "effect") Report("读取不代表已验证实际行为。重新打开后请再次刷新，或选择验证关闭效果。");
                 if (current.State == "none" && current.Current != (app == "ldplayer" ? "confirm" : "exit"))
-                    Report("此方向支持保存与手动恢复，不提供自动恢复实验。");
+                    Report("此方向仅可查看，没有本轮记录时不反向改写。");
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {

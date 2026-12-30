@@ -6,7 +6,8 @@ public interface IPreferencePort
 {
     string App { get; }
     (string Binding, string Value) Read();
-    void Set(string binding, string expected, string target);
+    // Call enteringWrite only after the adapter's last identity and value checks.
+    void Set(string binding, string expected, string target, Action enteringWrite);
     byte[]? Pending();
     void Stage(byte[] receipt);
     void Complete(byte[] exact);
@@ -15,6 +16,7 @@ public interface IPreferencePort
 public sealed record PreferencePreview(string App, string Binding, string Current, PreferenceReceipt? Pending)
 {
     public string Next => Current == "exit" ? App == "ldplayer" ? "confirm" : "tray" : "exit";
+    public bool CanApply => Pending == null && (App, Current) is ("ldplayer", "confirm") or ("douyin", "exit");
     public string State => Pending?.Inspect(App, Binding, Current) ?? "none";
 }
 
@@ -35,15 +37,31 @@ public sealed class PreferenceSession(IPreferencePort port)
     private PreferencePreview Apply(PreferencePreview approved, Action<PreferenceReceipt>? stagedTrial, CancellationToken stop)
     {
         stop.ThrowIfCancellationRequested();
-        if (approved.Pending != null || Read() != approved) throw new InvalidOperationException();
+        if (!approved.CanApply || Read() != approved) throw new InvalidOperationException();
         var receipt = new PreferenceReceipt(port.App, approved.Binding, approved.Current, approved.Next, stagedTrial != null, Guid.NewGuid());
         stop.ThrowIfCancellationRequested();
-        port.Stage(receipt.Encode());
-        stagedTrial?.Invoke(receipt);
-        var staged = Read();
-        if (staged != (approved with { Pending = receipt })) throw new InvalidDataException();
-        stop.ThrowIfCancellationRequested();
-        port.Set(receipt.Binding, receipt.Original, receipt.Target);
+        byte[] bytes = receipt.Encode();
+        port.Stage(bytes);
+        bool entered = false;
+        try
+        {
+            var staged = Read();
+            if (staged != (approved with { Pending = receipt })) throw new InvalidDataException();
+            stop.ThrowIfCancellationRequested();
+            port.Set(receipt.Binding, receipt.Original, receipt.Target, () =>
+            {
+                stop.ThrowIfCancellationRequested();
+                if (entered || port.Pending() is not { } raw || !raw.AsSpan().SequenceEqual(bytes)) throw new InvalidDataException();
+                entered = true;
+                stagedTrial?.Invoke(receipt);
+            });
+        }
+        finally
+        {
+            // No dispatch: a concurrent change is not ours to revert.
+            if (!entered) port.Complete(bytes);
+        }
+        if (!entered) throw new InvalidOperationException();
         var after = Read();
         if (after.Pending != receipt || after.State != "changed") throw new InvalidDataException();
         return after;
@@ -53,7 +71,10 @@ public sealed class PreferenceSession(IPreferencePort port)
     {
         if (approved.Pending is not { } receipt || Read() != approved || approved.State is not ("original" or "changed"))
             throw new InvalidOperationException();
-        if (approved.State == "changed") port.Set(receipt.Binding, receipt.Target, receipt.Original);
+        if (approved.State == "changed") port.Set(receipt.Binding, receipt.Target, receipt.Original, () =>
+        {
+            if (port.Pending() is not { } raw || !raw.AsSpan().SequenceEqual(receipt.Encode())) throw new InvalidDataException();
+        });
         var result = Read();
         if (result.Pending != receipt || result.State != "original") throw new InvalidDataException();
         port.Complete(receipt.Encode());

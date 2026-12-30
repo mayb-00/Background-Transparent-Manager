@@ -90,6 +90,7 @@ internal static partial class NativePreference
     private sealed class EditAttempt
     {
         internal bool EnteredCommit { get; set; }
+        internal Action? EnteringWrite { get; init; }
     }
 
     private static Change CheckChange(Card card, Change? approved, long since, EditAttempt? attempt = null)
@@ -141,6 +142,7 @@ internal static partial class NativePreference
             RequireClosed(card);
             if (!DeskApproval.InTime(Environment.TickCount64 - since)) throw new InvalidOperationException();
             var session = new CloseEditSession(edit, card.Key, binding, change.Restore);
+            attempt.EnteringWrite?.Invoke();
             attempt.EnteredCommit = true;
             session.Commit(file, durable, default);
             return change;

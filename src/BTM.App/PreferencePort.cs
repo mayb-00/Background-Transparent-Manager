@@ -25,12 +25,12 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
         WaitForWindow();
         return CatalogRuntime.DouyinSetting(null, null, null, Stop, ref instance);
     }
-    public void Set(string binding, string expected, string target)
+    public void Set(string binding, string expected, string target, Action enteringWrite)
     {
         Stop.ThrowIfCancellationRequested();
         if (!Recovering && Environment.TickCount64 - opened >= 60000) throw new TimeoutException();
-        if (App == "ldplayer") NativePreference.SetLd(binding, expected, target);
-        else CatalogRuntime.DouyinSetting(binding, expected, target, Stop, ref instance);
+        if (App == "ldplayer") NativePreference.SetLd(binding, expected, target, enteringWrite);
+        else CatalogRuntime.DouyinSetting(binding, expected, target, Stop, ref instance, enteringWrite);
     }
 
     private nint WaitForWindow()
@@ -53,7 +53,7 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
 
     private static bool AutomationMain(nint h) => System.Windows.Automation.AutomationElement.FromHandle(h).Current.BoundingRectangle.Width >= 1300;
 
-    internal void Observe(PreferencePreview expected)
+    internal string Observe(PreferencePreview expected)
     {
         bool ld = App == "ldplayer";
         report(ld ? "请打开雷电默认实例，等提示后再点 ×。" : "请关闭设置页并切回抖音主窗口，等提示后再点 ×。");
@@ -90,7 +90,7 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
             {
                 if (p.ExitCode != 0 || expected.Current != "exit" || prompt) throw new InvalidDataException();
                 report("观察结果：原主程序正常退出，未采到确认框。");
-                return;
+                return "normal-exit";
             }
             var front = Foreground();
             if (ld && Class(front) == "LDPlayerMsgFrame" && GetWindowThreadProcessId(front, out int owner) != 0 && owner == id)
@@ -101,7 +101,7 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
             if (ld && prompt && expected.Current == "confirm" && front == h && !p.HasExited)
             {
                 report("观察结果：出现消息框后原实例仍在；消息内容需人工核对。");
-                return;
+                return "dialog-returned";
             }
             if (!ld && expected.Current == "tray" && IsIconic(h) && GetWindowThreadProcessId(h, out int again) != 0 && again == id)
             {
@@ -114,7 +114,7 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
                     if (Foreground() == h && !IsIconic(h) && IsWindowVisible(h))
                     {
                         report("观察结果：已唤回原主窗口；仅凭现象不能区分最小化按钮与 ×。");
-                        return;
+                        return "minimized-returned";
                     }
                 }
                 throw new TimeoutException();
