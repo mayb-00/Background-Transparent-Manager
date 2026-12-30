@@ -8,6 +8,8 @@ internal sealed class NativeWatchForm : Form
         "不猜测点击意图。主程序正常退出、状态稳定 5 秒并核实后，可能强制结束其专属的无窗守护进程或无窗挂件，可能中断后台工作。\r\n" +
         "暂停、撤销或退出后台可停止跟踪，已发出的请求无法撤回。";
 
+    internal const string ShowRequest = @"Local\BTM.NativeWatch.Show";
+    private readonly EventWaitHandle showRequest = new(false, EventResetMode.AutoReset, ShowRequest);
     private readonly ExitPolicyStore store;
     private readonly Func<ExitChoice, Func<ExitChoice>, Action<string>, CancellationToken, Task> watch;
     private readonly Label state = new() { AutoSize = true };
@@ -62,6 +64,7 @@ internal sealed class NativeWatchForm : Form
         revoke.Click += (_, _) => Apply(ExitMode.Off);
         refresh.Tick += (_, _) =>
         {
+            if (!quitting && showRequest.WaitOne(0)) RestorePanel();
             if (active?.TakeStatus() is string message)
             {
                 events.Enqueue(message);
@@ -193,6 +196,7 @@ internal sealed class NativeWatchForm : Form
             quitting = true;
             StopWatching();
             refresh.Dispose();
+            showRequest.Dispose();
             tray.Dispose();
             menu.Dispose();
         }

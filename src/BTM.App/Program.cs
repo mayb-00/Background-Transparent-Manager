@@ -14,7 +14,15 @@ internal static class Program
         {
             ApplicationConfiguration.Initialize();
             using var panel = new Mutex(false, @"Global\BTM.NativeWatch", out bool first);
-            if (!first) { MessageBox.Show("后台核对已打开，请查看托盘。", "见微"); return 2; }
+            if (!first)
+            {
+                if (EventWaitHandle.TryOpenExisting(NativeWatchForm.ShowRequest, out var request))
+                {
+                    using (request) request.Set();
+                    return 0;
+                }
+                MessageBox.Show("已有后台核对，请查看原会话的托盘。", "见微"); return 2;
+            }
             try
             {
                 var profile = CatalogRuntime.ExitRound.Profile();

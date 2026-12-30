@@ -291,12 +291,13 @@ internal static partial class CatalogRuntime
                         Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000)
                         return "最终身份、窗口或时限不符，已停止。";
                     if (native) sentinel!.CheckNow();
+                    Check();
+                    if (native && (StudyDiscovery.ExitConflict(held.Keys, now.Pins, profile, stop) ||
+                        Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000))
+                        throw new InvalidOperationException("检测到组件变化或核验超时。");
+                    // Never serialize UI cancellation behind enumeration or registry I/O.
                     lock (NativeDispatch)
                     {
-                        Check();
-                        if (native && (StudyDiscovery.ExitConflict(held.Keys, now.Pins, profile, stop) ||
-                            Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000))
-                            throw new InvalidOperationException("检测到组件变化或核验超时。");
                         stop.ThrowIfCancellationRequested();
                         dispatched++;
                         target.Kill(false);
