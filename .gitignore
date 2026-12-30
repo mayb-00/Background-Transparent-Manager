@@ -67,6 +67,8 @@
 !/tools/setting_pool.py
 !/tools/setting_history.py
 !/tools/setting_skin.py
+!/tools/setting_resw.py
+!/tests/test_setting_resw.py
 !/tests/test_setting_skin.py
 !/tests/test_setting_history.py
 !/tools/setting_proposals.py
