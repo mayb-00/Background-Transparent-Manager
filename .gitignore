@@ -179,6 +179,7 @@
 !/tools/research_eval.py
 !/tests/test_research.py
 !/docs/research-engine.md
+!/docs/read-only-study.md
 !/tools/catalog/Replay.cs
 !/tests/test_catalog_review.py
 !/tools/lumen.py
