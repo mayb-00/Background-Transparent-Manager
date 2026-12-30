@@ -1,5 +1,4 @@
 from copy import deepcopy
-from pathlib import Path
 import io
 import unittest
 import zipfile
@@ -59,6 +58,28 @@ class Research(unittest.TestCase):
     def reject(self, bundle):
         raw = s.encode(bundle)
         self.assertRaises(ValueError, s.replay, material(), raw, s.sha(raw))
+
+    def test_disclosure(self):
+        def snapshot(labels, urls):
+            return s.encode(s.disclosure(material(), ['q'], labels, urls))
+        self.assertRaises(ValueError, snapshot, ['Outside'], [])
+        self.assertRaises(ValueError, snapshot, 'Opacity', [])
+        self.assertNotEqual(snapshot([], []), snapshot(['Opacity'], []))
+        self.assertNotEqual(snapshot([], []), snapshot([], ['https://www.example.com/docs']))
+
+    def test_disagreeing_location(self):
+        a = dict(index=1, location='View → Cursor', reason='proof')
+        for original, expected in [('View > Cursor', 'candidate'), ('View → Display', 'conflict')]:
+            b = dict(a, location=original)
+            self.assertEqual(s.resolve([a], [b])[0]['state'], expected)
+            self.assertEqual(s.resolve([b], [a])[0]['state'], expected)
+
+    def test_cross_question(self):
+        def run(stage, jobs):
+            answers = [[0], [1]] if stage == 'plan' else [dict(index=1, location='Cursor', reason='r')]*2
+            return [fake(job, answers, i + (1 if stage == 'plan' else 3)) for i, job in enumerate(jobs)]
+        result = s.study(material(), ['a', 'b'], 'f'*32, run, lambda subset: {})
+        self.assertEqual([a['state'] for a in result['package']['answers']], ['conflict', 'candidate'])
 
     def test_drift(self):
         for key in ('rows', 'questions', 'answers'):

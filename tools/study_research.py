@@ -96,10 +96,14 @@ def parse(job, receipt, seen, count, available, planning):
     return items
 
 
+def route(value):
+    return tuple(part.strip() for part in re.split('[→>＞]', value))
+
+
 def resolve(left, right):
     result = []
     for a, b in zip(left, right, strict=True):
-        if a['index'] != b['index']:
+        if a['index'] != b['index'] or route(a['location']) != route(b['location']):
             result.append(dict(state='conflict', index=None, location='', reason='独立意见不一致，保留两份原答'))
         elif a['index'] is None:
             result.append(dict(state='stop', **a))
@@ -120,12 +124,16 @@ def study(data, questions, nonce, exchange, supplement):
         jobs = [request(data, questions, nonce, 'plan', side) for side in range(2)]
         plans = [parse(j, r, seen, len(questions), range(len(rows)), True)
                  for j, r in zip(jobs, exchange('plan', jobs), strict=True)]
-        subset = sorted({i for plan in plans for item in plan for i in item})
+        allowed = [set(a) | set(b) for a, b in zip(*plans, strict=True)]
+        subset = sorted(set().union(*allowed))
         support = supplement(subset)
         jobs = [request(data, questions, nonce, 'review', side, subset, support) for side in range(2)]
         votes = [parse(j, r, seen, len(questions), subset, False)
                  for j, r in zip(jobs, exchange('review', jobs), strict=True)]
         answers = resolve(*votes)
+        for j, options in enumerate(allowed):
+            if any(vote[j]['index'] is not None and vote[j]['index'] not in options for vote in votes):
+                answers[j] = dict(state='conflict', index=None, location='', reason='该问题没有请求核验此证据')
     package = dict(schema=1, version=data['version'], image=data['image'], rows=rows,
                    questions=questions, answers=answers, action_authorized=False, review_required=True)
     verify(package)
@@ -154,12 +162,22 @@ def guard(root, folder):
     require(not any((root/name).exists() for name in ('MAX.PAUSE', 'MAX.inflight')))
 
 
-def conduct(entry, questions, out, root, skill, window=False, pages=()):
+def disclosure(data, questions, window, pages):
+    check_questions(questions)
+    require(type(window) is list and len(window) <= 128 and all(text(s, 200) for s in window))
+    require(len(set(window)) == len(window) and set(window) <= {r['label'] for r in data['rows']})
+    require(len(pages) <= 2 and all(text(url, 2048) and urlsplit(url).hostname for url in pages))
+    return dict(material=data, questions=questions, window=window, pages=pages)
+
+
+def conduct(entry, questions, out, root, approval, window, pages):
     require(os.name == 'nt' and not ctypes.windll.shell32.IsUserAnAdmin())
     check_questions(questions)
     location_check(entry, out, root)
     guard(root, out)
+    skill = Path.home()/'.pi/agent/skills/swarm'
     data = collect(entry)
+    require(sha(encode(disclosure(data, questions, window, pages))) == approval)
     nonce = secrets.token_hex(16)
     out.mkdir()
     save(out/'start.json', dict(image=data['image'], material=sha(encode(data)), questions=questions, nonce=nonce))
@@ -176,7 +194,10 @@ def conduct(entry, questions, out, root, skill, window=False, pages=()):
         require(encode(collect(entry)) == encode(data))
         info = {}
         if window:
-            info['visible'] = observe(entry, [r['label'] for r in data['rows']])
+            selected = [i for i in subset if data['rows'][i]['label'] in window]
+            if selected:
+                hits = observe(entry, [data['rows'][i]['label'] for i in selected])
+                info['visible'] = [selected[i] for i in hits]
         for url in pages:
             guard(root, out)
             # Only exact, pre-approved public URLs, never derived from a model or local text.
@@ -215,21 +236,30 @@ def main():
     parser.add_argument('output', type=Path)
     parser.add_argument('--questions', type=Path)
     parser.add_argument('--verify', metavar='SHA256')
-    parser.add_argument('--allow-model', action='store_true')
-    parser.add_argument('--observe-approved', action='store_true')
+    parser.add_argument('--preview', type=Path, help='write the proposed model disclosure locally, no network')
+    parser.add_argument('--allow-model', metavar='PREVIEW_SHA256')
+    parser.add_argument('--observe-approved', type=Path, help='optional JSON list of authorized public fixed labels')
     parser.add_argument('--approved-url', action='append', default=[])
     parser.add_argument('--root', type=Path, default=Path('artifacts/Swarm2'))
-    parser.add_argument('--skill', type=Path, default=Path.home()/'.pi/agent/skills/swarm')
     a = parser.parse_args()
     require(os.name == 'nt' and not ctypes.windll.shell32.IsUserAnAdmin())
     if a.verify:
-        require(not (a.allow_model or a.questions or a.observe_approved or a.approved_url))
+        require(not (a.allow_model or a.questions or a.observe_approved or a.approved_url or a.preview))
         p = replay(collect(a.entry), (a.output/'knowledge.json').read_bytes(), a.verify)
         print(encode(p['answers']).decode())
     else:
-        require(a.allow_model and a.questions and len(a.approved_url) <= 2)
-        print(conduct(a.entry, load(a.questions.read_bytes()), a.output.resolve(), a.root.resolve(),
-                      a.skill.resolve(), a.observe_approved, a.approved_url))
+        require(a.questions and bool(a.preview) != bool(a.allow_model))
+        questions = load(a.questions.read_bytes())
+        window = load(a.observe_approved.read_bytes()) if a.observe_approved else []
+        if a.preview:
+            location_check(a.entry, a.preview, a.root)
+            guard(a.root, a.preview)
+            proposed = disclosure(collect(a.entry), questions, window, a.approved_url)
+            save(a.preview, proposed)
+            print(sha(encode(proposed)))
+        else:
+            print(conduct(a.entry, questions, a.output.resolve(), a.root.resolve(),
+                          a.allow_model, window, a.approved_url))
 
 
 if __name__ == '__main__':
