@@ -5,7 +5,7 @@ namespace BTM.App;
 internal sealed class NativeWatchForm : Form
 {
     private const string Scope = "仅限抖音 8.8.1。启用后自动跟踪已在运行或后来打开、有主窗口的实例。无需从面板启动或退出抖音。\r\n" +
-        "不猜测点击意图。主程序正常退出、状态稳定 5 秒并核实后，可能强制结束其专属的无窗守护进程或无窗挂件，可能中断后台工作。\r\n" +
+        "不猜测点击意图。主程序正常退出、状态稳定 5 秒并核实后，可能强制结束其专属的无窗守护和桌面挂件（包括可见挂件），可能中断后台工作。\r\n" +
         "暂停、撤销或退出后台可停止跟踪，已发出的请求无法撤回。";
 
     internal const string ShowRequest = @"Local\BTM.NativeWatch.Show";
@@ -44,8 +44,32 @@ internal sealed class NativeWatchForm : Form
         var quit = new Button { AutoSize = true, Text = "退出后台" };
         actions.Controls.AddRange([enable, pause, revoke, quit]);
         status.Size = new Size(width, LogicalToDeviceUnits(96));
-        body.Controls.AddRange([state, Paragraph(Scope), actions, status,
-            Paragraph("最小化或关闭窗口只收至托盘。双击托盘图标显示面板。退出后台保留设置，不会退出抖音。下次手动打开面板时按保存的设置运行，不设开机启动。")]);
+        var login = new Button { AutoSize = true };
+        void RefreshLogin()
+        {
+            try { login.Text = NativeWatchLogin.Registered() ? "取消见微的登录启动…" : "让见微随登录启动…"; }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            { login.Text = "登录启动不可用，请核对安装位置或现有登记"; login.Enabled = false; }
+        }
+        RefreshLogin();
+        login.Click += (_, _) =>
+        {
+            try
+            {
+                bool enableLogin = !NativeWatchLogin.Registered();
+                string prompt = enableLogin ? "登录 Windows 后打开见微，按已保存的抖音策略运行？不会修改抖音的开机设置。" :
+                    "删除本程序创建的见微登录启动登记？不影响当前跟踪。";
+                if (MessageBox.Show(this, prompt, Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+                NativeWatchLogin.Change(enableLogin);
+                MessageBox.Show(this, enableLogin ? "已核对登记。实际登录启动还取决于 Windows 设置。" : "已核对登记移除。", Text);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            { MessageBox.Show(this, "未确认登录登记结果，请核对 Windows 启动应用。", Text); }
+            finally { RefreshLogin(); }
+        };
+        body.Controls.AddRange([state, Paragraph(Scope), actions, status, login,
+            Paragraph("最小化或关闭窗口收至托盘。双击托盘图标或再次打开入口显示面板。退出后台保留设置，不退出抖音。登录启动单独选择。")]);
         Controls.Add(body);
 
         menu.Items.Add("显示面板", null, (_, _) => RestorePanel());

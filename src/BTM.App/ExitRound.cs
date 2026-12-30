@@ -99,6 +99,17 @@ internal static partial class CatalogRuntime
             if (!row.Current || row.Root == null || row.ExternalNames != 0 || root != "" && row.Root != root)
                 throw new InvalidDataException("实例或安装身份不明");
             root = row.Root;
+            if (native)
+            {
+                var tray = profile.Images[1];
+                foreach (var pin in row.Pins.Where(p => p.File == tray.File))
+                {
+                    Hold(pin);
+                    var actual = Pin(held[pin.Id], Path.Combine(root, tray.File), tray, true);
+                    if ((actual with { Parent = 0 }) != pin) throw new InvalidDataException();
+                    row.Pins[Array.IndexOf(row.Pins, pin)] = actual;
+                }
+            }
             return row with { Protection = keep };
         }
 
@@ -253,14 +264,14 @@ internal static partial class CatalogRuntime
             finally { Cancel(); sentinel?.Dispose(); foreach (var p in held.Values) p.Dispose(); }
         }
 
-        private async Task<string> Settle(DeskPin[] reviewed)
+        private async Task<string> Settle(DeskPin[] reviewed, ExitGroup? group = null)
         {
             report($"稳定残留 {reviewed.Length} 项，正在逐项核实。");
             long start = Environment.TickCount64;
-            var review = new ExitSettlement(choice, reviewed, start);
+            var review = group == null ? new ExitSettlement(choice, reviewed, start) : new ExitSettlement(choice, reviewed, start, group);
             foreach (var pin in reviewed)
             {
-                if (pin.Window != 0) return "挂件窗口角色尚未核实，未结束。";
+                if (pin.Window != 0 && !Widget(pin) || !SameWindows(pin)) return "窗口角色未核实，已保留。";
                 var target = held[pin.Id];
                 var io = ProcessIo.Read(target.SafeHandle) ?? throw new InvalidDataException();
                 foreach (var stamp in profile.Images) Verify(root, stamp);
@@ -287,7 +298,7 @@ internal static partial class CatalogRuntime
                 {
                     Check();
                     if (ProcessIo.Read(target.SafeHandle) != io) return "组件仍有读写，保留。";
-                    if (Pin(target, path, image, true) != pin || !HasOnlyExpectedWindows(pin.Id, (nint)pin.Window) ||
+                    if (Pin(target, path, image, true) != pin || !SameWindows(pin) ||
                         Environment.TickCount64 - before >= 1500 || Environment.TickCount64 - start >= 15000)
                         return "最终身份、窗口或时限不符，已停止。";
                     if (native) sentinel!.CheckNow();
@@ -307,7 +318,7 @@ internal static partial class CatalogRuntime
                 await target.WaitForExitAsync(stop).WaitAsync(TimeSpan.FromSeconds(4), stop);
                 review.Confirm(pin, target.HasExited);
                 confirmed++;
-                report("已核实原组件退出。");
+                report(Widget(pin) ? "已核实原组件退出：桌面挂件。" : "已核实原组件退出。");
             }
             var final = Scan();
             if (review.Next(read(), final.Pins, Environment.TickCount64) != null) throw new InvalidDataException();

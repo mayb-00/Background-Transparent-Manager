@@ -17,13 +17,14 @@ internal static class NativeWatchLogin
 
     internal static bool Registered()
     {
-        try
+        string command = Command();
+        using var key = Registry.CurrentUser.OpenSubKey(Run);
+        return key != null && Read(key, command) switch
         {
-            string command = Command();
-            using var key = Registry.CurrentUser.OpenSubKey(Run);
-            return key != null && Read(key, command) == State.Exact;
-        }
-        catch (Exception e) when (e is not OutOfMemoryException) { return false; }
+            State.Missing => false,
+            State.Exact => true,
+            _ => throw new InvalidOperationException("登录登记冲突。")
+        };
     }
 
     // Only called after explicit confirmation in the main UI.
