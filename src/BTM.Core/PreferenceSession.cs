@@ -6,8 +6,9 @@ public interface IPreferencePort
 {
     string App { get; }
     (string Binding, string Value) Read();
-    // Call enteringWrite only after the adapter's last identity and value checks.
-    void Set(string binding, string expected, string target, Action enteringWrite);
+    // Validation never arms rollback. Signal dispatch only at the exclusive file
+    // commit boundary or after the native input pair was accepted.
+    void Set(string binding, string expected, string target, Action validate, Action dispatched);
     byte[]? Pending();
     void Stage(byte[] receipt);
     void Complete(byte[] exact);
@@ -52,6 +53,8 @@ public sealed class PreferenceSession(IPreferencePort port)
             {
                 stop.ThrowIfCancellationRequested();
                 if (entered || port.Pending() is not { } raw || !raw.AsSpan().SequenceEqual(bytes)) throw new InvalidDataException();
+            }, () =>
+            {
                 entered = true;
                 stagedTrial?.Invoke(receipt);
             });
@@ -74,7 +77,7 @@ public sealed class PreferenceSession(IPreferencePort port)
         if (approved.State == "changed") port.Set(receipt.Binding, receipt.Target, receipt.Original, () =>
         {
             if (port.Pending() is not { } raw || !raw.AsSpan().SequenceEqual(receipt.Encode())) throw new InvalidDataException();
-        });
+        }, () => { });
         var result = Read();
         if (result.Pending != receipt || result.State != "original") throw new InvalidDataException();
         port.Complete(receipt.Encode());

@@ -16,13 +16,14 @@ public class PreferenceSessionTests
         public bool FailAfterWrite;
         public byte[]? Raw;
         public (string Binding, string Value) Read() => (Binding, Current);
-        public void Set(string binding, string expected, string target, Action enteringWrite)
+        public void Set(string binding, string expected, string target, Action validate, Action dispatched)
         {
             Assert.NotNull(Raw);
             Assert.Equal(Binding, binding);
             Assert.Equal(Current, expected);
+            validate();
             BeforeDispatch?.Invoke();
-            enteringWrite();
+            dispatched();
             Current = target;
             Writes++;
             if (FailAfterWrite) { FailAfterWrite = false; throw new IOException(); }

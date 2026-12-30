@@ -9,7 +9,7 @@ namespace BTM.App;
 
 internal static partial class CatalogRuntime
 {
-    internal static (string Binding, string Value) DouyinSetting(string? binding, string? before, string? target, CancellationToken stop, ref (int Id, long Time)? instance, Action? enteringWrite = null)
+    internal static (string Binding, string Value) DouyinSetting(string? binding, string? before, string? target, CancellationToken stop, ref (int Id, long Time)? instance, Action? validate = null, Action? dispatched = null)
     {
         var profile = ExitRound.Profile();
         var row = Inspect(profile);
@@ -26,7 +26,7 @@ internal static partial class CatalogRuntime
         instance ??= (pid, pin.Created);
         if (instance != (pid, pin.Created)) throw new InvalidDataException();
         var surface = new PreferenceSurface(p, stop);
-        return (key, surface.Access(h, before, target, enteringWrite));
+        return (key, surface.Access(h, before, target, validate, dispatched));
     }
 
     internal static bool SameOwner(Process p) => Owner(p);
@@ -43,7 +43,11 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
     [DllImport("user32")] private static extern nint WindowFromPoint(Point pt);
     [DllImport("user32")] private static extern nint GetAncestor(nint h, uint flag);
     [DllImport("user32")] private static extern short GetAsyncKeyState(int key);
-    [DllImport("user32")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, nuint info);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Mouse { public int X, Y; public uint Data, Flags, Time; public nuint Info; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Input { public uint Type; public Mouse Mouse; }
+    [DllImport("user32")] private static extern uint SendInput(uint count, Input[] inputs, int size);
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint h, StringBuilder name, int size);
     internal static string Class(nint h)
     {
@@ -60,7 +64,7 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
             !IsWindowEnabled(h) || Class(h) != "Chrome_WidgetWin_1" || GetDpiForWindow(h) != 144) throw new InvalidDataException();
     }
 
-    private void PointAt(nint h, Point pt, bool click, Action? verify = null, Action? enteringWrite = null)
+    private void PointAt(nint h, Point pt, bool click, Action? verify = null, Action? validate = null, Action? dispatched = null)
     {
         void Check()
         {
@@ -76,11 +80,16 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
         if (Cursor.Position != pt) throw new InvalidDataException();
         if (click)
         {
-            enteringWrite?.Invoke();
+            validate?.Invoke();
             Check();
             if (Cursor.Position != pt) throw new InvalidDataException();
-            mouse_event(2, 0, 0, 0, 0);
-            mouse_event(4, 0, 0, 0, 0);
+            Input down = new() { Mouse = new() { Flags = 2 } }, up = new() { Mouse = new() { Flags = 4 } };
+            int size = Marshal.SizeOf<Input>();
+            uint sent = SendInput(2, [down, up], size);
+            if (sent == 1) SendInput(1, [up], size);
+            if (sent == 0) throw new InvalidDataException();
+            dispatched?.Invoke();
+            if (sent != 2) throw new InvalidDataException();
         }
         Thread.Sleep(850);
     }
@@ -123,7 +132,7 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
         PointAt(h, basic, true, () => { if (Label(h, "基本设置") != basic) throw new InvalidDataException(); });
     }
 
-    internal string Access(nint h, string? before, string? target, Action? enteringWrite)
+    internal string Access(nint h, string? before, string? target, Action? validate, Action? dispatched)
     {
         Guard(h);
         Navigate(h);
@@ -140,7 +149,7 @@ internal sealed class PreferenceSurface(Process process, CancellationToken stop)
         try
         {
             PointAt(h, point, true, () => CloseDots.CheckHover(h, process.Id, sample.Tray, sample.Exit),
-                enteringWrite ?? throw new InvalidOperationException());
+                validate ?? throw new InvalidOperationException(), dispatched ?? throw new InvalidOperationException());
         }
         finally
         {

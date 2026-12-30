@@ -25,12 +25,12 @@ internal sealed class PreferencePort(string app, Action<string> report, Cancella
         WaitForWindow();
         return CatalogRuntime.DouyinSetting(null, null, null, Stop, ref instance);
     }
-    public void Set(string binding, string expected, string target, Action enteringWrite)
+    public void Set(string binding, string expected, string target, Action validate, Action dispatched)
     {
         Stop.ThrowIfCancellationRequested();
         if (!Recovering && Environment.TickCount64 - opened >= 60000) throw new TimeoutException();
-        if (App == "ldplayer") NativePreference.SetLd(binding, expected, target, enteringWrite);
-        else CatalogRuntime.DouyinSetting(binding, expected, target, Stop, ref instance, enteringWrite);
+        if (App == "ldplayer") NativePreference.SetLd(binding, expected, target, () => { validate(); dispatched(); });
+        else CatalogRuntime.DouyinSetting(binding, expected, target, Stop, ref instance, validate, dispatched);
     }
 
     private nint WaitForWindow()
