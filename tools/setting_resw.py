@@ -47,7 +47,7 @@ def labels(raw: bytes) -> list[str]:
 def _literal(text):
     folded = unicodedata.normalize('NFKC', text)
     return not (_NON_LABEL.search(text) or _NON_LABEL.search(folded) or
-                any(token in folded for token in ('٪', '■', '◆', '已隐藏', ' · ')))
+                any(token in folded for token in (':', '٪', '■', '◆', '已隐藏', ' · ')))
 
 
 def contextual(raw: bytes) -> list[str]:
@@ -63,15 +63,19 @@ def contextual(raw: bytes) -> list[str]:
             headers.append((header[1], text))
 
     # A shared title is ambiguous even if only one module has headers.
-    counts = Counter(titles.values())
-    candidates = Counter()
+    def canonical(value):
+        return ' '.join(unicodedata.normalize('NFKC', value).casefold().split())
+
+    counts = Counter(canonical(title) for title in titles.values())
+    candidates = []
     for module, text in headers:
         title = titles.get(module)
-        if title is None or counts[title] != 1:
+        if title is None or counts[canonical(title)] != 1:
             continue
         try:
             candidate = _text(f'{title} · {text}')
         except ValueError:
             continue
-        candidates[candidate] += 1
-    return [text for text, count in candidates.items() if count == 1]
+        candidates.append(candidate)
+    occurrences = Counter(map(canonical, candidates))
+    return [text for text in candidates if occurrences[canonical(text)] == 1]

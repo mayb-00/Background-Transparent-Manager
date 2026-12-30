@@ -47,6 +47,8 @@ class ModuleTests(unittest.TestCase):
                        item('C_X.Header', 'Repeat'), item('C_Y.Header', 'Repeat'),
                        item('C_Z.Header', 'Keep'))
         self.assertEqual(contextual(raw), ['Unique · Keep'])
+        self.assertEqual(contextual(raw.replace(b'Shared', b'SHARED', 1)), ['Unique · Keep'])
+        self.assertEqual(contextual(raw.replace(b'Repeat', b'REPEAT', 1)), ['Unique · Keep'])
 
     def test_duplicate_keys_before_filtering(self):
         for key in ('A.ModuleTitle', 'A_X.Header', 'Other'):
@@ -62,7 +64,7 @@ class ModuleTests(unittest.TestCase):
     def test_unsafe_fields(self):
         for text in ('', ' padded', 'a\nb', 'x\u202e', '50%', '%1!s!', 'x(%)', 'x (%) more',
                      'x (%) (%)', '%s (%)', 'x ％', 'Size (٪)', 'Size ٪ (%)', '{0}', '$1', '<tag>', 'ms-resource:Key',
-                     'a.example', 'file: path', 'a＠b', 'x／y'):
+                     'a.example', 'file: path', 'ms-resource: Key (%)', 'ms-resource: (%)', 'ms-resource： Key', 'a＠b', 'x／y'):
             with self.subTest(text=text):
                 self.assertEqual(contextual(resource(item('A.ModuleTitle', text), item('A_X.Header', 'OK'),
                                                      item('B.ModuleTitle', 'Safe'), item('B_X.Header', text))), [])
