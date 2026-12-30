@@ -18,7 +18,7 @@ _UNSAFE = re.compile(r'^[=+@-]|[{}<>`$\\|;&\u2028\u2029]|://|(?:javascript|data|
 
 
 def _labels(text):
-    for block in re.split(r'\n(?=\S)', text.replace('\r\n', '\n')):
+    for block in re.split(r'\n(?=[^\s}])', text.replace('\r\n', '\n')):
         match = _MESSAGE.fullmatch(block)
         if not match:
             continue
@@ -37,7 +37,7 @@ def _labels(text):
 # Consume comments, templates and escaped strings as whole tokens. Only an
 # entire unescaped string literal can match a key. Skip simple regex literals.
 _JS = re.compile(r'''//[^\n\r]*|/\*.*?(?:\*/|\Z)
-    | (?:^|(?<=[=(:,;!]))[ \t]*+/(?![/*])(?:\\.|[^/\\\r\n]++)++/
+    | (?:^|(?<=[=(:,;!])|\breturn\b)[ \t]*+/(?![/*])(?:\\.|[^/\\\r\n]++)++/
     | `(?:\\.|[^`\\]++)*+(?:`|\Z)
     | "(?:\\.|[^"\\\r\n]++)*+(?:"|$)
     | '(?:\\.|[^'\\\r\n]++)*+(?:'|$)
@@ -95,6 +95,8 @@ def rows(files: dict[str, bytes]) -> list[tuple[str, str, str, str]]:
             continue
         data = files[path]
         if len(data) > 2 << 20:
+            if ext == 'ftl':
+                return []
             continue
         budget -= len(data)
         if budget < 0:
@@ -102,6 +104,8 @@ def rows(files: dict[str, bytes]) -> list[tuple[str, str, str, str]]:
         try:
             text = data.decode('utf-8-sig')
         except UnicodeDecodeError:
+            if ext == 'ftl':
+                return []
             continue
         if ext == 'ftl':
             for key, label in _labels(text):

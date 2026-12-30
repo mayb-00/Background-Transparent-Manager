@@ -98,7 +98,8 @@ def resources(raw: bytes) -> dict[str, bytes]:
             seen.add(path)
             stop = entries[index + 1].header_offset if index + 1 < len(entries) else limit
             data = _member(raw, info, stop)
-            if not ('settings' in key or 'preferences' in key):
+            shared = key.endswith('/shared.ftl') and any(x in key.split('/') for x in ('en-us', 'zh-cn', 'en-gb', 'en'))
+            if not ('settings' in key or 'preferences' in key or shared):
                 continue
             if not key.endswith(('.ftl', '.mjs', '.js', '.xhtml')):
                 continue

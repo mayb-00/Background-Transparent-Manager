@@ -66,6 +66,15 @@ class FluentRowsTests(unittest.TestCase):
                 self.assertEqual(rows({'zh-CN/t.ftl': f'item = {value}'.encode(),
                                        's.js': b'"item"'}), [])
 
+    def test_selector_and_damaged_translation(self):
+        files = {'zh-CN/shared.ftl': 'item = { $n ->\n   *[x] x\n}\n    .label = 选择'.encode(),
+                 'en-US/shared.ftl': b'item = Select', 'a.js': b'function f(){return /"item"/;}'}
+        self.assertEqual(rows(files), [])
+        files['a.js'] = b'lookup("item")'
+        self.assertEqual(rows(files)[0][-1], '选择')
+        files['zh-CN/shared.ftl'] = b'\xff'
+        self.assertEqual(rows(files), [])
+
     def test_budgets(self):
         files = {'en/t.ftl': b'item = Item', 's.js': b'"item"' + b' ' * (2 << 20)}
         self.assertEqual(rows(files), [])
