@@ -10,6 +10,11 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--lifecycle"])
+        {
+            ApplicationConfiguration.Initialize();
+            return LifeDesk.Open();
+        }
         if (args is ["--close-preferences"])
         {
             ApplicationConfiguration.Initialize();

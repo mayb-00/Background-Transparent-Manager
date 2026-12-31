@@ -1,0 +1,123 @@
+using System.Security.Principal;
+using BTM.Core;
+
+namespace BTM.App;
+
+internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
+{
+    private readonly LifeTrack[] tracks = apps.Select(_ => new LifeTrack()).ToArray();
+    private readonly Queue<string>[] history = apps.Select(_ => new Queue<string>()).ToArray();
+    private readonly bool[] paused = new bool[apps.Length];
+    private readonly string[] login = new string[apps.Length];
+    private readonly Dictionary<string, string?> roots = new();
+    private bool busy;
+    private int Selected => view.Apps.SelectedIndices.Count == 1 ? view.Apps.SelectedIndices[0] : -1;
+
+    internal static int Open()
+    {
+        using var user = WindowsIdentity.GetCurrent();
+        using var lease = new Mutex(false, @"Local\BTM.LifeDesk", out bool first);
+        if (!first || new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) return 2;
+        try
+        {
+            var apps = CatalogRuntime.Load().Profiles.Where(p => p.Id is "bilibili" or "qqlive" or "iqiyi" or
+                "qqmusic" or "thunder" or "netease-music" or "douyin" or "wps-office").ToArray();
+            if (apps.Length == 0) throw new InvalidDataException();
+            using var view = new LifeView();
+            new LifeDesk(view, apps).Run();
+            return 0;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            MessageBox.Show("无法打开启动与退出面板，请检查受审资料是否齐全。", "见微");
+            return 2;
+        }
+    }
+
+    private void Run()
+    {
+        using var timer = new System.Windows.Forms.Timer { Interval = 1500 };
+        foreach (var p in apps) view.Apps.Items.Add(new ListViewItem(new[] { p.Name, "正在核对", "仅观察" }));
+        view.Login.Text = "核对登录入口";
+        view.Status.Text = "只读观察 · 不处理进程，不读取文档、视频或剪贴板内容。";
+        view.Apps.SelectedIndexChanged += (_, _) => Show();
+        view.Pause.Click += (_, _) =>
+        {
+            int i = Selected;
+            if (i < 0 || busy) return;
+            paused[i] = !paused[i];
+            history[i].Clear();
+            tracks[i].Observe(0, null, 0, true);
+            view.Apps.Items[i].SubItems[1].Text = paused[i] ? "—" : "重新核对";
+            view.Apps.Items[i].SubItems[2].Text = paused[i] ? "已暂停观察" : "仅观察";
+            Show();
+        };
+        view.Login.Click += async (_, _) => await Tick(Selected);
+        view.RefreshNow.Click += async (_, _) => await Tick();
+        timer.Tick += async (_, _) => await Tick();
+        view.Shown += async (_, _) => { view.Apps.Items[0].Selected = true; await Tick(); if (!view.IsDisposed) timer.Start(); };
+        Application.Run(view);
+    }
+
+    private void Show()
+    {
+        int i = Selected;
+        view.Pause.Enabled = view.Login.Enabled = i >= 0 && !busy;
+        view.RefreshNow.Enabled = !busy;
+        if (i < 0) { view.Detail.Clear(); return; }
+        view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
+        string text = $"{apps[i].Name} · 档案 {apps[i].ReviewedVersion} · 路径采样不证明使用目的或任务完成。\r\n" +
+            string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
+        if (view.Detail.Text != text) view.Detail.Text = text;
+    }
+
+    private async Task Tick(int check = -1)
+    {
+        if (busy || view.IsDisposed) return;
+        busy = true;
+        Show();
+        try
+        {
+            var batch = await Task.Run(() =>
+            {
+                foreach (var p in apps)
+                    if (!roots.ContainsKey(p.Id) || check >= 0 && p == apps[check])
+                    {
+                        CatalogDrift.Inspect(p, out var root);
+                        roots[p.Id] = root;
+                    }
+                string? info = check >= 0 ? CatalogLogin.Describe(apps[check]) : null;
+                var groups = new LifePulse(roots).Sample(apps.Where((_, i) => !paused[i]).ToArray());
+                return (info, groups, visible: groups.ToDictionary(x => x.Key, x => x.Value == null ? 0 : LifePulse.Visible(x.Value)));
+            });
+            if (view.IsDisposed) return;
+            if (check >= 0) login[check] = batch.info!.ReplaceLineEndings("\r\n");
+            long now = Environment.TickCount64;
+            for (int i = 0; i < apps.Length; i++)
+            {
+                if (paused[i]) continue;
+                string id = apps[i].Id;
+                var group = batch.groups[id];
+                string reason = tracks[i].Observe(now, group, batch.visible[id], false);
+                view.Apps.Items[i].SubItems[1].Text = group == null ? "未能核实" : $"{group.Length} 个匹配进程";
+                var events = history[i];
+                if (events.Count == 0 || !events.Last().EndsWith(reason, StringComparison.Ordinal))
+                {
+                    if (events.Count == 8) events.Dequeue();
+                    events.Enqueue($"{DateTime.Now:HH:mm:ss}  {reason}");
+                }
+            }
+            view.Status.Text = $"{DateTime.Now:HH:mm:ss} · 仅观察受审路径，来源未确认，不执行清理。";
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            if (!view.IsDisposed)
+            {
+                view.Status.Text = "本次采样不完整，未执行操作。";
+                foreach (var t in tracks) t.Observe(0, null, 0, false);
+                foreach (ListViewItem item in view.Apps.Items) item.SubItems[1].Text = "未知";
+            }
+        }
+        finally { busy = false; if (!view.IsDisposed) Show(); }
+    }
+}

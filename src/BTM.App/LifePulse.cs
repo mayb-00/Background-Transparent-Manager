@@ -7,7 +7,7 @@ using BTM.Core;
 namespace BTM.App;
 
 [SupportedOSPlatform("windows")]
-internal sealed class LifePulse
+internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots)
 {
     // Name matches are observations only, never proof of ownership or authority to act.
     internal Dictionary<string, string[]?> Sample(OfflineProfile[] profiles)
@@ -15,10 +15,16 @@ internal sealed class LifePulse
         var result = profiles.ToDictionary(p => p.Id, _ => (string[]?)null);
         var hits = profiles.ToDictionary(p => p.Id, _ => new List<string>());
         var uncertain = new HashSet<string>();
+        var paths = new Dictionary<string, HashSet<string>>();
         var names = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var profile in profiles)
         {
-            if (profile.Images.Length == 0) uncertain.Add(profile.Id);
+            if (profile.Images.Length == 0 || !roots.TryGetValue(profile.Id, out var root) || root == null)
+            {
+                uncertain.Add(profile.Id);
+                continue;
+            }
+            paths.Add(profile.Id, profile.Images.Select(i => Path.Combine(root, i.File)).ToHashSet(StringComparer.OrdinalIgnoreCase));
             foreach (var image in profile.Images)
             {
                 string name = Path.GetFileNameWithoutExtension(image.File);
@@ -39,7 +45,10 @@ internal sealed class LifePulse
                     // A newer PID generation cannot safely be paired with the snapshot name.
                     if (created > before) { uncertain.UnionWith(ids); return; }
                     string identity = Identity(process.Id, created);
-                    foreach (string id in ids) hits[id].Add(identity);
+                    string? path = CatalogRuntime.Image(process);
+                    if (path == null || process.HasExited) { uncertain.UnionWith(ids); return; }
+                    foreach (string id in ids)
+                        if (paths[id].Contains(path)) hits[id].Add(identity);
                 }
                 catch (Exception e) when (Unavailable(e)) { uncertain.UnionWith(ids); }
             });

@@ -28,7 +28,7 @@ internal static partial class CatalogRuntime
     private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int id);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool QueryFullProcessImageName(SafeProcessHandle process, int flags, System.Text.StringBuilder name, ref int size);
-    private static string? Image(Process p)
+    internal static string? Image(Process p)
     {
         using var handle = OpenProcess(0x1000, false, p.Id);
         int size = 1024;
