@@ -12,14 +12,19 @@ namespace BTM.App;
 internal static class NativeWatchLogin
 {
     private const string Run = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string Name = "BTM.NativeWatch";
+    private const string Approval = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    private const string NativeName = "BTM.NativeWatch";
+    private const string LifeName = "BTM.LifeDesk";
     private enum State { Missing, Exact, Conflict }
 
-    internal static bool Registered()
+    internal static bool Registered() => IsRegistered(NativeName);
+    internal static bool LifeRegistered() => IsRegistered(LifeName);
+
+    private static bool IsRegistered(string name)
     {
-        string command = Command();
+        string command = Command(name);
         using var key = Registry.CurrentUser.OpenSubKey(Run);
-        return key != null && Read(key, command) switch
+        return key != null && Read(key, name, command) switch
         {
             State.Missing => false,
             State.Exact => true,
@@ -28,9 +33,12 @@ internal static class NativeWatchLogin
     }
 
     // Only called after explicit confirmation in the main UI.
-    internal static void Change(bool enable)
+    internal static void Change(bool enable) => SetRegistration(NativeName, enable);
+    internal static void ChangeLife(bool enable) => SetRegistration(LifeName, enable);
+
+    private static void SetRegistration(string name, bool enable)
     {
-        string command = Command();
+        string command = Command(name);
         using var key = enable ? Registry.CurrentUser.CreateSubKey(Run) : Registry.CurrentUser.OpenSubKey(Run, writable: true);
         if (key == null)
         {
@@ -38,15 +46,35 @@ internal static class NativeWatchLogin
             throw new IOException("无法打开当前用户的登录启动项。");
         }
 
-        State before = Read(key, command);
+        State before = Read(key, name, command);
         if (before == State.Conflict)
             throw new InvalidOperationException("同名登录启动项与当前安装不符，未作更改。");
         State expected = enable ? State.Exact : State.Missing;
         if (before == expected) return;
-        if (enable) key.SetValue(Name, command, RegistryValueKind.String);
-        else key.DeleteValue(Name);
-        if (Read(key, command) != expected)
+        if (enable)
+        {
+            if (name == LifeName) RequireNoLifeOverride();
+            key.SetValue(name, command, RegistryValueKind.String);
+        }
+        else key.DeleteValue(name);
+        if (Read(key, name, command) != expected)
             throw new IOException("登录启动项回读不符，请核对系统设置。");
+    }
+
+    // Query existence only: even malformed or unknown overrides belong to Windows.
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int RegGetValueW(SafeRegistryHandle key, string subKey, string name,
+        uint flags, nint type, nint data, nint size);
+
+    private static void RequireNoLifeOverride()
+    {
+        const uint anyTypeNoExpand = 0x0000ffff | 0x10000000;
+        using var user = Registry.CurrentUser.Handle;
+        int error = RegGetValueW(user, Approval, LifeName, anyTypeNoExpand, 0, 0, 0);
+        if (error == 0)
+            throw new InvalidOperationException("系统已有同名启动审批设置，请在 Windows 中核对，未登记。");
+        if (error != 2) // Only ERROR_FILE_NOT_FOUND proves absence.
+            throw new IOException($"无法核对系统启动审批设置（{error}），未登记。");
     }
 
     // Read type and raw bytes together. Do not expand variables, normalize malformed
@@ -55,12 +83,12 @@ internal static class NativeWatchLogin
     private static extern int RegQueryValueExW(SafeRegistryHandle key, string name, nint reserved,
         out uint type, [Out] byte[] data, ref uint size);
 
-    private static State Read(RegistryKey key, string command)
+    private static State Read(RegistryKey key, string name, string command)
     {
         byte[] expected = Encoding.Unicode.GetBytes(command + '\0');
         byte[] actual = new byte[expected.Length];
         uint size = (uint)actual.Length;
-        int error = RegQueryValueExW(key.Handle, Name, 0, out uint type, actual, ref size);
+        int error = RegQueryValueExW(key.Handle, name, 0, out uint type, actual, ref size);
         return error switch
         {
             2 => State.Missing, // ERROR_FILE_NOT_FOUND
@@ -70,11 +98,16 @@ internal static class NativeWatchLogin
         };
     }
 
-    private static string Command()
+    private static string Command(string entryName)
     {
         var invalid = new InvalidOperationException("仅支持固定安装目录中的独立发布版 BTM.exe。");
         string exe = Environment.ProcessPath ?? throw invalid;
-        string command = $"\"{exe}\" --native-watch";
+        string command = entryName switch
+        {
+            NativeName => $"\"{exe}\" --native-watch",
+            LifeName => $"\"{exe}\" --lifecycle-tray",
+            _ => throw invalid
+        };
         if (command.Length >= 260 || exe.Contains('%') || !Path.IsPathFullyQualified(exe) ||
             Path.GetPathRoot(exe)?.Length != 3 || Path.GetFullPath(exe) != exe ||
             Path.GetFileName(exe) != "BTM.exe" || Assembly.GetEntryAssembly() != typeof(NativeWatchLogin).Assembly)
