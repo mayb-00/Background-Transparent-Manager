@@ -65,6 +65,12 @@ internal static class PreferenceStore
         {
             "ldplayer" => "ldplayer.bin",
             "douyin" => "douyin.bin",
+            "life-bilibili" => "life-bilibili.bin",
+            "life-qqmusic" => "life-qqmusic.bin",
+            "life-netease-music" => "life-netease-music.bin",
+            "life-iqiyi" => "life-iqiyi.bin",
+            "life-qqlive" => "life-qqlive.bin",
+            "life-thunder" => "life-thunder.bin",
             _ => throw new ArgumentOutOfRangeException(nameof(app))
         };
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
