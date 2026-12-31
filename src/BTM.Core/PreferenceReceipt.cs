@@ -11,8 +11,10 @@ public sealed record PreferenceReceipt(string App, string Binding, string Origin
     internal static bool IsSaveOnlyApp(string app) => app is
         "life-bilibili" or "life-qqmusic" or "life-netease-music" or "life-iqiyi" or "life-qqlive" or "life-thunder";
 
+    internal static bool IsDisableOnlySlot(string app) => app is "life-thunder-links" or "life-bilibili-login";
+
     private bool Valid => Id != Guid.Empty && Binding is { Length: 64 } && Binding.All(char.IsAsciiHexDigitUpper) &&
-        (App == "life-thunder-links" ? !Trial && Original == "on" && Target == "off" :
+        (IsDisableOnlySlot(App) ? !Trial && Original == "on" && Target == "off" :
         App == "ldplayer"
             ? (Original, Target) is ("confirm", "exit") or ("exit", "confirm")
             : (App == "douyin" || (!Trial && IsSaveOnlyApp(App))) &&

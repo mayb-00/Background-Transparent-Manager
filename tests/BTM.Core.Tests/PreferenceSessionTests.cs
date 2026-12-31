@@ -86,10 +86,12 @@ public class PreferenceSessionTests
         }
     }
 
-    [Fact]
-    public void LinkRecognitionOnlyDisablesAndRequiresItsOwnReceiptToEnable()
+    [Theory]
+    [InlineData("life-thunder-links", "life-thunder")]
+    [InlineData("life-bilibili-login", "life-bilibili")]
+    public void DisableOnlySlotRequiresItsOwnReceiptToEnable(string slot, string closeSlot)
     {
-        var port = new Port("life-thunder-links") { Current = "off" };
+        var port = new Port(slot) { Current = "off", AfterStage = () => Assert.Fail() };
         var session = new PreferenceSession(port);
         Assert.False(session.Read().CanApply);
         Assert.Throws<InvalidOperationException>(() => session.Save(session.Read(), default));
@@ -97,11 +99,15 @@ public class PreferenceSessionTests
         var before = session.Read();
         Assert.Throws<InvalidOperationException>(() => session.Experiment(before, (_, _) => Assert.Fail(),
             () => Assert.Fail(), _ => Assert.Fail(), default));
+        Assert.Null(port.Raw);
+        Assert.Equal(0, port.Writes);
+        port.AfterStage = null;
         var saved = session.Save(before, default);
+        Assert.Equal(slot, saved.Pending!.App);
         Assert.Equal("off", saved.Current);
         Assert.Equal("changed", saved.State);
         Assert.Throws<InvalidDataException>(() => (saved.Pending! with { Trial = true }).Encode());
-        Assert.Throws<InvalidDataException>(() => (saved.Pending! with { App = "life-thunder" }).Encode());
+        Assert.Throws<InvalidDataException>(() => (saved.Pending! with { App = closeSlot }).Encode());
         Assert.Throws<InvalidDataException>(() => (saved.Pending! with { Original = "off", Target = "on" }).Encode());
         port.Binding = new('B', 64);
         Assert.Throws<InvalidOperationException>(() => session.Restore(saved));
@@ -113,6 +119,30 @@ public class PreferenceSessionTests
     }
 
     [Theory]
+    [InlineData("life-thunder-links", "life-bilibili-login", "off")]
+    [InlineData("life-bilibili-login", "life-thunder-links", "off")]
+    [InlineData("life-bilibili-login", "life-bilibili", "tray")]
+    [InlineData("life-bilibili", "life-bilibili-login", "off")]
+    public void ForeignReceiptCannotRestoreEvenWithSameBinding(string source, string slot, string current)
+    {
+        var origin = new Port(source) { Current = source == "life-bilibili" ? "exit" : "on" };
+        var writer = new PreferenceSession(origin);
+        writer.Save(writer.Read(), default);
+        var port = new Port(slot) { Current = current, Raw = origin.Raw };
+        var session = new PreferenceSession(port);
+        var view = session.Read();
+        Assert.Equal("conflict", view.State);
+        Assert.Throws<InvalidOperationException>(() => session.Restore(view));
+        Assert.Equal(0, port.Writes);
+        Assert.Equal(origin.Raw, port.Raw);
+    }
+
+    [Theory]
+    [InlineData("life-bilibili-login", "exit")]
+    [InlineData("life-bilibili-login", "tray")]
+    [InlineData("life-bilibili-login ", "on")]
+    [InlineData("life-bilibili-Login", "on")]
+    [InlineData("life-bilibili", "on")]
     [InlineData("life-thunder-links", "exit")]
     [InlineData("life-thunder", "on")]
     [InlineData("life-QQmusic", "exit")]

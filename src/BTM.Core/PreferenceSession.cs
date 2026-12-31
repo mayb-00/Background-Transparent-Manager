@@ -16,9 +16,10 @@ public interface IPreferencePort
 
 public sealed record PreferencePreview(string App, string Binding, string Current, PreferenceReceipt? Pending)
 {
-    public string Next => App == "life-thunder-links" ? (Current == "on" ? "off" : "on") : Current == "exit" ? App == "ldplayer" ? "confirm" : "tray" : "exit";
+    public string Next => PreferenceReceipt.IsDisableOnlySlot(App) ? (Current == "on" ? "off" : "on") : Current == "exit" ? App == "ldplayer" ? "confirm" : "tray" : "exit";
     public bool CanApply => Pending == null &&
-        ((App, Current) is ("ldplayer", "confirm") or ("douyin", "exit") or ("life-thunder-links", "on") ||
+        ((App, Current) is ("ldplayer", "confirm") or ("douyin", "exit") ||
+         (PreferenceReceipt.IsDisableOnlySlot(App) && Current == "on") ||
          (PreferenceReceipt.IsSaveOnlyApp(App) && Current is "tray" or "exit"));
     public string State => Pending?.Inspect(App, Binding, Current) ?? "none";
 }
@@ -31,8 +32,8 @@ public sealed class PreferenceSession(IPreferencePort port)
         var receipt = raw == null ? null : PreferenceReceipt.Decode(raw);
         var (binding, value) = port.Read();
         var view = new PreferencePreview(port.App, binding, value, receipt);
-        // Recognition may only be enabled again by restoring a matching receipt.
-        if (port.App == "life-thunder-links" && value == "off")
+        // Disable-only slots may only be re-enabled by restoring a matching receipt.
+        if (PreferenceReceipt.IsDisableOnlySlot(port.App) && value == "off")
             _ = new PreferenceReceipt(port.App, binding, "on", "off", false, Guid.NewGuid()).Encode();
         else _ = new PreferenceReceipt(port.App, binding, value, view.Next, false, Guid.NewGuid()).Encode();
         return view;
@@ -92,7 +93,7 @@ public sealed class PreferenceSession(IPreferencePort port)
     public void Experiment(PreferencePreview approved, Action<PreferencePreview, CancellationToken> observe,
         Action beginRecovery, Action<PreferencePreview> restored, CancellationToken stop)
     {
-        if (approved.Pending != null || approved.App == "life-thunder-links" || PreferenceReceipt.IsSaveOnlyApp(approved.App)) throw new InvalidOperationException();
+        if (approved.Pending != null || PreferenceReceipt.IsDisableOnlySlot(approved.App) || PreferenceReceipt.IsSaveOnlyApp(approved.App)) throw new InvalidOperationException();
         PreferenceReceipt? trial = null;
         try
         {
