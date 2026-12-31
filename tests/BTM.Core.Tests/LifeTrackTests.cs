@@ -51,7 +51,7 @@ public sealed class LifeTrackTests
         Assert.Contains("保护", At(11000, "b"));
         At(11001);
         Assert.Contains("宽限", At(16000));
-        Assert.Contains("已观察到退出", At(16001));
+        Assert.Contains("任务是否结束仍未知", At(16001));
         Assert.Contains("再次启动", At(16002, "c"));
     }
 

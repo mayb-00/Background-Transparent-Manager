@@ -38,7 +38,7 @@ public sealed class LifeTrack
             live.Clear();
             if (emptySince is not long since)
                 return interrupted ? "采样中断后重新观察，未见实例。" : "未见实例。";
-            return nowMs - since < GraceMs ? "暂未见实例，退出宽限中。" : "持续未见实例，已观察到退出。";
+            return nowMs - since < GraceMs ? "暂未见实例，退出宽限中。" : "连续采样未见匹配实例，任务是否结束仍未知。";
         }
 
         // Only a continuously surviving, strictly earlier cohort can witness a possible handoff.
