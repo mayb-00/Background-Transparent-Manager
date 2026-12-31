@@ -33,7 +33,7 @@ internal static class PlayerAudio
                 if (only.SessionId == current.SessionId && CatalogRuntime.SameOwner(only) &&
                     StringComparer.OrdinalIgnoreCase.Equals(path, CatalogRuntime.Image(only)) &&
                     LifePulse.VisiblePlayerOwners(profile.Id, ids).Count == 0 && !only.HasExited)
-                    return "播放器进程仍在，未见匹配的可见播放窗口。可能已收进托盘，未核实音频，请保留实例。";
+                    return "播放器进程仍在，未见匹配的播放窗口。可能已收进托盘或使用小窗，未核实音频，请保留实例。";
             }
             var p = candidates.Single(candidate => owners.Contains(candidate.Id));
             var started = p.StartTime;

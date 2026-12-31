@@ -79,19 +79,13 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IRea
 
     internal static HashSet<int> VisiblePlayerOwners(string id, HashSet<int> candidates)
     {
-        var expected = id switch
-        {
-            "qqlive" => "EVO_WidgetWin_0",
-            "iqiyi" => "244BF600-9015-42B0-A566-67F4EF764FB6",
-            _ => throw new ArgumentException(nameof(id))
-        };
         var owners = new HashSet<int>();
         if (!EnumWindows((h, _) =>
         {
             uint thread = GetWindowThreadProcessId(h, out int pid);
             if (thread != 0 && candidates.Contains(pid) && IsWindowVisible(h) &&
-                PreferenceSurface.Class(h) == expected && GetWindowRect(h, out var rect) &&
-                rect.Right > rect.Left && rect.Bottom > rect.Top &&
+                GetWindowRect(h, out var rect) && PlayerSurface.Candidate(id, PreferenceSurface.Class(h),
+                    (long)rect.Right - rect.Left, (long)rect.Bottom - rect.Top, PreferenceSurface.IsIconic(h)) &&
                 GetWindowThreadProcessId(h, out int again) == thread && again == pid && IsWindowVisible(h)) owners.Add(pid);
             return true;
         }, 0)) throw new InvalidOperationException();
