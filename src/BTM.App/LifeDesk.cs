@@ -12,6 +12,11 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     private readonly string[] login = new string[apps.Length];
     private readonly Dictionary<string, string?> roots = new();
     private Dictionary<string, string?>? players;
+    private readonly LifeCard?[] layouts = apps.Select(p =>
+    {
+        try { return LifeCard.Load(p); }
+        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+    }).ToArray();
     private bool busy;
     private int Selected => view.Apps.SelectedIndices.Count == 1 ? view.Apps.SelectedIndices[0] : -1;
 
@@ -41,6 +46,15 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         using var timer = new System.Windows.Forms.Timer { Interval = 1500 };
         foreach (var p in apps) view.Apps.Items.Add(new ListViewItem(new[] { p.Name, "正在核对", "仅观察" }));
         view.Login.Text = "核对登录入口";
+        view.Undo.Visible = false;
+        view.ExitPanel.Text = "原生关闭行为…";
+        view.ExitPanel.Click += (_, _) =>
+        {
+            int i = Selected;
+            if (i < 0 || layouts[i] is not { } card || busy) return;
+            using var form = new LifeChoice(apps[i], card);
+            form.ShowDialog(view);
+        };
         view.Status.Text = "只读观察 · 仅匹配档案路径，不验证版本，不处理进程。";
         view.Apps.SelectedIndexChanged += (_, _) => Show();
         view.Pause.Click += (_, _) =>
@@ -65,10 +79,12 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     {
         int i = Selected;
         view.Pause.Enabled = view.Login.Enabled = i >= 0 && !busy;
+        view.ExitPanel.Enabled = i >= 0 && !busy && layouts[i] != null;
         view.RefreshNow.Enabled = !busy;
         if (i < 0) { view.Detail.Clear(); return; }
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
         string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +
+            (layouts[i] is { } card ? $"可管理关闭行为：{card.Route}\r\n" : "") +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
         if (view.Detail.Text != text) view.Detail.Text = text;
     }

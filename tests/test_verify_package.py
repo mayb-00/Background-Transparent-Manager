@@ -80,7 +80,7 @@ class PackageTests(unittest.TestCase):
 
     def test_private_adaptation_inputs_rejected_before_and_after_archiving(self):
         for marker in ('BTM.Edition.pin', 'BTM.Close.card', 'BTM.Shell.card', 'BTM.Login.routes', 'BTM.Behavior.notes', 'BTM.Lumen.facts',
-                       'BTM.Life.observers', 'BTM.Gear.normal', 'BTM.Gear.alternate',
+                       'BTM.Life.observers', 'BTM.Life.close', 'BTM.Gear.normal', 'BTM.Gear.alternate',
                        'BTM.LabProfile.json', 'BTM.HostDemoProfile.json'):
             self.files['BTM.dll'] = marker.encode('utf-16-le')
             self.verify(True, tree=True)

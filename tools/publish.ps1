@@ -28,7 +28,7 @@ $source = @()
 if ($OfflineSource) {
     $source = @('--source', (Resolve-Path -LiteralPath $OfflineSource).Path, '-p:NuGetAudit=false')
 }
-$privateProperties = @('LabProfile','HostDemoProfile','EditionPin','CloseCard','CloseGear','ShellCard','LoginRoutes','LifeObservers','BehaviorNotes','LumenFacts')
+$privateProperties = @('LabProfile','HostDemoProfile','EditionPin','CloseCard','CloseGear','ShellCard','LoginRoutes','LifeObservers','LifeClose','BehaviorNotes','LumenFacts')
 $empty = @($privateProperties | ForEach-Object { "-p:${_}=" })
 $options = $empty
 if ($RuleFile) { $RuleFile = (Resolve-Path -LiteralPath $RuleFile).Path }
