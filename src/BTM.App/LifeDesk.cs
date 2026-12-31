@@ -20,6 +20,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     private readonly string[] receipts = new string[apps.Length];
     private bool busy;
     private readonly string?[] checks = new string?[apps.Length];
+    private readonly bool[] checking = new bool[apps.Length];
 
     // A stored receipt is not evidence that the native setting is still in effect.
     private void RefreshChoice(int i)
@@ -87,15 +88,16 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.CheckViewer.Click += async (_, _) =>
         {
             int i = Selected;
-            if (i < 0 || apps[i].Id is not ("thunder" or "iqiyi" or "qqlive") || paused[i] || busy) return;
-            busy = true;
+            if (i < 0 || apps[i].Id is not ("thunder" or "iqiyi" or "qqlive") || paused[i] || busy || checking[i]) return;
+            checking[i] = true;
+            checks[i] = "单次核对进行中，完成前不能暂停此项。\r\n";
             Show();
             try
             {
-                string result = apps[i].Id == "thunder" ? await Task.Run(() => LinkViewer.Inspect(apps[i])) : await PlayerAudio.Inspect(apps[i]);
+                string result = await Task.Run(() => apps[i].Id == "thunder" ? LinkViewer.Inspect(apps[i]) : PlayerAudio.Inspect(apps[i]));
                 checks[i] = $"{DateTime.Now:HH:mm:ss} 单次核对：{result}\r\n";
             }
-            finally { busy = false; if (!view.IsDisposed) Show(); }
+            finally { checking[i] = false; if (!view.IsDisposed) Show(); }
         };
         view.ExitPanel.Text = "原生关闭行为…";
         view.ExitPanel.Click += (_, _) =>
@@ -112,7 +114,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.Pause.Click += (_, _) =>
         {
             int i = Selected;
-            if (i < 0 || busy) return;
+            if (i < 0 || busy || checking[i]) return;
             paused[i] = !paused[i];
             checks[i] = null;
             history[i].Clear();
@@ -131,7 +133,8 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     private void Show()
     {
         int i = Selected;
-        view.Pause.Enabled = view.Login.Enabled = i >= 0 && !busy;
+        view.Login.Enabled = i >= 0 && !busy;
+        view.Pause.Enabled = i >= 0 && !busy && !checking[i];
         view.ExitPanel.Enabled = i >= 0 && !busy && layouts[i] != null;
         view.ExitPanel.Text = i >= 0 && layouts[i]?.Links == true ? "原生链接识别…" : "原生关闭行为…";
         view.RefreshNow.Enabled = !busy;
@@ -139,7 +142,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         bool player = i >= 0 && apps[i].Id is "iqiyi" or "qqlive";
         view.CheckViewer.Text = player ? "核对播放器音频" : "核对监听窗口";
         view.CheckViewer.Visible = player || thunder;
-        view.CheckViewer.Enabled = (player || thunder) && !paused[i] && !busy;
+        view.CheckViewer.Enabled = (player || thunder) && !paused[i] && !busy && !checking[i];
         if (i < 0) { view.Detail.Clear(); return; }
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
         string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +

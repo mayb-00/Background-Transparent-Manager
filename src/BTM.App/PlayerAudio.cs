@@ -8,21 +8,11 @@ namespace BTM.App;
 internal static class PlayerAudio
 {
     private const string Unknown = "无法核实本地播放器的音频会话，保留实例。";
-    private static int running;
-
-    internal static async Task<string> Inspect(OfflineProfile profile)
+    internal static string Inspect(OfflineProfile profile)
     {
-        if (profile.Id is not ("iqiyi" or "qqlive") || Interlocked.Exchange(ref running, 1) != 0) return Unknown;
-        try
-        {
-            return await Task.Run(() =>
-            {
-                try { return Read(profile); }
-                catch (Exception e) when (e is not OutOfMemoryException) { return Unknown; }
-                finally { Volatile.Write(ref running, 0); }
-            }).WaitAsync(TimeSpan.FromSeconds(5));
-        }
-        catch (TimeoutException) { return Unknown; }
+        if (profile.Id is not ("iqiyi" or "qqlive")) return Unknown;
+        try { return Read(profile); }
+        catch (Exception e) when (e is not OutOfMemoryException) { return Unknown; }
     }
 
     private static string Read(OfflineProfile profile)
