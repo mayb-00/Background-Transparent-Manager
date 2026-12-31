@@ -39,7 +39,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         using var timer = new System.Windows.Forms.Timer { Interval = 1500 };
         foreach (var p in apps) view.Apps.Items.Add(new ListViewItem(new[] { p.Name, "正在核对", "仅观察" }));
         view.Login.Text = "核对登录入口";
-        view.Status.Text = "只读观察 · 不处理进程，不读取文档、视频或剪贴板内容。";
+        view.Status.Text = "只读观察 · 仅匹配档案路径，不验证版本，不处理进程。";
         view.Apps.SelectedIndexChanged += (_, _) => Show();
         view.Pause.Click += (_, _) =>
         {
@@ -53,7 +53,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
             Show();
         };
         view.Login.Click += async (_, _) => await Tick(Selected);
-        view.RefreshNow.Click += async (_, _) => await Tick();
+        view.RefreshNow.Click += async (_, _) => await Tick(refreshPaths: true);
         timer.Tick += async (_, _) => await Tick();
         view.Shown += async (_, _) => { view.Apps.Items[0].Selected = true; await Tick(); if (!view.IsDisposed) timer.Start(); };
         Application.Run(view);
@@ -66,12 +66,12 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.RefreshNow.Enabled = !busy;
         if (i < 0) { view.Detail.Clear(); return; }
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
-        string text = $"{apps[i].Name} · 档案 {apps[i].ReviewedVersion} · 路径采样不证明使用目的或任务完成。\r\n" +
+        string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n路径采样不证明使用目的或任务完成。\r\n" +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
         if (view.Detail.Text != text) view.Detail.Text = text;
     }
 
-    private async Task Tick(int check = -1)
+    private async Task Tick(int check = -1, bool refreshPaths = false)
     {
         if (busy || view.IsDisposed) return;
         busy = true;
@@ -80,14 +80,17 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         {
             var batch = await Task.Run(() =>
             {
-                foreach (var p in apps)
-                    if (!roots.ContainsKey(p.Id) || check >= 0 && p == apps[check])
-                    {
-                        CatalogDrift.Inspect(p, out var root);
-                        roots[p.Id] = root;
-                    }
-                string? info = check >= 0 ? CatalogLogin.Describe(apps[check]) : null;
-                var groups = new LifePulse(roots).Sample(apps.Where((_, i) => !paused[i]).ToArray());
+                var active = apps.Where((_, i) => !paused[i]).ToArray();
+                if (refreshPaths) roots.Clear();
+                foreach (var p in active)
+                    if (!roots.ContainsKey(p.Id)) roots[p.Id] = CatalogDrift.ObservationRoot(p);
+                string? info = null;
+                if (check >= 0)
+                {
+                    try { info = CatalogLogin.Describe(apps[check]); }
+                    catch (Exception e) when (e is not OutOfMemoryException) { info = "本次登录入口核对失败。"; }
+                }
+                var groups = new LifePulse(roots).Sample(active);
                 return (info, groups, visible: groups.ToDictionary(x => x.Key, x => x.Value == null ? 0 : LifePulse.Visible(x.Value)));
             });
             if (view.IsDisposed) return;
@@ -107,7 +110,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                     events.Enqueue($"{DateTime.Now:HH:mm:ss}  {reason}");
                 }
             }
-            view.Status.Text = $"{DateTime.Now:HH:mm:ss} · 仅观察受审路径，来源未确认，不执行清理。";
+            view.Status.Text = $"{DateTime.Now:HH:mm:ss} · 仅匹配档案路径，不验证版本，来源未确认，不执行清理。";
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

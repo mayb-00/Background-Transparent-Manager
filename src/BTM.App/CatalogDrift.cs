@@ -5,11 +5,11 @@ namespace BTM.App;
 
 internal static class CatalogDrift
 {
-    internal static (string State, ImageReview[] Images) Inspect(OfflineProfile profile, out string? verifiedRoot)
+    private static (string Scope, string? Candidate) FindRoot(OfflineProfile profile)
     {
-        verifiedRoot = null;
         try
         {
+            var parts = profile.Folder.Split('\\');
             var roots = new List<string>();
             int unresolved = 0;
             foreach (var drive in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed))
@@ -18,7 +18,7 @@ internal static class CatalogDrift
                 try
                 {
                     if (!drive.IsReady) { unresolved++; continue; }
-                    foreach (var part in profile.Folder.Split('\\'))
+                    foreach (var part in parts)
                     {
                         path = Path.Combine(path, part);
                         var attributes = File.GetAttributes(path);
@@ -30,13 +30,30 @@ internal static class CatalogDrift
                 catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { }
                 catch (Exception e) when (e is not OutOfMemoryException) { unresolved++; }
             }
-            var scope = ImageReview.Scope(roots.Count, unresolved);
-            if (roots.Count != 1) return (scope, []);
+            return (ImageReview.Scope(roots.Count, unresolved), roots.Count == 1 ? roots[0] : null);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return ("unavailable", null); }
+    }
+
+    // Path matching only; this is not a verified installation.
+    internal static string? ObservationRoot(OfflineProfile profile)
+    {
+        var (scope, root) = FindRoot(profile);
+        return scope == "unique" ? root : null;
+    }
+
+    internal static (string State, ImageReview[] Images) Inspect(OfflineProfile profile, out string? verifiedRoot)
+    {
+        verifiedRoot = null;
+        try
+        {
+            var (scope, root) = FindRoot(profile);
+            if (root == null) return (scope, []);
             var images = Enumerable.Range(0, profile.Images.Length)
-                .Select(i => ImageReview.Inspect(roots[0], profile, i, WindowsApi.SignedBy)).ToArray();
+                .Select(i => ImageReview.Inspect(root, profile, i, WindowsApi.SignedBy)).ToArray();
             string state = scope != "unique" ? scope : images.Any(r => r.State != "matched") ? "review-images" :
                 profile.Current ? "files-match" : "review-behavior";
-            if (state == "files-match") verifiedRoot = roots[0];
+            if (state == "files-match") verifiedRoot = root;
             return (state, images);
         }
         catch (Exception e) when (e is not OutOfMemoryException) { return ("unavailable", []); }
