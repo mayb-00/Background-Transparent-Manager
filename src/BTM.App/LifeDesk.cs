@@ -10,6 +10,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     private readonly bool[] paused = new bool[apps.Length];
     private readonly string[] login = new string[apps.Length];
     private readonly Dictionary<string, string?> roots = new();
+    private Dictionary<string, string>? players;
     private bool busy;
     private int Selected => view.Apps.SelectedIndices.Count == 1 ? view.Apps.SelectedIndices[0] : -1;
 
@@ -90,8 +91,10 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                     try { info = CatalogLogin.Describe(apps[check]); }
                     catch (Exception e) when (e is not OutOfMemoryException) { info = "本次登录入口核对失败。"; }
                 }
-                var groups = new LifePulse(roots).Sample(active);
-                return (info, groups, visible: groups.ToDictionary(x => x.Key, x => x.Value == null ? 0 : LifePulse.Visible(x.Value)));
+                if (players == null || refreshPaths) players = LifeObservers.Read(apps);
+                var pulse = new LifePulse(roots, players);
+                var groups = pulse.Sample(active);
+                return (info, groups, pulse.PlayerSeen, visible: groups.ToDictionary(x => x.Key, x => x.Value == null ? 0 : LifePulse.Visible(x.Value)));
             });
             if (view.IsDisposed) return;
             if (check >= 0) login[check] = batch.info!.ReplaceLineEndings("\r\n");
@@ -102,7 +105,10 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                 string id = apps[i].Id;
                 var group = batch.groups[id];
                 string reason = tracks[i].Observe(now, group, batch.visible[id], false);
-                view.Apps.Items[i].SubItems[1].Text = group == null ? "未能核实" : $"{group.Length} 个匹配进程";
+                bool player = batch.PlayerSeen.Contains(id);
+                if (player) reason = "本地播放器路径仍在，保留；不能仅凭入口退出判定播放结束。" + reason;
+                view.Apps.Items[i].SubItems[1].Text = player ? "本地播放器 · 保留" :
+                    group == null ? "未能核实" : $"{group.Length} 个匹配进程";
                 var events = history[i];
                 if (events.Count == 0 || !events.Last().EndsWith(reason, StringComparison.Ordinal))
                 {

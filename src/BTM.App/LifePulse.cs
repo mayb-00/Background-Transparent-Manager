@@ -7,8 +7,9 @@ using BTM.Core;
 namespace BTM.App;
 
 [SupportedOSPlatform("windows")]
-internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots)
+internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IReadOnlyDictionary<string, string> players)
 {
+    internal HashSet<string> PlayerSeen { get; } = [];
     // Name matches are observations only, never proof of ownership or authority to act.
     internal Dictionary<string, string[]?> Sample(OfflineProfile[] profiles)
     {
@@ -25,9 +26,10 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots)
                 continue;
             }
             paths.Add(profile.Id, profile.Images.Select(i => Path.Combine(root, i.File)).ToHashSet(StringComparer.OrdinalIgnoreCase));
-            foreach (var image in profile.Images)
+            if (players.TryGetValue(profile.Id, out var player)) paths[profile.Id].Add(player);
+            foreach (var file in paths[profile.Id])
             {
-                string name = Path.GetFileNameWithoutExtension(image.File);
+                string name = Path.GetFileNameWithoutExtension(file);
                 if (!names.TryGetValue(name, out var ids)) names.Add(name, ids = []);
                 ids.Add(profile.Id);
             }
@@ -48,7 +50,12 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots)
                     string? path = CatalogRuntime.Image(process);
                     if (path == null || process.HasExited) { uncertain.UnionWith(ids); return; }
                     foreach (string id in ids)
-                        if (paths[id].Contains(path)) hits[id].Add(identity);
+                    {
+                        if (!paths[id].Contains(path)) continue;
+                        hits[id].Add(identity);
+                        if (players.TryGetValue(id, out var player) && StringComparer.OrdinalIgnoreCase.Equals(path, player))
+                            PlayerSeen.Add(id);
+                    }
                 }
                 catch (Exception e) when (Unavailable(e)) { uncertain.UnionWith(ids); }
             });
