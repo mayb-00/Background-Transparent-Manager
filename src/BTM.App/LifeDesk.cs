@@ -17,7 +17,37 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         try { return LifeCard.Load(p); }
         catch (Exception e) when (e is not OutOfMemoryException) { return null; }
     }).ToArray();
+    private readonly string[] receipts = new string[apps.Length];
     private bool busy;
+
+    // A stored receipt is not evidence that the native setting is still in effect.
+    private void RefreshChoice(int i)
+    {
+        string id = "life-" + apps[i].Id;
+        string state = layouts[i] == null ? "仅观察" : "可管理关闭行为";
+        receipts[i] = "";
+        if (apps[i].Id is not ("douyin" or "wps-office"))
+        {
+            try
+            {
+                if (PreferenceStore.Load(id) is { } raw)
+                {
+                    var receipt = PreferenceReceipt.Decode(raw);
+                    if (receipt.App != id) throw new InvalidDataException();
+                    state = "有恢复记录";
+                    string original = receipt.Original == "tray" ? "最小化到托盘" : "退出程序";
+                    receipts[i] = $"记录中的原值：{original}。当前值未核实。" +
+                        (layouts[i] == null ? "缺少适配，请保留记录。" : "请在原生关闭行为中读取后再恢复。") + "\r\n";
+                }
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                state = "恢复记录无法核实";
+                receipts[i] = "无法核实恢复记录，请勿覆盖或删除。\r\n";
+            }
+        }
+        view.Apps.Items[i].SubItems[2].Text = (paused[i] ? "观察暂停 · " : "") + state;
+    }
     private int Selected => view.Apps.SelectedIndices.Count == 1 ? view.Apps.SelectedIndices[0] : -1;
 
     internal static int Open()
@@ -45,6 +75,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     {
         using var timer = new System.Windows.Forms.Timer { Interval = 1500 };
         foreach (var p in apps) view.Apps.Items.Add(new ListViewItem(new[] { p.Name, "正在核对", "仅观察" }));
+        for (int i = 0; i < apps.Length; i++) RefreshChoice(i);
         view.Login.Text = "核对登录入口";
         view.Undo.Visible = false;
         view.ExitPanel.Text = "原生关闭行为…";
@@ -54,6 +85,8 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
             if (i < 0 || layouts[i] is not { } card || busy) return;
             using var form = new LifeChoice(apps[i], card);
             form.ShowDialog(view);
+            RefreshChoice(i);
+            Show();
         };
         view.Status.Text = "只读观察 · 仅匹配档案路径，不验证版本，不处理进程。";
         view.Apps.SelectedIndexChanged += (_, _) => Show();
@@ -65,7 +98,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
             history[i].Clear();
             tracks[i].Observe(0, null, 0, true);
             view.Apps.Items[i].SubItems[1].Text = paused[i] ? "—" : "重新核对";
-            view.Apps.Items[i].SubItems[2].Text = paused[i] ? "已暂停观察" : "仅观察";
+            RefreshChoice(i);
             Show();
         };
         view.Login.Click += async (_, _) => await Tick(Selected);
@@ -85,6 +118,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
         string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +
             (layouts[i] is { } card ? $"可管理关闭行为：{card.Route}\r\n" : "") +
+            receipts[i] + (paused[i] ? "暂停仅停止观察，不会撤销原生设置。\r\n" : "") +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
         if (view.Detail.Text != text) view.Detail.Text = text;
     }
@@ -92,6 +126,8 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     private async Task Tick(int check = -1, bool refreshPaths = false)
     {
         if (busy || view.IsDisposed) return;
+        if (refreshPaths)
+            for (int i = 0; i < apps.Length; i++) RefreshChoice(i);
         busy = true;
         Show();
         try
