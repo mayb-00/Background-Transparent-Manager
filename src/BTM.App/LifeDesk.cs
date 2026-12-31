@@ -7,6 +7,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
 {
     private readonly LifeTrack[] tracks = apps.Select(_ => new LifeTrack()).ToArray();
     private readonly Queue<string>[] history = apps.Select(_ => new Queue<string>()).ToArray();
+    private readonly string?[] previous = new string?[apps.Length];
     private readonly bool[] paused = new bool[apps.Length];
     private readonly string[] login = new string[apps.Length];
     private readonly Dictionary<string, string?> roots = new();
@@ -112,8 +113,9 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                 view.Apps.Items[i].SubItems[1].Text = player ? "另见本地播放器" :
                     group == null ? "未能核实" : $"{group.Length} 个匹配进程";
                 var events = history[i];
-                if (events.Count == 0 || !events.Last().EndsWith(reason, StringComparison.Ordinal))
+                if (events.Count == 0 || previous[i] != reason)
                 {
+                    previous[i] = reason;
                     if (events.Count == 8) events.Dequeue();
                     events.Enqueue($"{DateTime.Now:HH:mm:ss}  {reason}");
                 }
