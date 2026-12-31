@@ -1,3 +1,4 @@
+using BTM.Core;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -147,11 +148,7 @@ internal static class LifeInput
             Input[] pair = [down, up];
             int size = Marshal.SizeOf<Input>();
             patch.Check(target, true);
-            uint sent = SendInput(2, pair, size);
-            if (sent == 0) throw new InvalidDataException();
-            if (sent == 1) SendInput(1, [up], size);
-            dispatched();
-            if (sent != 2) throw new InvalidDataException();
+            NativeInputPair.Send(() => SendInput(2, pair, size), () => SendInput(1, [up], size), dispatched);
         }
         finally
         {
