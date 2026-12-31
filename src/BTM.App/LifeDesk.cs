@@ -19,6 +19,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     }).ToArray();
     private readonly string[] receipts = new string[apps.Length];
     private bool busy;
+    private string viewerResult = "";
 
     // A stored receipt is not evidence that the native setting is still in effect.
     private void RefreshChoice(int i)
@@ -83,7 +84,19 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         foreach (var p in apps) view.Apps.Items.Add(new ListViewItem(new[] { p.Name, "正在核对", "仅观察" }));
         for (int i = 0; i < apps.Length; i++) RefreshChoice(i);
         view.Login.Text = "核对登录入口";
-        view.Undo.Visible = false;
+        view.CheckViewer.Click += async (_, _) =>
+        {
+            int i = Selected;
+            if (i < 0 || apps[i].Id != "thunder" || paused[i] || busy) return;
+            busy = true;
+            Show();
+            try
+            {
+                string result = await Task.Run(() => LinkViewer.Inspect(apps[i]));
+                viewerResult = $"{DateTime.Now:HH:mm:ss} 单次核对：{result}\r\n";
+            }
+            finally { busy = false; if (!view.IsDisposed) Show(); }
+        };
         view.ExitPanel.Text = "原生关闭行为…";
         view.ExitPanel.Click += (_, _) =>
         {
@@ -101,6 +114,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
             int i = Selected;
             if (i < 0 || busy) return;
             paused[i] = !paused[i];
+            if (apps[i].Id == "thunder") viewerResult = "";
             history[i].Clear();
             tracks[i].Observe(0, null, 0, true);
             view.Apps.Items[i].SubItems[1].Text = paused[i] ? "—" : "重新核对";
@@ -121,9 +135,13 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.ExitPanel.Enabled = i >= 0 && !busy && layouts[i] != null;
         view.ExitPanel.Text = i >= 0 && layouts[i]?.Links == true ? "原生链接识别…" : "原生关闭行为…";
         view.RefreshNow.Enabled = !busy;
+        bool thunder = i >= 0 && apps[i].Id == "thunder";
+        view.CheckViewer.Visible = thunder;
+        view.CheckViewer.Enabled = thunder && !paused[i] && !busy;
         if (i < 0) { view.Detail.Clear(); return; }
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
         string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +
+            (thunder ? viewerResult + "核对监听窗口只查窗口归属，不读取剪贴板内容。\r\n" : "") +
             (layouts[i] is { } card ? $"可管理{card.Title}：{card.Route}\r\n" : "") +
             receipts[i] + (paused[i] ? "暂停仅停止观察，不会撤销原生设置。\r\n" : "") +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];

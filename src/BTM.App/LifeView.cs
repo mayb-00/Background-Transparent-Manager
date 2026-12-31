@@ -22,7 +22,7 @@ internal sealed class LifeView : Form
     internal readonly Button Pause = new() { Text = "暂停", AutoSize = true };
     internal readonly Button RefreshNow = new() { Text = "立即刷新", AutoSize = true };
     internal readonly Button Login = new() { Text = "登录时启动…", AutoSize = true, Enabled = false };
-    internal readonly Button Undo = new() { Text = "撤销策略", AutoSize = true, Enabled = false };
+    internal readonly Button CheckViewer = new() { Text = "核对监听窗口", AutoSize = true, Visible = false };
     internal readonly Button ExitPanel = new() { Text = "退出策略…", AutoSize = true, Enabled = false };
     internal readonly Label Status = new() { AutoSize = true, Dock = DockStyle.Fill };
 
@@ -42,7 +42,7 @@ internal sealed class LifeView : Form
         Apps.Columns.Add("策略", 260);
 
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        actions.Controls.AddRange([Pause, RefreshNow, Login, Undo, ExitPanel]);
+        actions.Controls.AddRange([Pause, RefreshNow, Login, CheckViewer, ExitPanel]);
 
         var body = new TableLayoutPanel
         {
