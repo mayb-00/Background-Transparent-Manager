@@ -54,6 +54,56 @@ public class PreferenceSessionTests
         Assert.Equal(2, port.Writes);
     }
 
+    [Theory]
+    [InlineData("life-bilibili")]
+    [InlineData("life-qqmusic")]
+    [InlineData("life-netease-music")]
+    [InlineData("life-iqiyi")]
+    [InlineData("life-qqlive")]
+    [InlineData("life-thunder")]
+    public void SaveOnlyAppsSupportBothDirectionsButNeverStageTrials(string app)
+    {
+        foreach (var (original, target) in new[] { ("tray", "exit"), ("exit", "tray") })
+        {
+            var port = new Port(app) { Current = original, AfterStage = () => Assert.Fail() };
+            var session = new PreferenceSession(port);
+            var before = session.Read();
+            Assert.True(before.CanApply);
+            Assert.Throws<InvalidOperationException>(() => session.Experiment(before, (_, _) => Assert.Fail(),
+                () => Assert.Fail(), _ => Assert.Fail(), default));
+            Assert.Null(port.Raw);
+            Assert.Equal(0, port.Writes);
+
+            port.AfterStage = null;
+            var changed = session.Save(before, default);
+            Assert.Equal(target, changed.Current);
+            Assert.False(changed.Pending!.Trial);
+            Assert.False(changed.CanApply);
+            var reopened = new PreferenceSession(port);
+            Assert.Equal(before, reopened.Restore(reopened.Read()));
+            Assert.Null(port.Raw);
+            Assert.Equal(2, port.Writes);
+        }
+    }
+
+    [Theory]
+    [InlineData("life-QQmusic", "exit")]
+    [InlineData("life-thunder ", "tray")]
+    [InlineData("life-netease", "tray")]
+    [InlineData("life-bilibili-extra", "exit")]
+    [InlineData("life-qqlive", "confirm")]
+    public void UnsupportedPreviewsCannotSave(string app, string current)
+    {
+        var port = new Port(app) { Current = current };
+        var session = new PreferenceSession(port);
+        var preview = new PreferencePreview(app, port.Binding, current, null);
+        Assert.False(preview.CanApply);
+        Assert.Throws<InvalidDataException>(() => session.Read());
+        Assert.Throws<InvalidOperationException>(() => session.Save(preview, default));
+        Assert.Null(port.Raw);
+        Assert.Equal(0, port.Writes);
+    }
+
     [Fact]
     public void PreCancelAndStaleApprovalNeverStage()
     {

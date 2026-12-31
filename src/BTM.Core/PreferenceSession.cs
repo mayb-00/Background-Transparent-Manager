@@ -17,7 +17,9 @@ public interface IPreferencePort
 public sealed record PreferencePreview(string App, string Binding, string Current, PreferenceReceipt? Pending)
 {
     public string Next => Current == "exit" ? App == "ldplayer" ? "confirm" : "tray" : "exit";
-    public bool CanApply => Pending == null && (App, Current) is ("ldplayer", "confirm") or ("douyin", "exit");
+    public bool CanApply => Pending == null &&
+        ((App, Current) is ("ldplayer", "confirm") or ("douyin", "exit") ||
+         (PreferenceReceipt.IsSaveOnlyApp(App) && Current is "tray" or "exit"));
     public string State => Pending?.Inspect(App, Binding, Current) ?? "none";
 }
 
@@ -87,7 +89,7 @@ public sealed class PreferenceSession(IPreferencePort port)
     public void Experiment(PreferencePreview approved, Action<PreferencePreview, CancellationToken> observe,
         Action beginRecovery, Action<PreferencePreview> restored, CancellationToken stop)
     {
-        if (approved.Pending != null) throw new InvalidOperationException();
+        if (approved.Pending != null || PreferenceReceipt.IsSaveOnlyApp(approved.App)) throw new InvalidOperationException();
         PreferenceReceipt? trial = null;
         try
         {

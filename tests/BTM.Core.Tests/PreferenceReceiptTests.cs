@@ -33,7 +33,10 @@ public class PreferenceReceiptTests
     [Fact]
     public void InvalidFieldsFailEvenWithCorrectChecksum()
     {
+        var life = Sample with { App = "life-iqiyi", Original = "tray", Trial = false };
         PreferenceReceipt[] invalid = [
+            life with { Trial = true }, life with { Trial = true, Original = "exit", Target = "tray" },
+            life with { Target = "tray" }, life with { Original = "confirm" }, life with { App = "life-other" },
             Sample with { App = "LDPlayer" }, Sample with { App = "douyin" }, Sample with { Original = "tray" },
             Sample with { Original = "exit" }, Sample with { Target = "EXIT" }, Sample with { Target = null! },
             Sample with { Binding = new string('a', 64) }, Sample with { Binding = new string('G', 64) },

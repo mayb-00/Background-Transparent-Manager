@@ -8,9 +8,14 @@ public sealed record PreferenceReceipt(string App, string Binding, string Origin
 {
     private const int MaxBytes = 512;
 
+    internal static bool IsSaveOnlyApp(string app) => app is
+        "life-bilibili" or "life-qqmusic" or "life-netease-music" or "life-iqiyi" or "life-qqlive" or "life-thunder";
+
     private bool Valid => Id != Guid.Empty && Binding is { Length: 64 } && Binding.All(char.IsAsciiHexDigitUpper) &&
-        (App, Original, Target) is ("ldplayer", "confirm", "exit") or ("ldplayer", "exit", "confirm")
-            or ("douyin", "tray", "exit") or ("douyin", "exit", "tray");
+        (App == "ldplayer"
+            ? (Original, Target) is ("confirm", "exit") or ("exit", "confirm")
+            : (App == "douyin" || (!Trial && IsSaveOnlyApp(App))) &&
+              (Original, Target) is ("tray", "exit") or ("exit", "tray"));
 
     public byte[] Encode()
     {
