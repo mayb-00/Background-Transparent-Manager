@@ -77,6 +77,19 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IRea
 
     private static string Identity(int pid, long created) => FormattableString.Invariant($"{pid}:{created}");
 
+    internal static HashSet<int> VisibleOwners()
+    {
+        var owners = new HashSet<int>();
+        if (!EnumWindows((h, _) =>
+        {
+            uint thread = GetWindowThreadProcessId(h, out int pid);
+            if (thread != 0 && pid > 0 && IsWindowVisible(h) &&
+                GetWindowThreadProcessId(h, out int again) == thread && again == pid) owners.Add(pid);
+            return true;
+        }, 0)) throw new InvalidOperationException();
+        return owners;
+    }
+
     internal static int Visible(string[] identities)
     {
         var wanted = identities.ToHashSet(StringComparer.Ordinal);

@@ -22,8 +22,10 @@ internal static class PlayerAudio
         var candidates = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path));
         try
         {
-            if (candidates.Length is not 1) return Unknown;
-            var p = candidates[0];
+            // A stale, inaccessible namesake may still be enumerated. Only check
+            // the one instance with a visible window; do not clear the group.
+            var owners = LifePulse.VisibleOwners();
+            var p = candidates.Single(candidate => owners.Contains(candidate.Id));
             var started = p.StartTime;
             using var self = Process.GetCurrentProcess();
             bool Matches() => !p.HasExited && p.SessionId == self.SessionId && CatalogRuntime.SameOwner(p) &&
@@ -31,7 +33,7 @@ internal static class PlayerAudio
             if (!Matches()) return Unknown;
             var fact = AudioActivity.Probe([p.Id]);
             using var now = Process.GetProcessById(p.Id);
-            if (started != now.StartTime || !Matches()) return Unknown;
+            if (started != now.StartTime || !LifePulse.VisibleOwners().Contains(p.Id) || !Matches()) return Unknown;
             return fact.Audio switch
             {
                 AudioFact.Render or AudioFact.Both => "本地播放器有活动的音频输出会话，保留实例。这不能证明画面在播放。",
