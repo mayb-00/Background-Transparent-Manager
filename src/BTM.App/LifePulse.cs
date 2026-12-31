@@ -115,22 +115,23 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IRea
     // Only ask Windows for an exact, generic task-dialog caption. Never collect a
     // URL, file name, or clipboard payload. A match is a reason to preserve, not
     // evidence of the source of the request or of an active transfer.
-    internal static bool NewTask(string[]? identities, string executable)
+    internal static bool NewTask(string executable)
     {
-        if (identities is not { Length: > 0 }) return false;
         try
         {
+            var before = DateTime.UtcNow;
             nint h = 0;
             for (int i = 0; i < 16; i++)
             {
                 h = FindWindowExW(0, h, "Chrome_WidgetWin_1", "新建任务");
                 if (h == 0) break;
                 uint thread = GetWindowThreadProcessId(h, out int pid);
-                if (thread == 0 || pid <= 0 || !IsWindowVisible(h) ||
-                    !identities.Any(id => id.StartsWith(FormattableString.Invariant($"{pid}:"), StringComparison.Ordinal))) continue;
+                if (thread == 0 || pid <= 0 || !IsWindowVisible(h)) continue;
+                // A positive dialog signal is independent of group completeness. Never
+                // use it to turn an unknown group into a successful process sample.
                 using var p = Process.GetProcessById(pid);
-                if (identities.Contains(Identity(pid, p.StartTime.ToUniversalTime().Ticks)) &&
-                    CatalogRuntime.SameOwner(p) && executable.Equals(CatalogRuntime.Image(p), StringComparison.OrdinalIgnoreCase) &&
+                if (p.StartTime.ToUniversalTime() <= before && CatalogRuntime.SameOwner(p) &&
+                    executable.Equals(CatalogRuntime.Image(p), StringComparison.OrdinalIgnoreCase) &&
                     GetWindowThreadProcessId(h, out int again) == thread && again == pid && IsWindowVisible(h) && !p.HasExited)
                     return true;
             }
