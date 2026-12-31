@@ -28,6 +28,7 @@ internal sealed class LifeChoice : Form
         Controls.Add(flow);
         Report("请先打开：" + card.Route + "。\r\n每次操作后请在 30 秒内切回该页，保持原布局，鼠标移开选项。仅支持受审版本和 144 DPI。保存后持续生效，撤销需再打开本页。不会结束进程。\r\n");
         if (card.Confirm != null) Report("请从未修改的基本设置页开始。见微只选中选项，不代点确定。选中后等待两秒，检查无其他改动，再点原生确定并重新打开基本设置页供回读。点设置窗 × 会放弃选择。");
+        if (card.Login) Report("只关闭已开启的开机启动，同时核对当前用户 Run 登记。恢复会重新开启。系统审批或登记不符时停止；不会直接改注册表。");
         if (card.Links) Report("只关闭迅雷的剪切板下载链接识别，不改浏览器接管。见微不读取剪贴板；恢复会重新开启迅雷的识别功能。");
         try
         {
@@ -40,7 +41,7 @@ internal sealed class LifeChoice : Form
         FormClosing += (_, e) => { if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
     }
     private void Report(string text) => note.AppendText(text + "\r\n");
-    private static string Label(string value) => value switch { "tray" => "最小化到托盘", "exit" => "退出程序", "on" => "识别开启", "off" => "识别关闭", _ => "未知" };
+    private string Label(string value) => card.Login ? (value == "on" ? "开机启动开启" : "开机启动关闭") : value switch { "tray" => "最小化到托盘", "exit" => "退出程序", "on" => "识别开启", "off" => "识别关闭", _ => "未知" };
     private async void Run(string op)
     {
         if (busy) return;
@@ -91,7 +92,7 @@ internal sealed class LifeChoice : Form
             Report((op == "read" ? "已读" : op == "save" ? "保存后回读" : "恢复后回读") + "：" + Label(current.Current));
             if (current.State == "conflict") Report("记录与当前环境冲突，已保留。");
             else if (current.Pending != null) Report("可恢复至：" + Label(current.Pending.Original));
-            Report(card.Links ? "已核对开关，未验证实际链接唤起。" : "界面回读不等于重启后生效，请核对实际关闭行为。");
+            Report(card.Login ? "原生开关与当前用户 Run 登记一致，未验证登录时实际启动。" : card.Links ? "已核对开关，未验证实际链接唤起。" : "界面回读不等于重启后生效，请核对实际关闭行为。");
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

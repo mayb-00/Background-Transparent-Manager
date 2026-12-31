@@ -13,19 +13,20 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
     string Tray, string Exit, string HoverTray, string HoverExit, bool Links = false,
     string? OnAlternate = null, string? OffAlternate = null,
     string? HoverOnAlternate = null, string? HoverOffAlternate = null, bool Rounded = false,
-    LifeConfirmation? Confirm = null)
+    LifeConfirmation? Confirm = null, bool Login = false)
 {
     internal Point? RoundedCenter => Rounded ? Target(First) : null;
-    internal string Slot => Links ? "life-thunder-links" : "life-" + Id;
-    internal string Title => Links ? "链接识别" : "关闭行为";
-    internal string First => Links ? "on" : "tray";
-    internal string Second => Links ? "off" : "exit";
+    internal bool Toggle => Links || Login;
+    internal string Slot => Login ? "life-bilibili-login" : Links ? "life-thunder-links" : "life-" + Id;
+    internal string Title => Login ? "开机启动" : Links ? "链接识别" : "关闭行为";
+    internal string First => Toggle ? "on" : "tray";
+    internal string Second => Toggle ? "off" : "exit";
     internal Rectangle Area => new(Left, Top, Width, Height);
     internal Point Target(string mode) => mode == First ? new(TrayX, TrayY) :
         mode == Second ? new(ExitX, ExitY) : throw new InvalidDataException();
     internal Rectangle Mask(string mode) => new(Target(mode).X - 16, Target(mode).Y - 16, 33, 33);
 
-    internal static LifeCard? Load(OfflineProfile p)
+    internal static LifeCard? Load(OfflineProfile p, bool login = false)
     {
         using var stream = typeof(LifeCard).Assembly.GetManifestResourceStream("BTM.Life.close");
         if (stream == null) return null;
@@ -35,8 +36,8 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
             RespectRequiredConstructorParameters = true, RespectNullableAnnotations = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow, AllowDuplicateProperties = false
         });
-        if (rows is not { Length: > 0 and <= 6 }) throw new InvalidDataException();
-        var a = rows.SingleOrDefault(x => x.Id == p.Id);
+        if (rows is not { Length: > 0 and <= 7 }) throw new InvalidDataException();
+        var a = rows.SingleOrDefault(x => x.Id == p.Id && x.Login == login);
         if (a == null) return null;
         if (!p.Current || p.Images[0].Digest != a.Anchor || a.Class.Length is < 1 or > 96 || a.Route.Length is < 1 or > 160 ||
             a.Route.Any(char.IsControl) || a.Left is < 0 or > 4096 || a.Top is < 0 or > 4096 ||
@@ -54,11 +55,12 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
         if (a.Rounded && (!a.Links || alternatives.Any(x => x != null))) throw new InvalidDataException();
         if (alternatives.Any(x => x != null && (!a.Links || x.Length != 64 || !x.All(char.IsAsciiHexDigitUpper))))
             throw new InvalidDataException();
-        if (a.Links)
+        if (a.Login && (a.Links || a.Id != "bilibili" || a.Confirm != null)) throw new InvalidDataException();
+        if (a.Toggle)
         {
             string?[] enabled = [a.Tray, a.OnAlternate, a.HoverExit, a.HoverOnAlternate];
             string?[] disabled = [a.Exit, a.OffAlternate, a.HoverTray, a.HoverOffAlternate];
-            if (a.Id != "thunder" || a.Target(a.First) != a.Target(a.Second) || enabled.Intersect(disabled).Any(x => x != null))
+            if ((a.Links && a.Id != "thunder") || a.Target(a.First) != a.Target(a.Second) || enabled.Intersect(disabled).Any(x => x != null))
                 throw new InvalidDataException();
         }
         else if (a.Mask(a.First).IntersectsWith(a.Mask(a.Second))) throw new InvalidDataException();
@@ -85,7 +87,7 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
         }
         Check();
         var root = CatalogDrift.ObservationRoot(profile) ?? throw new InvalidDataException();
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes((card.Links ? "life-links-v1:" : "life-close-v1:") + CatalogKeep.Binding(profile) + root)));
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes((card.Login ? "life-login-v1:" : card.Links ? "life-links-v1:" : "life-close-v1:") + CatalogKeep.Binding(profile) + root)));
         if (binding != null && binding != key) throw new InvalidDataException();
         nint h = PreferenceSurface.Foreground();
         if (h == 0 || PreferenceSurface.GetWindowThreadProcessId(h, out int pid) == 0 || PreferenceSurface.Class(h) != card.Class)
@@ -110,6 +112,11 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
         string mode = ReadMode();
         Thread.Sleep(180);
         if (mode != ReadMode()) throw new InvalidDataException();
+        void VerifyLogin()
+        {
+            if (card.Login) LifeRunCheck.Verify(Path.Combine(root, profile.Images[0].File), mode == "on");
+        }
+        VerifyLogin();
         if (target != null)
         {
             if (mode != expected || target == mode || validate == null || dispatched == null) throw new InvalidDataException();
@@ -118,11 +125,11 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
                 Check();
                 // Never obscure the check mark when checking a toggle.
                 card.Confirm?.Check(p, h, true);
-                string hovered = LifeInput.Hash(p, h, card.Area, card.Links || card.Confirm != null ? null : card.Mask(target), card.RoundedCenter);
+                string hovered = LifeInput.Hash(p, h, card.Area, card.Toggle || card.Confirm != null ? null : card.Mask(target), card.RoundedCenter);
                 bool enabling = target == card.First;
                 if (hovered != (enabling ? card.HoverTray : card.HoverExit) &&
                     hovered != (enabling ? card.HoverOffAlternate : card.HoverOnAlternate)) throw new InvalidDataException();
-            }, () => { Check(); validate(); }, dispatched);
+            }, () => { Check(); validate(); VerifyLogin(); }, dispatched);
             Thread.Sleep(750);
             if (card.Confirm is { } dialog)
             {

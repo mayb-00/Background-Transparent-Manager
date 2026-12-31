@@ -22,6 +22,7 @@ internal sealed class LifeView : Form
     internal readonly Button Pause = new() { Text = "暂停", AutoSize = true };
     internal readonly Button RefreshNow = new() { Text = "立即刷新", AutoSize = true };
     internal readonly Button Login = new() { Text = "登录时启动…", AutoSize = true, Enabled = false };
+    internal readonly Button NativeLogin = new() { Text = "原生开机启动…", AutoSize = true, Visible = false };
     internal readonly Button CheckViewer = new() { Text = "核对监听窗口", AutoSize = true, Visible = false };
     internal readonly Button ExitPanel = new() { Text = "退出策略…", AutoSize = true, Enabled = false };
     internal readonly Button OwnLogin = new() { Text = "见微登录启动…", AutoSize = true };
@@ -45,7 +46,7 @@ internal sealed class LifeView : Form
         Apps.Columns.Add("策略", 260);
 
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
-        actions.Controls.AddRange([Pause, RefreshNow, Login, CheckViewer, ExitPanel, ResumeChecks]);
+        actions.Controls.AddRange([Pause, RefreshNow, Login, NativeLogin, CheckViewer, ExitPanel, ResumeChecks]);
         var footer = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true };
         footer.Controls.AddRange([OwnLogin, Quit, new Label { Text = "最小化留在任务栏，关闭收进托盘。退出后台不撤销已保存的设置。", AutoSize = true, Margin = new Padding(8, 9, 0, 0) }]);
 

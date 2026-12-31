@@ -66,6 +66,7 @@ internal static class PreferenceStore
             "ldplayer" => "ldplayer.bin",
             "douyin" => "douyin.bin",
             "life-bilibili" => "life-bilibili.bin",
+            "life-bilibili-login" => "life-bilibili-login.bin",
             "life-qqmusic" => "life-qqmusic.bin",
             "life-netease-music" => "life-netease-music.bin",
             "life-iqiyi" => "life-iqiyi.bin",

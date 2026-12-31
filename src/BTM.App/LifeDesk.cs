@@ -17,6 +17,11 @@ internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
         try { return LifeCard.Load(p); }
         catch (Exception e) when (e is not OutOfMemoryException) { return null; }
     }).ToArray();
+    private readonly LifeCard?[] startup = apps.Select(p =>
+    {
+        try { return LifeCard.Load(p, login: true); }
+        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
+    }).ToArray();
     private readonly string[] receipts = new string[apps.Length];
     private bool busy;
     private readonly string?[] checks = new string?[apps.Length];
@@ -32,6 +37,12 @@ internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
         {
             try
             {
+                if (apps[i].Id == "bilibili" && PreferenceStore.Load("life-bilibili-login") is { } saved)
+                {
+                    if (PreferenceReceipt.Decode(saved).App != "life-bilibili-login") throw new InvalidDataException();
+                    state = "开机启动有恢复记录";
+                    receipts[i] = "开机启动原值：开启。当前值未核实。" + (startup[i] == null ? "缺少适配，请保留记录。" : "请进入原生开机启动核对。") + "\r\n";
+                }
                 if (apps[i].Id == "thunder" && PreferenceStore.Load(id == "life-thunder-links" ? "life-thunder" : "life-thunder-links") != null)
                 {
                     state = "另有恢复记录";
@@ -108,6 +119,16 @@ internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
             }
             finally { checking[i] = false; if (!view.IsDisposed) Show(); }
         };
+        view.NativeLogin.Click += (_, _) =>
+        {
+            int i = Selected;
+            if (i < 0 || busy || paused[i] || startup[i] is not { } card) return;
+            using var form = new LifeChoice(apps[i], card);
+            form.ShowDialog(view);
+            login[i] = "";
+            RefreshChoice(i);
+            Show();
+        };
         view.ExitPanel.Text = "原生关闭行为…";
         view.ExitPanel.Click += (_, _) =>
         {
@@ -149,6 +170,8 @@ internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.ExitPanel.Enabled = i >= 0 && !busy && layouts[i] != null;
         view.ExitPanel.Text = i >= 0 && layouts[i]?.Links == true ? "原生链接识别…" : "原生关闭行为…";
         view.RefreshNow.Enabled = !busy;
+        view.NativeLogin.Visible = i >= 0 && startup[i] != null;
+        view.NativeLogin.Enabled = i >= 0 && !busy && !paused[i];
         bool thunder = i >= 0 && apps[i].Id == "thunder";
         bool player = i >= 0 && apps[i].Id is "iqiyi" or "qqlive";
         view.CheckViewer.Text = player ? "核对播放器音频" : "核对监听窗口";
@@ -161,6 +184,7 @@ internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
             (brakes[i].Locked ? "30 秒内采样到三次整组重现，已进入本次保护。不能据此判定异常复起。\r\n" : "") +
             checks[i] + (thunder ? "核对监听窗口只查窗口归属，不读取剪贴板内容。\r\n" : player ? "只核对本地播放器的音频会话状态，不录音。\r\n" : "") +
             (layouts[i] is { } card ? $"可管理{card.Title}：{card.Route}\r\n" : "") +
+            (startup[i] is { } run ? $"可管理开机启动：{run.Route}\r\n" : "") +
             receipts[i] + (paused[i] ? "暂停仅停止观察，不撤销原生设置；保留本次重现计数。\r\n" : "") +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
         if (view.Detail.Text != text) view.Detail.Text = text;
