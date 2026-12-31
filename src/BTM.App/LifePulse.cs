@@ -7,7 +7,7 @@ using BTM.Core;
 namespace BTM.App;
 
 [SupportedOSPlatform("windows")]
-internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IReadOnlyDictionary<string, string> players)
+internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IReadOnlyDictionary<string, string?> players)
 {
     internal HashSet<string> PlayerSeen { get; } = [];
     // Name matches are observations only, never proof of ownership or authority to act.
@@ -26,7 +26,12 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IRea
                 continue;
             }
             paths.Add(profile.Id, profile.Images.Select(i => Path.Combine(root, i.File)).ToHashSet(StringComparer.OrdinalIgnoreCase));
-            if (players.TryGetValue(profile.Id, out var player)) paths[profile.Id].Add(player);
+            if (players.TryGetValue(profile.Id, out var player))
+            {
+                if (player == null || !Path.GetDirectoryName(Path.GetDirectoryName(player))!.Equals(root, StringComparison.OrdinalIgnoreCase))
+                    uncertain.Add(profile.Id);
+                else paths[profile.Id].Add(player);
+            }
             foreach (var file in paths[profile.Id])
             {
                 string name = Path.GetFileNameWithoutExtension(file);
@@ -52,9 +57,9 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IRea
                     foreach (string id in ids)
                     {
                         if (!paths[id].Contains(path)) continue;
-                        hits[id].Add(identity);
                         if (players.TryGetValue(id, out var player) && StringComparer.OrdinalIgnoreCase.Equals(path, player))
                             PlayerSeen.Add(id);
+                        else hits[id].Add(identity);
                     }
                 }
                 catch (Exception e) when (Unavailable(e)) { uncertain.UnionWith(ids); }

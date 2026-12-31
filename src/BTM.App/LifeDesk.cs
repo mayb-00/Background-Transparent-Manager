@@ -10,7 +10,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     private readonly bool[] paused = new bool[apps.Length];
     private readonly string[] login = new string[apps.Length];
     private readonly Dictionary<string, string?> roots = new();
-    private Dictionary<string, string>? players;
+    private Dictionary<string, string?>? players;
     private bool busy;
     private int Selected => view.Apps.SelectedIndices.Count == 1 ? view.Apps.SelectedIndices[0] : -1;
 
@@ -67,7 +67,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.RefreshNow.Enabled = !busy;
         if (i < 0) { view.Detail.Clear(); return; }
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
-        string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n路径采样不证明使用目的或任务完成。\r\n" +
+        string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
         if (view.Detail.Text != text) view.Detail.Text = text;
     }
@@ -106,8 +106,10 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                 var group = batch.groups[id];
                 string reason = tracks[i].Observe(now, group, batch.visible[id], false);
                 bool player = batch.PlayerSeen.Contains(id);
-                if (player) reason = "本地播放器路径仍在，保留；不能仅凭入口退出判定播放结束。" + reason;
-                view.Apps.Items[i].SubItems[1].Text = player ? "本地播放器 · 保留" :
+                if (player) reason = "另见本地播放器路径；只观察，不能凭入口退出判定播放结束。" + reason;
+                if (players != null && players.TryGetValue(id, out var path) && path == null)
+                    reason = "本地播放器档案未核实，请刷新。" + reason;
+                view.Apps.Items[i].SubItems[1].Text = player ? "另见本地播放器" :
                     group == null ? "未能核实" : $"{group.Length} 个匹配进程";
                 var events = history[i];
                 if (events.Count == 0 || !events.Last().EndsWith(reason, StringComparison.Ordinal))
