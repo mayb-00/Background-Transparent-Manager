@@ -37,7 +37,8 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                     state = "有恢复记录";
                     string original = receipt.Original == "tray" ? "最小化到托盘" : "退出程序";
                     receipts[i] = $"记录中的原值：{original}。当前值未核实。" +
-                        (layouts[i] == null ? "缺少适配，请保留记录。" : "请在原生关闭行为中读取后再恢复。") + "\r\n";
+                        (layouts[i] == null ? "缺少适配，请保留记录。" :
+                            "请先打开软件设置页。点击读取和确认恢复后，都要在 30 秒内切回该页，保持布局不变，鼠标移开选项。恢复时见微可能移动鼠标并点击选项。") + "\r\n";
                 }
             }
             catch (Exception e) when (e is not OutOfMemoryException)
