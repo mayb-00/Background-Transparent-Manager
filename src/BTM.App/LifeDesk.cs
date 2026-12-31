@@ -19,7 +19,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     }).ToArray();
     private readonly string[] receipts = new string[apps.Length];
     private bool busy;
-    private string viewerResult = "";
+    private readonly string?[] checks = new string?[apps.Length];
 
     // A stored receipt is not evidence that the native setting is still in effect.
     private void RefreshChoice(int i)
@@ -87,13 +87,13 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.CheckViewer.Click += async (_, _) =>
         {
             int i = Selected;
-            if (i < 0 || apps[i].Id != "thunder" || paused[i] || busy) return;
+            if (i < 0 || apps[i].Id is not ("thunder" or "iqiyi" or "qqlive") || paused[i] || busy) return;
             busy = true;
             Show();
             try
             {
-                string result = await Task.Run(() => LinkViewer.Inspect(apps[i]));
-                viewerResult = $"{DateTime.Now:HH:mm:ss} 单次核对：{result}\r\n";
+                string result = apps[i].Id == "thunder" ? await Task.Run(() => LinkViewer.Inspect(apps[i])) : await PlayerAudio.Inspect(apps[i]);
+                checks[i] = $"{DateTime.Now:HH:mm:ss} 单次核对：{result}\r\n";
             }
             finally { busy = false; if (!view.IsDisposed) Show(); }
         };
@@ -114,7 +114,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
             int i = Selected;
             if (i < 0 || busy) return;
             paused[i] = !paused[i];
-            if (apps[i].Id == "thunder") viewerResult = "";
+            checks[i] = null;
             history[i].Clear();
             tracks[i].Observe(0, null, 0, true);
             view.Apps.Items[i].SubItems[1].Text = paused[i] ? "—" : "重新核对";
@@ -136,12 +136,14 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.ExitPanel.Text = i >= 0 && layouts[i]?.Links == true ? "原生链接识别…" : "原生关闭行为…";
         view.RefreshNow.Enabled = !busy;
         bool thunder = i >= 0 && apps[i].Id == "thunder";
-        view.CheckViewer.Visible = thunder;
-        view.CheckViewer.Enabled = thunder && !paused[i] && !busy;
+        bool player = i >= 0 && apps[i].Id is "iqiyi" or "qqlive";
+        view.CheckViewer.Text = player ? "核对播放器音频" : "核对监听窗口";
+        view.CheckViewer.Visible = player || thunder;
+        view.CheckViewer.Enabled = (player || thunder) && !paused[i] && !busy;
         if (i < 0) { view.Detail.Clear(); return; }
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
         string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +
-            (thunder ? viewerResult + "核对监听窗口只查窗口归属，不读取剪贴板内容。\r\n" : "") +
+            checks[i] + (thunder ? "核对监听窗口只查窗口归属，不读取剪贴板内容。\r\n" : player ? "只核对本地播放器的音频会话状态，不录音。\r\n" : "") +
             (layouts[i] is { } card ? $"可管理{card.Title}：{card.Route}\r\n" : "") +
             receipts[i] + (paused[i] ? "暂停仅停止观察，不会撤销原生设置。\r\n" : "") +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
