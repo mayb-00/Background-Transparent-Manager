@@ -132,7 +132,7 @@ internal static class LifeInput
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
-    internal static void Click(Process p, nint h, Rectangle area, Point target, Action verifyHover, Action validate, Action dispatched)
+    internal static void Click(Process p, nint h, Rectangle area, Point target, Action verifyHover, Action validate, Action dispatched, bool animatedToggle = false)
     {
         ArgumentNullException.ThrowIfNull(dispatched);
         if (area.Width < 10 || !new Rectangle(Point.Empty, area.Size).Contains(target)) throw new InvalidDataException();
@@ -145,7 +145,8 @@ internal static class LifeInput
         if (!SetCursorPos(target.X, target.Y)) throw new InvalidDataException();
         try
         {
-            Thread.Sleep(160);
+            // Wait for the reviewed hover transition before the final checks. No pixel tolerance.
+            Thread.Sleep(animatedToggle ? 550 : 160);
             patch.Check(target, true);
             validate();
             patch.Check(target, true);

@@ -129,7 +129,7 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
                 bool enabling = target == card.First;
                 if (hovered != (enabling ? card.HoverTray : card.HoverExit) &&
                     hovered != (enabling ? card.HoverOffAlternate : card.HoverOnAlternate)) throw new InvalidDataException();
-            }, () => { Check(); validate(); VerifyLogin(); }, dispatched);
+            }, () => { Check(); validate(); VerifyLogin(); }, dispatched, animatedToggle: card.Login);
             Thread.Sleep(750);
             if (card.Confirm is { } dialog)
             {
