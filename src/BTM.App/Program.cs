@@ -10,10 +10,10 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args is ["--lifecycle"])
+        if (args is ["--lifecycle" or "--lifecycle-tray"])
         {
             ApplicationConfiguration.Initialize();
-            return LifeDesk.Open();
+            return LifeDesk.Open(args[0] == "--lifecycle-tray");
         }
         if (args is ["--close-preferences"])
         {

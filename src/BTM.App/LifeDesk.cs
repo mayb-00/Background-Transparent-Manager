@@ -3,7 +3,7 @@ using BTM.Core;
 
 namespace BTM.App;
 
-internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
+internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
 {
     private readonly LifeTrack[] tracks = apps.Select(_ => new LifeTrack()).ToArray();
     private readonly Queue<string>[] history = apps.Select(_ => new Queue<string>()).ToArray();
@@ -58,18 +58,26 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     }
     private int Selected => view.Apps.SelectedIndices.Count == 1 ? view.Apps.SelectedIndices[0] : -1;
 
-    internal static int Open()
+    internal static int Open(bool hidden = false)
     {
         using var user = WindowsIdentity.GetCurrent();
         using var lease = new Mutex(false, @"Local\BTM.LifeDesk", out bool first);
-        if (!first || new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) return 2;
+        if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) return 2;
+        if (!first)
+        {
+            if (!hidden) LifeTray.Wake();
+            return 0;
+        }
         try
         {
             var apps = CatalogRuntime.Load().Profiles.Where(p => p.Id is "bilibili" or "qqlive" or "iqiyi" or
                 "qqmusic" or "thunder" or "netease-music" or "douyin" or "wps-office").ToArray();
             if (apps.Length == 0) throw new InvalidDataException();
             using var view = new LifeView();
-            new LifeDesk(view, apps).Run();
+            using var tray = new LifeTray(view, hidden);
+            var desk = new LifeDesk(view, apps);
+            desk.Controls(tray);
+            desk.Run();
             return 0;
         }
         catch (Exception e) when (e is not OutOfMemoryException)
@@ -83,7 +91,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     {
         using var timer = new System.Windows.Forms.Timer { Interval = 1500 };
         foreach (var p in apps) view.Apps.Items.Add(new ListViewItem(new[] { p.Name, "正在核对", "仅观察" }));
-        for (int i = 0; i < apps.Length; i++) RefreshChoice(i);
+        for (int i = 0; i < apps.Length; i++) { LoadPause(i); RefreshChoice(i); }
         view.Login.Text = "核对登录入口";
         view.CheckViewer.Click += async (_, _) =>
         {
@@ -115,7 +123,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         {
             int i = Selected;
             if (i < 0 || busy || checking[i]) return;
-            paused[i] = !paused[i];
+            ChangePause(i);
             checks[i] = null;
             history[i].Clear();
             tracks[i].Observe(0, null, 0, true);
@@ -134,7 +142,9 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     {
         int i = Selected;
         view.Login.Enabled = i >= 0 && !busy;
-        view.Pause.Enabled = i >= 0 && !busy && !checking[i];
+        view.Pause.Enabled = i >= 0 && !busy && !checking[i] && !unavailable[i];
+        view.ResumeChecks.Visible = i >= 0 && brakes[i].Locked;
+        view.ResumeChecks.Enabled = i >= 0 && !paused[i] && !busy;
         view.ExitPanel.Enabled = i >= 0 && !busy && layouts[i] != null;
         view.ExitPanel.Text = i >= 0 && layouts[i]?.Links == true ? "原生链接识别…" : "原生关闭行为…";
         view.RefreshNow.Enabled = !busy;
@@ -146,6 +156,8 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         if (i < 0) { view.Detail.Clear(); return; }
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
         string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +
+            (unavailable[i] ? "暂停记录异常，本次已停止观察。\r\n" : "") +
+            (brakes[i].Locked ? "30 秒内出现三次整组重开，已进入本次保护。不能据此判定异常复起。\r\n" : "") +
             checks[i] + (thunder ? "核对监听窗口只查窗口归属，不读取剪贴板内容。\r\n" : player ? "只核对本地播放器的音频会话状态，不录音。\r\n" : "") +
             (layouts[i] is { } card ? $"可管理{card.Title}：{card.Route}\r\n" : "") +
             receipts[i] + (paused[i] ? "暂停仅停止观察，不会撤销原生设置。\r\n" : "") +
@@ -190,6 +202,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                 if (paused[i]) continue;
                 string id = apps[i].Id;
                 var group = batch.groups[id];
+                brakes[i].Observe(now, group, false);
                 string reason = tracks[i].Observe(now, group, batch.visible[id], false);
                 bool task = id == "thunder" && batch.newTask;
                 if (task) reason = "发现迅雷“新建任务”窗口，保留当前实例。可能是复制链接、浏览器接管或手动新建，不能据此认定已经下载。" +
@@ -216,6 +229,7 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
             {
                 view.Status.Text = "本次采样不完整，未执行操作。";
                 foreach (var t in tracks) t.Observe(0, null, 0, false);
+                foreach (var b in brakes) b.Observe(Environment.TickCount64, null, false);
                 foreach (ListViewItem item in view.Apps.Items) item.SubItems[1].Text = "未知";
             }
         }

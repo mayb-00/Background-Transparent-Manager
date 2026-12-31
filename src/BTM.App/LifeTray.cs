@@ -34,6 +34,8 @@ internal sealed class LifeTray : IDisposable
         catch (Exception ex) when (ex is not OutOfMemoryException) { Dispose(); }
     }
 
+    internal void Quit() => Exit(null, EventArgs.Empty);
+
     internal static void Wake()
     {
         try
@@ -56,7 +58,7 @@ internal sealed class LifeTray : IDisposable
 
     private void Show(object? sender, EventArgs e)
     {
-        if (disposed || exiting || view.IsDisposed || view.Disposing) return;
+        if (disposed || exiting || view.IsDisposed || view.Disposing || !view.Enabled) return;
         view.Shown -= HideOnShown;
         if (!view.Visible) view.Show();
         if (view.WindowState == FormWindowState.Minimized) view.WindowState = FormWindowState.Normal;
@@ -65,7 +67,7 @@ internal sealed class LifeTray : IDisposable
 
     private void Exit(object? sender, EventArgs e)
     {
-        if (disposed || exiting) return;
+        if (exiting || !view.Enabled || view.IsDisposed) return;
         exiting = true;
         try { view.Close(); }
         finally { exiting = false; }
