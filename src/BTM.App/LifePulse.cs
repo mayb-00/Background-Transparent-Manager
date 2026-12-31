@@ -112,6 +112,36 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IRea
         return total;
     }
 
+    // Only ask Windows for an exact, generic task-dialog caption. Never collect a
+    // URL, file name, or clipboard payload. A match is a reason to preserve, not
+    // evidence of the source of the request or of an active transfer.
+    internal static bool NewTask(string[]? identities, string executable)
+    {
+        if (identities is not { Length: > 0 }) return false;
+        try
+        {
+            nint h = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                h = FindWindowExW(0, h, "Chrome_WidgetWin_1", "新建任务");
+                if (h == 0) break;
+                uint thread = GetWindowThreadProcessId(h, out int pid);
+                if (thread == 0 || pid <= 0 || !IsWindowVisible(h) ||
+                    !identities.Any(id => id.StartsWith(FormattableString.Invariant($"{pid}:"), StringComparison.Ordinal))) continue;
+                using var p = Process.GetProcessById(pid);
+                if (identities.Contains(Identity(pid, p.StartTime.ToUniversalTime().Ticks)) &&
+                    CatalogRuntime.SameOwner(p) && executable.Equals(CatalogRuntime.Image(p), StringComparison.OrdinalIgnoreCase) &&
+                    GetWindowThreadProcessId(h, out int again) == thread && again == pid && IsWindowVisible(h) && !p.HasExited)
+                    return true;
+            }
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { }
+        return false;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern nint FindWindowExW(nint parent, nint after, string type, string caption);
+
     private delegate bool Visitor(nint window, nint data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visitor, nint data);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);

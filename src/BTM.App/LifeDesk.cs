@@ -172,7 +172,10 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                 if (players == null || refreshPaths) players = LifeObservers.Read(apps);
                 var pulse = new LifePulse(roots, players);
                 var groups = pulse.Sample(active);
-                return (info, groups, pulse.PlayerSeen, visible: groups.ToDictionary(x => x.Key, x => x.Value == null ? 0 : LifePulse.Visible(x.Value)));
+                var thunder = active.FirstOrDefault(p => p.Id == "thunder");
+                bool newTask = thunder != null && roots[thunder.Id] is { } root &&
+                    LifePulse.NewTask(groups[thunder.Id], Path.Combine(root, thunder.Images[0].File));
+                return (info, groups, pulse.PlayerSeen, newTask, visible: groups.ToDictionary(x => x.Key, x => x.Value == null ? 0 : LifePulse.Visible(x.Value)));
             });
             if (view.IsDisposed) return;
             if (check >= 0) login[check] = batch.info!.ReplaceLineEndings("\r\n");
@@ -183,11 +186,13 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
                 string id = apps[i].Id;
                 var group = batch.groups[id];
                 string reason = tracks[i].Observe(now, group, batch.visible[id], false);
+                bool task = id == "thunder" && batch.newTask;
+                if (task) reason = "发现迅雷“新建任务”窗口，保留当前实例。可能是复制链接、浏览器接管或手动新建，不能据此认定已经下载。";
                 bool player = batch.PlayerSeen.Contains(id);
                 if (player) reason = "另见本地播放器路径；只观察，不能凭入口退出判定播放结束。" + reason;
                 if (players != null && players.TryGetValue(id, out var path) && path == null)
                     reason = "本地播放器档案未核实，请刷新。" + reason;
-                view.Apps.Items[i].SubItems[1].Text = player ? "另见本地播放器" :
+                view.Apps.Items[i].SubItems[1].Text = task ? "新建任务 · 保留" : player ? "另见本地播放器" :
                     group == null ? "未能核实" : $"{group.Length} 个匹配进程";
                 var events = history[i];
                 if (events.Count == 0 || previous[i] != reason)
