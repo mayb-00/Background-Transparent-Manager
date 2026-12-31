@@ -12,8 +12,9 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
     int Left, int Top, int Width, int Height, int TrayX, int TrayY, int ExitX, int ExitY,
     string Tray, string Exit, string HoverTray, string HoverExit, bool Links = false,
     string? OnAlternate = null, string? OffAlternate = null,
-    string? HoverOnAlternate = null, string? HoverOffAlternate = null)
+    string? HoverOnAlternate = null, string? HoverOffAlternate = null, bool Rounded = false)
 {
+    internal Point? RoundedCenter => Rounded ? Target(First) : null;
     internal string Slot => Links ? "life-thunder-links" : "life-" + Id;
     internal string Title => Links ? "链接识别" : "关闭行为";
     internal string First => Links ? "on" : "tray";
@@ -43,6 +44,7 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
             !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask(a.First)) ||
             !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask(a.Second))) throw new InvalidDataException();
         var alternatives = new[] { a.OnAlternate, a.OffAlternate, a.HoverOnAlternate, a.HoverOffAlternate };
+        if (a.Rounded && (!a.Links || alternatives.Any(x => x != null))) throw new InvalidDataException();
         if (alternatives.Any(x => x != null && (!a.Links || x.Length != 64 || !x.All(char.IsAsciiHexDigitUpper))))
             throw new InvalidDataException();
         if (a.Links)
@@ -90,7 +92,7 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
         string ReadMode()
         {
             Check();
-            string pixel = LifeInput.Hash(p, h, card.Area, null);
+            string pixel = LifeInput.Hash(p, h, card.Area, null, card.RoundedCenter);
             if (pixel == card.Tray || pixel == card.OnAlternate) return card.First;
             if (pixel == card.Exit || pixel == card.OffAlternate) return card.Second;
             throw new InvalidDataException();
@@ -104,8 +106,8 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
             LifeInput.Click(p, h, card.Area, card.Target(target), () =>
             {
                 Check();
-                // Never mask a toggle: the check mark is the only evidence of its current state.
-                string hovered = LifeInput.Hash(p, h, card.Area, card.Links ? null : card.Mask(target));
+                // Never obscure the check mark when checking a toggle.
+                string hovered = LifeInput.Hash(p, h, card.Area, card.Links ? null : card.Mask(target), card.RoundedCenter);
                 bool enabling = target == card.First;
                 if (hovered != (enabling ? card.HoverTray : card.HoverExit) &&
                     hovered != (enabling ? card.HoverOffAlternate : card.HoverOnAlternate)) throw new InvalidDataException();

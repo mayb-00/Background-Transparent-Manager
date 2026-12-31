@@ -101,9 +101,11 @@ internal static class LifeInput
         }
     }
 
-    internal static string Hash(Process p, nint h, Rectangle area, Rectangle? mask)
+    internal static string Hash(Process p, nint h, Rectangle area, Rectangle? mask, Point? rounded = null)
     {
         if (mask is Rectangle m && !Fits(m, area.Size)) throw new InvalidDataException();
+        if (rounded is Point center && (mask != null || !Fits(new(center.X - 10, center.Y - 10, 21, 21), area.Size)))
+            throw new InvalidDataException();
         var patch = new Patch(p, h, area);
         using var image = new Bitmap(area.Width, area.Height);
         patch.Check();
@@ -115,7 +117,11 @@ internal static class LifeInput
         {
             for (int x = 0; x < area.Width; x++)
             {
-                var c = mask?.Contains(x, y) == true ? Color.Black : image.GetPixel(x, y);
+                // Preserve the check mark, straight edges and label. Only the four 5×5
+                // rounded corners vary by a colour step between native rendering passes.
+                bool corner = rounded is Point pt && Math.Abs(x - pt.X) is >= 6 and <= 10 &&
+                    Math.Abs(y - pt.Y) is >= 6 and <= 10;
+                var c = corner || mask?.Contains(x, y) == true ? Color.Black : image.GetPixel(x, y);
                 row[3 * x] = c.R;
                 row[3 * x + 1] = c.G;
                 row[3 * x + 2] = c.B;
