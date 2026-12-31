@@ -27,6 +27,7 @@ internal sealed class LifeChoice : Form
         Controls.Add(note);
         Controls.Add(flow);
         Report("请先打开：" + card.Route + "。\r\n每次操作后请在 30 秒内切回该页，保持原布局，鼠标移开选项。仅支持受审版本和 144 DPI。保存后持续生效，撤销需再打开本页。不会结束进程。\r\n");
+        if (card.Confirm != null) Report("请从未修改的基本设置页开始。见微只选中选项，不代点确定。选中后等待两秒，检查无其他改动，再点原生确定并重新打开基本设置页供回读。点设置窗 × 会放弃选择。");
         if (card.Links) Report("只关闭迅雷的剪切板下载链接识别，不改浏览器接管。见微不读取剪贴板；恢复会重新开启迅雷的识别功能。");
         try
         {
@@ -54,12 +55,14 @@ internal sealed class LifeChoice : Form
                 string next = op == "save" ? preview.Next : preview.Pending!.Original;
                 string message = preview.Current == next ? "已是原值，只结清本次恢复记录。" :
                     $"{Label(preview.Current)} → {Label(next)}。将移动鼠标并点击原生选项。";
+                if (card.Confirm != null && preview.Current != next)
+                    message += "\n选中后等待两秒。请确认没有其他改动，再亲自点击软件的确定并重新打开基本设置页。总限时 90 秒。";
                 if (MessageBox.Show(this, profile.Name + "：" + message + "\n确认后请切回设置页。", "确认" + card.Title, MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { Report("已取消，未写入。"); return; }
             }
             current = null;
             Report("请切回目标软件设置页，等待核对完成。");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(card.Confirm != null && op != "read" ? 90 : 30));
             current = await Task.Run(() =>
             {
                 using var lease = new Mutex(false, CatalogKeep.Lease, out bool first);
@@ -93,7 +96,8 @@ internal sealed class LifeChoice : Form
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             current = null;
-            if (!IsDisposed) Report("未确认结果。请核对设置页、布局和窗口遮挡；若有记录，请重读后恢复，不要重复写入。");
+            if (!IsDisposed && card.Confirm != null) Report("未核实保存。若设置页仍有未提交的改动，请先自行处理，再重新打开基本设置页核对记录。");
+            else if (!IsDisposed) Report("未确认结果。请核对设置页、布局和窗口遮挡；若有记录，请重读后恢复，不要重复写入。");
         }
         finally
         {

@@ -12,7 +12,8 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
     int Left, int Top, int Width, int Height, int TrayX, int TrayY, int ExitX, int ExitY,
     string Tray, string Exit, string HoverTray, string HoverExit, bool Links = false,
     string? OnAlternate = null, string? OffAlternate = null,
-    string? HoverOnAlternate = null, string? HoverOffAlternate = null, bool Rounded = false)
+    string? HoverOnAlternate = null, string? HoverOffAlternate = null, bool Rounded = false,
+    LifeConfirmation? Confirm = null)
 {
     internal Point? RoundedCenter => Rounded ? Target(First) : null;
     internal string Slot => Links ? "life-thunder-links" : "life-" + Id;
@@ -43,6 +44,12 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
             !new[] { a.Exit, a.Tray, a.HoverTray, a.HoverExit }.All(x => x.Length == 64 && x.All(char.IsAsciiHexDigitUpper)) ||
             !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask(a.First)) ||
             !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask(a.Second))) throw new InvalidDataException();
+        if ((a.Id == "iqiyi") != (a.Confirm != null)) throw new InvalidDataException();
+        if (a.Confirm != null)
+        {
+            if (a.Links || a.HoverTray == a.HoverExit) throw new InvalidDataException();
+            _ = a.Confirm.Index(p);
+        }
         var alternatives = new[] { a.OnAlternate, a.OffAlternate, a.HoverOnAlternate, a.HoverOffAlternate };
         if (a.Rounded && (!a.Links || alternatives.Any(x => x != null))) throw new InvalidDataException();
         if (alternatives.Any(x => x != null && (!a.Links || x.Length != 64 || !x.All(char.IsAsciiHexDigitUpper))))
@@ -74,7 +81,7 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
         void Check()
         {
             stop.ThrowIfCancellationRequested();
-            if (Environment.TickCount64 - started > 45000) throw new TimeoutException();
+            if (Environment.TickCount64 - started > (card.Confirm == null ? 45000 : 95000)) throw new TimeoutException();
         }
         Check();
         var root = CatalogDrift.ObservationRoot(profile) ?? throw new InvalidDataException();
@@ -86,12 +93,15 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
         using var p = Process.GetProcessById(pid);
         var pin = (pid, p.StartTime.ToUniversalTime().Ticks, h);
         instance ??= pin;
+        int index = card.Confirm?.Index(profile) ?? 0;
         if (instance != pin || !CatalogRuntime.SameOwner(p) ||
-            !Path.Combine(root, profile.Images[0].File).Equals(CatalogRuntime.Image(p), StringComparison.OrdinalIgnoreCase) ||
+            !Path.Combine(root, profile.Images[index].File).Equals(CatalogRuntime.Image(p), StringComparison.OrdinalIgnoreCase) ||
+            (index != 0 && ImageReview.Inspect(root, profile, index, WindowsApi.SignedBy).State != "matched") ||
             ImageReview.Inspect(root, profile, 0, WindowsApi.SignedBy).State != "matched") throw new InvalidDataException();
         string ReadMode()
         {
             Check();
+            card.Confirm?.Check(p, h, true);
             string pixel = LifeInput.Hash(p, h, card.Area, null, card.RoundedCenter);
             if (pixel == card.Tray || pixel == card.OnAlternate) return card.First;
             if (pixel == card.Exit || pixel == card.OffAlternate) return card.Second;
@@ -107,12 +117,18 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
             {
                 Check();
                 // Never obscure the check mark when checking a toggle.
-                string hovered = LifeInput.Hash(p, h, card.Area, card.Links ? null : card.Mask(target), card.RoundedCenter);
+                card.Confirm?.Check(p, h, true);
+                string hovered = LifeInput.Hash(p, h, card.Area, card.Links || card.Confirm != null ? null : card.Mask(target), card.RoundedCenter);
                 bool enabling = target == card.First;
                 if (hovered != (enabling ? card.HoverTray : card.HoverExit) &&
                     hovered != (enabling ? card.HoverOffAlternate : card.HoverOnAlternate)) throw new InvalidDataException();
             }, () => { Check(); validate(); }, dispatched);
             Thread.Sleep(750);
+            if (card.Confirm is { } dialog)
+            {
+                var next = dialog.WaitForReview(p, h, card, target, Check);
+                instance = (pid, pin.Item2, next);
+            }
         }
         return (key, mode);
     }
