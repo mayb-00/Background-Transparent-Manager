@@ -24,7 +24,17 @@ internal static class PlayerAudio
         {
             // A stale, inaccessible namesake may still be enumerated. Only check
             // the one instance with a visible window; do not clear the group.
-            var owners = LifePulse.VisibleOwners();
+            var ids = candidates.Select(c => c.Id).ToHashSet();
+            var owners = LifePulse.VisiblePlayerOwners(profile.Id, ids);
+            if (owners.Count == 0 && candidates.Length == 1)
+            {
+                var only = candidates[0];
+                using var current = Process.GetCurrentProcess();
+                if (only.SessionId == current.SessionId && CatalogRuntime.SameOwner(only) &&
+                    StringComparer.OrdinalIgnoreCase.Equals(path, CatalogRuntime.Image(only)) &&
+                    LifePulse.VisiblePlayerOwners(profile.Id, ids).Count == 0 && !only.HasExited)
+                    return "播放器进程仍在，未见匹配的可见播放窗口。可能已收进托盘，未核实音频，请保留实例。";
+            }
             var p = candidates.Single(candidate => owners.Contains(candidate.Id));
             var started = p.StartTime;
             using var self = Process.GetCurrentProcess();
@@ -33,7 +43,7 @@ internal static class PlayerAudio
             if (!Matches()) return Unknown;
             var fact = AudioActivity.Probe([p.Id]);
             using var now = Process.GetProcessById(p.Id);
-            if (started != now.StartTime || !LifePulse.VisibleOwners().Contains(p.Id) || !Matches()) return Unknown;
+            if (started != now.StartTime || !LifePulse.VisiblePlayerOwners(profile.Id, ids).SetEquals([p.Id]) || !Matches()) return Unknown;
             return fact.Audio switch
             {
                 AudioFact.Render or AudioFact.Both => "本地播放器有活动的音频输出会话，保留实例。这不能证明画面在播放。",

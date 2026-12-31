@@ -77,14 +77,22 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IRea
 
     private static string Identity(int pid, long created) => FormattableString.Invariant($"{pid}:{created}");
 
-    internal static HashSet<int> VisibleOwners()
+    internal static HashSet<int> VisiblePlayerOwners(string id, HashSet<int> candidates)
     {
+        var expected = id switch
+        {
+            "qqlive" => "EVO_WidgetWin_0",
+            "iqiyi" => "244BF600-9015-42B0-A566-67F4EF764FB6",
+            _ => throw new ArgumentException(nameof(id))
+        };
         var owners = new HashSet<int>();
         if (!EnumWindows((h, _) =>
         {
             uint thread = GetWindowThreadProcessId(h, out int pid);
-            if (thread != 0 && pid > 0 && IsWindowVisible(h) &&
-                GetWindowThreadProcessId(h, out int again) == thread && again == pid) owners.Add(pid);
+            if (thread != 0 && candidates.Contains(pid) && IsWindowVisible(h) &&
+                PreferenceSurface.Class(h) == expected && GetWindowRect(h, out var rect) &&
+                rect.Right > rect.Left && rect.Bottom > rect.Top &&
+                GetWindowThreadProcessId(h, out int again) == thread && again == pid && IsWindowVisible(h)) owners.Add(pid);
             return true;
         }, 0)) throw new InvalidOperationException();
         return owners;
@@ -158,6 +166,9 @@ internal sealed class LifePulse(IReadOnlyDictionary<string, string?> roots, IRea
 
     private delegate bool Visitor(nint window, nint data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Visitor visitor, nint data);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Bounds { internal int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Bounds rect);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out int pid);
 }
