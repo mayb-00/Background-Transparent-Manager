@@ -23,20 +23,25 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
     // A stored receipt is not evidence that the native setting is still in effect.
     private void RefreshChoice(int i)
     {
-        string id = "life-" + apps[i].Id;
-        string state = layouts[i] == null ? "仅观察" : "可管理关闭行为";
+        string id = layouts[i]?.Slot ?? "life-" + apps[i].Id;
+        string state = layouts[i] is { } layout ? "可管理" + layout.Title : "仅观察";
         receipts[i] = "";
         if (apps[i].Id is not ("douyin" or "wps-office"))
         {
             try
             {
+                if (apps[i].Id == "thunder" && PreferenceStore.Load(id == "life-thunder-links" ? "life-thunder" : "life-thunder-links") != null)
+                {
+                    state = "另有恢复记录";
+                    receipts[i] = "另有未适配的迅雷设置记录，请保留。\r\n";
+                }
                 if (PreferenceStore.Load(id) is { } raw)
                 {
                     var receipt = PreferenceReceipt.Decode(raw);
                     if (receipt.App != id) throw new InvalidDataException();
                     state = "有恢复记录";
-                    string original = receipt.Original == "tray" ? "最小化到托盘" : "退出程序";
-                    receipts[i] = $"记录中的原值：{original}。当前值未核实。" +
+                    string original = receipt.Original switch { "tray" => "最小化到托盘", "on" => "链接识别开启", _ => "退出程序" };
+                    receipts[i] += $"记录中的原值：{original}。当前值未核实。" +
                         (layouts[i] == null ? "缺少适配，请保留记录。" :
                             "请先打开软件设置页。点击读取和确认恢复后，都要在 30 秒内切回该页，保持布局不变，鼠标移开选项。恢复时见微可能移动鼠标并点击选项。") + "\r\n";
                 }
@@ -114,11 +119,12 @@ internal sealed class LifeDesk(LifeView view, OfflineProfile[] apps)
         int i = Selected;
         view.Pause.Enabled = view.Login.Enabled = i >= 0 && !busy;
         view.ExitPanel.Enabled = i >= 0 && !busy && layouts[i] != null;
+        view.ExitPanel.Text = i >= 0 && layouts[i]?.Links == true ? "原生链接识别…" : "原生关闭行为…";
         view.RefreshNow.Enabled = !busy;
         if (i < 0) { view.Detail.Clear(); return; }
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
         string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +
-            (layouts[i] is { } card ? $"可管理关闭行为：{card.Route}\r\n" : "") +
+            (layouts[i] is { } card ? $"可管理{card.Title}：{card.Route}\r\n" : "") +
             receipts[i] + (paused[i] ? "暂停仅停止观察，不会撤销原生设置。\r\n" : "") +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
         if (view.Detail.Text != text) view.Detail.Text = text;

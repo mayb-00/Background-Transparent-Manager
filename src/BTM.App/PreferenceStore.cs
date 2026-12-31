@@ -71,6 +71,7 @@ internal static class PreferenceStore
             "life-iqiyi" => "life-iqiyi.bin",
             "life-qqlive" => "life-qqlive.bin",
             "life-thunder" => "life-thunder.bin",
+            "life-thunder-links" => "life-thunder-links.bin",
             _ => throw new ArgumentOutOfRangeException(nameof(app))
         };
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,

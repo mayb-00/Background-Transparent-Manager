@@ -16,7 +16,7 @@ internal sealed class LifeChoice : Form
     {
         profile = app;
         card = layout;
-        Text = "关闭行为 · " + app.Name;
+        Text = card.Title + " · " + app.Name;
         StartPosition = FormStartPosition.CenterParent;
         Font = new Font("Microsoft YaHei UI", 10);
         AutoScaleDimensions = new SizeF(96, 96);
@@ -27,9 +27,10 @@ internal sealed class LifeChoice : Form
         Controls.Add(note);
         Controls.Add(flow);
         Report("请先打开：" + card.Route + "。\r\n每次操作后请在 30 秒内切回该页，保持原布局，鼠标移开选项。仅支持受审版本和 144 DPI。保存后持续生效，撤销需再打开本页。不会结束进程。\r\n");
+        if (card.Links) Report("只关闭迅雷的剪切板下载链接识别，不改浏览器接管。见微不读取剪贴板；恢复会重新开启迅雷的识别功能。");
         try
         {
-            if (PreferenceStore.Load("life-" + app.Id) != null) Report("已有恢复记录，请先读取当前值。");
+            if (PreferenceStore.Load(card.Slot) != null) Report("已有恢复记录，请先读取当前值。");
         }
         catch (Exception e) when (e is not OutOfMemoryException) { Report("恢复记录无法核实，不可写入。"); }
         read.Click += (_, _) => Run("read");
@@ -38,7 +39,7 @@ internal sealed class LifeChoice : Form
         FormClosing += (_, e) => { if (busy && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
     }
     private void Report(string text) => note.AppendText(text + "\r\n");
-    private static string Label(string value) => value switch { "tray" => "最小化到托盘", "exit" => "退出程序", _ => "未知" };
+    private static string Label(string value) => value switch { "tray" => "最小化到托盘", "exit" => "退出程序", "on" => "识别开启", "off" => "识别关闭", _ => "未知" };
     private async void Run(string op)
     {
         if (busy) return;
@@ -53,7 +54,7 @@ internal sealed class LifeChoice : Form
                 string next = op == "save" ? preview.Next : preview.Pending!.Original;
                 string message = preview.Current == next ? "已是原值，只结清本次恢复记录。" :
                     $"{Label(preview.Current)} → {Label(next)}。将移动鼠标并点击原生选项。";
-                if (MessageBox.Show(this, profile.Name + "：" + message + "\n确认后请切回设置页。", "确认关闭行为", MessageBoxButtons.YesNo,
+                if (MessageBox.Show(this, profile.Name + "：" + message + "\n确认后请切回设置页。", "确认" + card.Title, MessageBoxButtons.YesNo,
                     MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) { Report("已取消，未写入。"); return; }
             }
             current = null;
@@ -87,7 +88,7 @@ internal sealed class LifeChoice : Form
             Report((op == "read" ? "已读" : op == "save" ? "保存后回读" : "恢复后回读") + "：" + Label(current.Current));
             if (current.State == "conflict") Report("记录与当前环境冲突，已保留。");
             else if (current.Pending != null) Report("可恢复至：" + Label(current.Pending.Original));
-            Report("界面回读不等于重启后生效，请核对实际关闭行为。");
+            Report(card.Links ? "已核对开关，未验证实际链接唤起。" : "界面回读不等于重启后生效，请核对实际关闭行为。");
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

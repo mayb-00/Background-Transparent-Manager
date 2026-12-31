@@ -86,7 +86,35 @@ public class PreferenceSessionTests
         }
     }
 
+    [Fact]
+    public void LinkRecognitionOnlyDisablesAndRequiresItsOwnReceiptToEnable()
+    {
+        var port = new Port("life-thunder-links") { Current = "off" };
+        var session = new PreferenceSession(port);
+        Assert.False(session.Read().CanApply);
+        Assert.Throws<InvalidOperationException>(() => session.Save(session.Read(), default));
+        port.Current = "on";
+        var before = session.Read();
+        Assert.Throws<InvalidOperationException>(() => session.Experiment(before, (_, _) => Assert.Fail(),
+            () => Assert.Fail(), _ => Assert.Fail(), default));
+        var saved = session.Save(before, default);
+        Assert.Equal("off", saved.Current);
+        Assert.Equal("changed", saved.State);
+        Assert.Throws<InvalidDataException>(() => (saved.Pending! with { Trial = true }).Encode());
+        Assert.Throws<InvalidDataException>(() => (saved.Pending! with { App = "life-thunder" }).Encode());
+        Assert.Throws<InvalidDataException>(() => (saved.Pending! with { Original = "off", Target = "on" }).Encode());
+        port.Binding = new('B', 64);
+        Assert.Throws<InvalidOperationException>(() => session.Restore(saved));
+        Assert.NotNull(port.Raw);
+        port.Binding = before.Binding;
+        Assert.Equal(before, new PreferenceSession(port).Restore(saved));
+        Assert.Equal(2, port.Writes);
+        Assert.Null(port.Raw);
+    }
+
     [Theory]
+    [InlineData("life-thunder-links", "exit")]
+    [InlineData("life-thunder", "on")]
     [InlineData("life-QQmusic", "exit")]
     [InlineData("life-thunder ", "tray")]
     [InlineData("life-netease", "tray")]

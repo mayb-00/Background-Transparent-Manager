@@ -10,10 +10,15 @@ namespace BTM.App;
 // Private, reviewed physical layout. A card is never imported from the desktop or command line.
 internal sealed record LifeCard(string Id, string Anchor, string Class, string Route,
     int Left, int Top, int Width, int Height, int TrayX, int TrayY, int ExitX, int ExitY,
-    string Tray, string Exit, string HoverTray, string HoverExit)
+    string Tray, string Exit, string HoverTray, string HoverExit, bool Links = false)
 {
+    internal string Slot => Links ? "life-thunder-links" : "life-" + Id;
+    internal string Title => Links ? "链接识别" : "关闭行为";
+    internal string First => Links ? "on" : "tray";
+    internal string Second => Links ? "off" : "exit";
     internal Rectangle Area => new(Left, Top, Width, Height);
-    internal Point Target(string mode) => mode switch { "tray" => new(TrayX, TrayY), "exit" => new(ExitX, ExitY), _ => throw new InvalidDataException() };
+    internal Point Target(string mode) => mode == First ? new(TrayX, TrayY) :
+        mode == Second ? new(ExitX, ExitY) : throw new InvalidDataException();
     internal Rectangle Mask(string mode) => new(Target(mode).X - 16, Target(mode).Y - 16, 33, 33);
 
     internal static LifeCard? Load(OfflineProfile p)
@@ -33,16 +38,21 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
             a.Route.Any(char.IsControl) || a.Left is < 0 or > 4096 || a.Top is < 0 or > 4096 ||
             a.Width is < 80 or > 800 || a.Height is < 40 or > 300 || a.Tray == a.Exit ||
             !new[] { a.Exit, a.Tray, a.HoverTray, a.HoverExit }.All(x => x.Length == 64 && x.All(char.IsAsciiHexDigitUpper)) ||
-            !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask("tray")) ||
-            !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask("exit")) ||
-            a.Mask("tray").IntersectsWith(a.Mask("exit"))) throw new InvalidDataException();
+            !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask(a.First)) ||
+            !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask(a.Second))) throw new InvalidDataException();
+        if (a.Links)
+        {
+            if (a.Id != "thunder" || a.Target(a.First) != a.Target(a.Second) || a.HoverTray == a.HoverExit)
+                throw new InvalidDataException();
+        }
+        else if (a.Mask(a.First).IntersectsWith(a.Mask(a.Second))) throw new InvalidDataException();
         return a;
     }
 }
 
 internal sealed class LifePreference(OfflineProfile profile, LifeCard card, CancellationToken stop) : IPreferencePort
 {
-    public string App => "life-" + profile.Id;
+    public string App => card.Slot;
     public byte[]? Pending() => PreferenceStore.Load(App);
     public void Stage(byte[] receipt) => PreferenceStore.Create(App, receipt);
     public void Complete(byte[] exact) => PreferenceStore.Remove(App, exact);
@@ -59,7 +69,7 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
         }
         Check();
         var root = CatalogDrift.ObservationRoot(profile) ?? throw new InvalidDataException();
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("life-close-v1:" + CatalogKeep.Binding(profile) + root)));
+        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes((card.Links ? "life-links-v1:" : "life-close-v1:") + CatalogKeep.Binding(profile) + root)));
         if (binding != null && binding != key) throw new InvalidDataException();
         nint h = PreferenceSurface.Foreground();
         if (h == 0 || PreferenceSurface.GetWindowThreadProcessId(h, out int pid) == 0 || PreferenceSurface.Class(h) != card.Class)
@@ -74,7 +84,7 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
         {
             Check();
             string pixel = LifeInput.Hash(p, h, card.Area, null);
-            return pixel == card.Tray ? "tray" : pixel == card.Exit ? "exit" : throw new InvalidDataException();
+            return pixel == card.Tray ? card.First : pixel == card.Exit ? card.Second : throw new InvalidDataException();
         }
         string mode = ReadMode();
         Thread.Sleep(180);
@@ -85,7 +95,9 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
             LifeInput.Click(p, h, card.Area, card.Target(target), () =>
             {
                 Check();
-                if (LifeInput.Hash(p, h, card.Area, card.Mask(target)) != (target == "tray" ? card.HoverTray : card.HoverExit)) throw new InvalidDataException();
+                // Never mask a toggle: the check mark is the only evidence of its current state.
+                string hovered = LifeInput.Hash(p, h, card.Area, card.Links ? null : card.Mask(target));
+                if (hovered != (target == card.First ? card.HoverTray : card.HoverExit)) throw new InvalidDataException();
             }, () => { Check(); validate(); }, dispatched);
             Thread.Sleep(750);
         }
