@@ -53,7 +53,7 @@ internal sealed partial class LifeDesk
         {
             int i = Selected;
             if (i < 0 || busy || !brakes[i].Locked) return;
-            if (MessageBox.Show(view, $"重新观察{apps[i].Name}的启动次数？不会关闭当前实例。", "解除本次重开保护",
+            if (MessageBox.Show(view, $"重置{apps[i].Name}本次整组重现计数？不会清除观察历史或关闭当前实例。", "解除本次重开保护",
                     MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             brakes[i].Reset();
             Show();

@@ -61,20 +61,21 @@ internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
     internal static int Open(bool hidden = false)
     {
         using var user = WindowsIdentity.GetCurrent();
-        using var lease = new Mutex(false, @"Local\BTM.LifeDesk", out bool first);
         if (new WindowsPrincipal(user).IsInRole(WindowsBuiltInRole.Administrator)) return 2;
-        if (!first)
-        {
-            if (!hidden) LifeTray.Wake();
-            return 0;
-        }
         try
         {
+            using var request = new EventWaitHandle(false, EventResetMode.AutoReset, LifeTray.ShowEvent);
+            using var lease = new Mutex(false, @"Local\BTM.LifeDesk", out bool first);
+            if (!first)
+            {
+                if (!hidden) request.Set();
+                return 0;
+            }
             var apps = CatalogRuntime.Load().Profiles.Where(p => p.Id is "bilibili" or "qqlive" or "iqiyi" or
                 "qqmusic" or "thunder" or "netease-music" or "douyin" or "wps-office").ToArray();
             if (apps.Length == 0) throw new InvalidDataException();
             using var view = new LifeView();
-            using var tray = new LifeTray(view, hidden);
+            using var tray = new LifeTray(view, hidden, request);
             var desk = new LifeDesk(view, apps);
             desk.Controls(tray);
             desk.Run();
@@ -141,7 +142,7 @@ internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
     private void Show()
     {
         int i = Selected;
-        view.Login.Enabled = i >= 0 && !busy;
+        view.Login.Enabled = i >= 0 && !busy && !paused[i];
         view.Pause.Enabled = i >= 0 && !busy && !checking[i] && !unavailable[i];
         view.ResumeChecks.Visible = i >= 0 && brakes[i].Locked;
         view.ResumeChecks.Enabled = i >= 0 && !paused[i] && !busy;
@@ -157,10 +158,10 @@ internal sealed partial class LifeDesk(LifeView view, OfflineProfile[] apps)
         view.Pause.Text = paused[i] ? "恢复观察" : "暂停观察";
         string text = $"{apps[i].Name} · 档案版本 {apps[i].ReviewedVersion} · 观察仅匹配档案路径，不验证版本。\r\n间隔采样可能漏掉短命进程；路径匹配不证明任务结束。\r\n" +
             (unavailable[i] ? "暂停记录异常，本次已停止观察。\r\n" : "") +
-            (brakes[i].Locked ? "30 秒内出现三次整组重开，已进入本次保护。不能据此判定异常复起。\r\n" : "") +
+            (brakes[i].Locked ? "30 秒内采样到三次整组重现，已进入本次保护。不能据此判定异常复起。\r\n" : "") +
             checks[i] + (thunder ? "核对监听窗口只查窗口归属，不读取剪贴板内容。\r\n" : player ? "只核对本地播放器的音频会话状态，不录音。\r\n" : "") +
             (layouts[i] is { } card ? $"可管理{card.Title}：{card.Route}\r\n" : "") +
-            receipts[i] + (paused[i] ? "暂停仅停止观察，不会撤销原生设置。\r\n" : "") +
+            receipts[i] + (paused[i] ? "暂停仅停止观察，不撤销原生设置；保留本次重现计数。\r\n" : "") +
             string.Join("\r\n", history[i].Reverse()) + "\r\n" + login[i];
         if (view.Detail.Text != text) view.Detail.Text = text;
     }

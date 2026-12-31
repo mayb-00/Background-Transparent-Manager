@@ -69,7 +69,7 @@ public sealed class LifeTrack
             starts.Enqueue(nowMs);
             if (starts.Count > 3) starts.Dequeue();
             if (starts.Count == 3 && nowMs - starts.Peek() <= RepeatMs)
-                reason += "；短时反复出现，仅提示限流，不执行操作";
+                reason += "；短时多次新增实例（可能是辅助组件），仅提示限流，不执行操作";
         }
         return reason + "。";
     }

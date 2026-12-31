@@ -2,20 +2,23 @@ namespace BTM.App;
 
 internal sealed class LifeTray : IDisposable
 {
-    private const string ShowEvent = @"Local\BTM.LifeDesk.Show";
+    internal const string ShowEvent = @"Local\BTM.LifeDesk.Show";
     private readonly Form view;
     private readonly EventWaitHandle? signal;
     private readonly System.Windows.Forms.Timer? timer;
     private readonly ContextMenuStrip? menu;
     private readonly NotifyIcon? tray;
     private bool exiting, disposed;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(nint window);
+    private bool Available => view.IsHandleCreated && view.Enabled && IsWindowEnabled(view.Handle);
 
-    internal LifeTray(Form view, bool hidden)
+    internal LifeTray(Form view, bool hidden, EventWaitHandle request)
     {
         this.view = view;
         try
         {
-            signal = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEvent);
+            signal = request;
             menu = new ContextMenuStrip();
             menu.Items.Add("显示见微", null, Show);
             menu.Items.Add("退出见微", null, Exit);
@@ -36,29 +39,20 @@ internal sealed class LifeTray : IDisposable
 
     internal void Quit() => Exit(null, EventArgs.Empty);
 
-    internal static void Wake()
-    {
-        try
-        {
-            using var handle = EventWaitHandle.OpenExisting(ShowEvent);
-            handle.Set();
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { }
-    }
-
     private void Poll(object? sender, EventArgs e)
     {
         if (disposed || exiting) return;
         try
         {
-            if (signal!.WaitOne(0)) Show(sender, e);
+            if (Available && signal!.WaitOne(0)) Show(sender, e);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { FailOpen(); }
     }
 
     private void Show(object? sender, EventArgs e)
     {
-        if (disposed || exiting || view.IsDisposed || view.Disposing || !view.Enabled) return;
+        if (disposed || exiting || view.IsDisposed || view.Disposing) return;
+        if (!Available) { signal?.Set(); return; }
         view.Shown -= HideOnShown;
         if (!view.Visible) view.Show();
         if (view.WindowState == FormWindowState.Minimized) view.WindowState = FormWindowState.Normal;
@@ -67,7 +61,12 @@ internal sealed class LifeTray : IDisposable
 
     private void Exit(object? sender, EventArgs e)
     {
-        if (exiting || !view.Enabled || view.IsDisposed) return;
+        if (exiting || view.IsDisposed) return;
+        if (!Available)
+        {
+            MessageBox.Show("请先完成或取消当前对话框，再退出见微。", "见微");
+            return;
+        }
         exiting = true;
         try { view.Close(); }
         finally { exiting = false; }
@@ -108,7 +107,6 @@ internal sealed class LifeTray : IDisposable
         view.Shown -= HideOnShown;
         view.FormClosing -= Closing;
         timer?.Dispose();
-        signal?.Dispose();
         tray?.Dispose();
         menu?.Dispose();
     }
