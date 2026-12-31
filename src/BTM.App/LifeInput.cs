@@ -13,6 +13,14 @@ internal static class LifeInput
     private struct Mouse { internal int X, Y; internal uint Data, Flags, Time; internal nuint Info; }
     [StructLayout(LayoutKind.Sequential)]
     private struct Input { internal uint Type; internal Mouse Mouse; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiInfo
+    {
+        internal uint Size, Flags;
+        internal nint Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        internal Bounds CaretRect;
+    }
+    [DllImport("user32")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiInfo info);
     private delegate bool Visitor(nint hwnd, nint data);
     [DllImport("user32")] private static extern bool EnumWindows(Visitor visitor, nint data);
     [DllImport("user32")] private static extern bool GetWindowRect(nint h, out Bounds bounds);
@@ -83,6 +91,9 @@ internal static class LifeInput
             for (int key = 1; key < 255; key++)
                 if (GetAsyncKeyState(key) < 0) throw new InvalidDataException();
             if (target is Point pt) Hit(pt);
+            var gui = new GuiInfo { Size = (uint)Marshal.SizeOf<GuiInfo>() };
+            if (!GetGUIThreadInfo(thread, ref gui) || gui.Active != hwnd || gui.Capture != 0 || gui.MoveSize != 0 || gui.MenuOwner != 0)
+                throw new InvalidDataException();
             if (!GetWindowRect(hwnd, out var now) || !now.Equals(window) || Foreground() != hwnd ||
                 GetWindowThreadProcessId(hwnd, out int pid) != thread || pid != process.Id || process.HasExited ||
                 atTarget && (!GetCursorPos(out var cursor) || cursor != target)) throw new InvalidDataException();
@@ -129,9 +140,9 @@ internal static class LifeInput
         {
             Thread.Sleep(160);
             patch.Check(target, true);
-            verifyHover();
-            patch.Check(target, true);
             validate();
+            patch.Check(target, true);
+            verifyHover();
             Input down = new() { Mouse = new() { Flags = 2 } }, up = new() { Mouse = new() { Flags = 4 } };
             Input[] pair = [down, up];
             int size = Marshal.SizeOf<Input>();
