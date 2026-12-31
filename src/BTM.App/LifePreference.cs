@@ -10,7 +10,9 @@ namespace BTM.App;
 // Private, reviewed physical layout. A card is never imported from the desktop or command line.
 internal sealed record LifeCard(string Id, string Anchor, string Class, string Route,
     int Left, int Top, int Width, int Height, int TrayX, int TrayY, int ExitX, int ExitY,
-    string Tray, string Exit, string HoverTray, string HoverExit, bool Links = false)
+    string Tray, string Exit, string HoverTray, string HoverExit, bool Links = false,
+    string? OnAlternate = null, string? OffAlternate = null,
+    string? HoverOnAlternate = null, string? HoverOffAlternate = null)
 {
     internal string Slot => Links ? "life-thunder-links" : "life-" + Id;
     internal string Title => Links ? "链接识别" : "关闭行为";
@@ -40,9 +42,14 @@ internal sealed record LifeCard(string Id, string Anchor, string Class, string R
             !new[] { a.Exit, a.Tray, a.HoverTray, a.HoverExit }.All(x => x.Length == 64 && x.All(char.IsAsciiHexDigitUpper)) ||
             !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask(a.First)) ||
             !new Rectangle(0, 0, a.Width, a.Height).Contains(a.Mask(a.Second))) throw new InvalidDataException();
+        var alternatives = new[] { a.OnAlternate, a.OffAlternate, a.HoverOnAlternate, a.HoverOffAlternate };
+        if (alternatives.Any(x => x != null && (!a.Links || x.Length != 64 || !x.All(char.IsAsciiHexDigitUpper))))
+            throw new InvalidDataException();
         if (a.Links)
         {
-            if (a.Id != "thunder" || a.Target(a.First) != a.Target(a.Second) || a.HoverTray == a.HoverExit)
+            string?[] enabled = [a.Tray, a.OnAlternate, a.HoverExit, a.HoverOnAlternate];
+            string?[] disabled = [a.Exit, a.OffAlternate, a.HoverTray, a.HoverOffAlternate];
+            if (a.Id != "thunder" || a.Target(a.First) != a.Target(a.Second) || enabled.Intersect(disabled).Any(x => x != null))
                 throw new InvalidDataException();
         }
         else if (a.Mask(a.First).IntersectsWith(a.Mask(a.Second))) throw new InvalidDataException();
@@ -84,7 +91,9 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
         {
             Check();
             string pixel = LifeInput.Hash(p, h, card.Area, null);
-            return pixel == card.Tray ? card.First : pixel == card.Exit ? card.Second : throw new InvalidDataException();
+            if (pixel == card.Tray || pixel == card.OnAlternate) return card.First;
+            if (pixel == card.Exit || pixel == card.OffAlternate) return card.Second;
+            throw new InvalidDataException();
         }
         string mode = ReadMode();
         Thread.Sleep(180);
@@ -97,7 +106,9 @@ internal sealed class LifePreference(OfflineProfile profile, LifeCard card, Canc
                 Check();
                 // Never mask a toggle: the check mark is the only evidence of its current state.
                 string hovered = LifeInput.Hash(p, h, card.Area, card.Links ? null : card.Mask(target));
-                if (hovered != (target == card.First ? card.HoverTray : card.HoverExit)) throw new InvalidDataException();
+                bool enabling = target == card.First;
+                if (hovered != (enabling ? card.HoverTray : card.HoverExit) &&
+                    hovered != (enabling ? card.HoverOffAlternate : card.HoverOnAlternate)) throw new InvalidDataException();
             }, () => { Check(); validate(); }, dispatched);
             Thread.Sleep(750);
         }
